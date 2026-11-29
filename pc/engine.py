@@ -16,6 +16,7 @@ LOWER = "abcdefghijklmnopqrstuvwxyz"
 DIGITS = "0123456789"
 SYMBOLS = "!@#$%^&*_-+=?"
 POOLS = {"upper": UPPER, "lower": LOWER, "digits": DIGITS, "symbols": SYMBOLS}
+MAX_NOTE_DEPTH = 20  # The root is level zero. Notes may live in the deepest folder.
 
 
 class VaultError(ValueError):
@@ -23,7 +24,11 @@ class VaultError(ValueError):
 
 
 def empty_vault():
-    return {"emails": [], "accounts": [], "notes": ""}
+    return {"emails": [], "accounts": [], "notes": _notes_root()}
+
+
+def _notes_root():
+    return {"id": "root", "name": "Notes", "type": "folder", "children": []}
 
 
 def new_id():
@@ -70,13 +75,58 @@ def generate_password(key2: str, label: str, email: str, version: int,
 def _text(value):
     if not isinstance(value, str):
         raise VaultError("Invalid text field in vault.")
-    value.encode("utf-8")  # Reject unpaired surrogates before passing text to Tk.
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise VaultError("Invalid UTF-8 text in vault.") from None
+
+
+def _validate_note_node(node, seen, *, root=False, depth=0):
+    if not isinstance(node, dict):
+        raise VaultError("Invalid notepad item.")
+    kind = node.get("type")
+    fields = {"id", "name", "type"}
+    if kind == "folder":
+        if depth > MAX_NOTE_DEPTH:
+            raise VaultError(f"Notepad folders can be nested up to {MAX_NOTE_DEPTH} levels.")
+        fields.add("children")
+    elif kind == "note" and not root:
+        fields.add("content")
+    else:
+        raise VaultError("Invalid notepad item type.")
+    if node.keys() != fields:
+        raise VaultError("Invalid notepad item fields.")
+    _text(node["id"])
+    _text(node["name"])
+    if not node["name"].strip():
+        raise VaultError("Notepad item names must contain text.")
+    if root:
+        if node["id"] != "root" or node["name"] != "Notes":
+            raise VaultError("Invalid notepad root.")
+    else:
+        try:
+            identifier = uuid.UUID(node["id"])
+        except ValueError:
+            raise VaultError("Invalid notepad item UUID.") from None
+        if identifier.version != 4 or str(identifier) != node["id"].lower():
+            raise VaultError("Invalid notepad item UUID.")
+        if identifier in seen:
+            raise VaultError("Duplicate notepad item UUID.")
+        seen.add(identifier)
+
+    if kind == "folder":
+        if not isinstance(node["children"], list):
+            raise VaultError("Invalid notepad folder contents.")
+        for child in node["children"]:
+            _validate_note_node(child, seen, depth=depth + 1)
+    else:
+        _text(node["content"])
 
 
 def validate_vault(vault):
     if not isinstance(vault, dict) or set(vault) != {"emails", "accounts", "notes"}:
         raise VaultError("Invalid vault structure.")
-    _text(vault["notes"])
+    _validate_note_node(vault["notes"], set(), root=True)
     if not isinstance(vault["emails"], list) or not isinstance(vault["accounts"], list):
         raise VaultError("Invalid email or account list.")
     for email in vault["emails"]:
@@ -92,6 +142,8 @@ def validate_vault(vault):
             identifier = uuid.UUID(account["id"])
         except ValueError:
             raise VaultError("Invalid account UUID.") from None
+        if identifier.version != 4 or str(identifier) != account["id"].lower():
+            raise VaultError("Invalid account UUID.")
         if identifier in seen:
             raise VaultError("Duplicate account UUID.")
         seen.add(identifier)
@@ -129,6 +181,13 @@ def load_vault(path, appkey):
             raise VaultError("Invalid vault salt, IV or ciphertext length.")
         plaintext = _cipher(appkey, salt).decrypt(iv, data, None)
         vault = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_unique_object)
+        if isinstance(vault, dict) and isinstance(vault.get("notes"), str):
+            legacy_notes = vault["notes"]
+            vault["notes"] = _notes_root()
+            if legacy_notes:
+                vault["notes"]["children"].append({
+                    "id": new_id(), "name": "Imported Note", "type": "note", "content": legacy_notes,
+                })
         validate_vault(vault)
         return vault
     except VaultError:
