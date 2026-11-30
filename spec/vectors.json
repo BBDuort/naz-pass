@@ -1,0 +1,621 @@
+{
+  "wordlist": {
+    "count": 256,
+    "sha256": "5b766362edcd6cecf532cd3b4a118b91516118422b40e195fab3bc217083827f",
+    "samples": {
+      "0": "acorn",
+      "127": "exact",
+      "255": "plum"
+    }
+  },
+  "fingerprints": [
+    {
+      "key2": "",
+      "expected_fingerprint": "----"
+    },
+    {
+      "key2": "sample key 2",
+      "expected_fingerprint": "8391"
+    },
+    {
+      "key2": "café-🔑",
+      "expected_fingerprint": "f457"
+    }
+  ],
+  "generator_vectors": [
+    {
+      "name": "password_default",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {}
+      },
+      "expected_secret": "4QHus+U8aY^nJ-lG",
+      "expected_entropy": {
+        "bits": 99.66109904793409,
+        "summary": "75 characters in pool"
+      },
+      "legacy_generate_password_input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "email": "a@gmail.com",
+        "version": 1,
+        "length": 16,
+        "rules": {
+          "upper": true,
+          "lower": true,
+          "digits": true,
+          "symbols": true
+        }
+      }
+    },
+    {
+      "name": "password_minima_and_lookalikes",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "min_upper": 0,
+          "min_digits": 4,
+          "start_with_letter": true,
+          "exclude_lookalikes": true
+        }
+      },
+      "expected_secret": "h%mx76468aCv&MoX",
+      "expected_entropy": {
+        "bits": 98.06852827111946,
+        "summary": "70 characters in pool"
+      }
+    },
+    {
+      "name": "pattern_default",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pattern",
+        "config": {}
+      },
+      "expected_secret": "Hack-0441-=lhx",
+      "expected_entropy": {
+        "bits": 49.89123012467818,
+        "summary": "12 generated positions"
+      }
+    },
+    {
+      "name": "passphrase_default",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "passphrase",
+        "config": {}
+      },
+      "expected_secret": "Drum-Index-Bead-Film70",
+      "expected_entropy": {
+        "bits": 38.64385618977472,
+        "summary": "256 words + 2 digits"
+      }
+    },
+    {
+      "name": "pin_no_adjacent_repeats",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pin",
+        "config": {
+          "no_repeats": true
+        }
+      },
+      "expected_secret": "131693",
+      "expected_entropy": {
+        "bits": 19.171553102098922,
+        "summary": "10 digits, no adjacent repeats"
+      }
+    },
+    {
+      "name": "pattern_upper_and_digits",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pattern",
+        "config": {
+          "pattern": "U-dd"
+        }
+      },
+      "expected_secret": "H-28",
+      "expected_entropy": {
+        "bits": 11.344295907915816,
+        "summary": "3 generated positions"
+      }
+    },
+    {
+      "name": "password_exclude_chars",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "exclude_chars": "aZ0!#"
+        }
+      },
+      "expected_secret": "%hLw5+g2iYCuOLnV",
+      "expected_entropy": {
+        "bits": 98.06852827111946,
+        "summary": "70 characters in pool"
+      }
+    },
+    {
+      "name": "password_custom_symbols",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "length": 18,
+          "custom_symbols": "☕🔑🧪☕@",
+          "exclude_chars": "@"
+        }
+      },
+      "expected_secret": "Maa🧪8🧪YuBIluHnTxko",
+      "expected_entropy": {
+        "bits": 108.40262063451218,
+        "summary": "65 characters in pool"
+      }
+    },
+    {
+      "name": "password_wide_unicode_symbols",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "length": 64,
+          "upper": false,
+          "lower": false,
+          "digits": false,
+          "custom_symbols": "ЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяѐёђѓєѕіїјљњћќѝўџѠѡѢѣѤѥѦѧѨѩѪѫѬѭѮѯѰѱѲѳѴѵѶѷѸѹѺѻѼѽѾѿҀҁ҂҃҄҅҆҇҈҉ҊҋҌҍҎҏҐґҒғҔҕҖҗҘҙҚқҜҝҞҟҠҡҢңҤҥҦҧҨҩҪҫҬҭҮүҰұҲҳҴҵҶҷҸҹҺһҼҽҾҿӀӁӂӃӄӅӆӇӈӉӊӋӌӍӎӏӐӑӒӓӔӕӖӗӘәӚӛӜӝӞӟӠӡӢӣӤӥӦӧӨөӪӫӬӭӮӯӰӱӲӳӴӵӶӷӸӹӺӻӼӽӾӿԀԁԂԃԄԅԆԇԈԉԊԋԌԍԎԏԐԑԒԓԔԕԖԗԘԙԚԛԜԝԞԟԠԡԢԣԤԥԦԧԨԩԪԫԬԭԮԯ԰ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ՗՘ՙ՚՛՜՝՞՟ՠաբգդեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքօֆևֈ։֊֋֌֍֎֏֐ְֱֲֳִֵֶַָֹֺֻּֽ֑֖֛֢֣֤֥֦֧֪֚֭֮֒֓֔֕֗֘֙֜֝֞֟֠֡֨֩֫֬֯־ֿ׀ׁׂ׃ׅׄ׆ׇ׈׉׊׋׌׍׎׏אבגדהוזחטיךכלםמןנסעףפץצקרשת׫׬׭׮ׯװױײ׳״׵׶׷׸׹׺׻׼׽׾׿"
+        }
+      },
+      "expected_secret": "֧ӃѨԃԧҺ׏єֳԘѺӨюәղҕ׆҂Ԫ֚Хӯ֫ѫֱӌմҢҌӓՁԅћӻҭЦֺ՚֫ѠԨֶҎ՟רջչץקӲҩяתӉՋҕҵךпռӻѿ҃Ӡ",
+      "expected_entropy": {
+        "bits": 576.0,
+        "summary": "512 characters in pool"
+      }
+    },
+    {
+      "name": "passphrase_lowercase_without_number",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "passphrase",
+        "config": {
+          "word_count": 5,
+          "capitalize": false,
+          "append_number": false,
+          "separator": " • "
+        }
+      },
+      "expected_secret": "drum • index • bead • film • hatch",
+      "expected_entropy": {
+        "bits": 40.0,
+        "summary": "256 words"
+      }
+    },
+    {
+      "name": "pin_custom_length_no_adjacent_repeats",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pin",
+        "config": {
+          "length": 12,
+          "no_repeats": true
+        }
+      },
+      "expected_secret": "131693657186",
+      "expected_entropy": {
+        "bits": 38.1911031107528,
+        "summary": "10 digits, no adjacent repeats"
+      }
+    },
+    {
+      "name": "password_legacy_version_1001",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1001,
+        "mode": "password",
+        "config": {
+          "length": 16,
+          "upper": true,
+          "lower": true,
+          "digits": true,
+          "symbols": true,
+          "custom_symbols": "!@#$%^&*_-+=?",
+          "exclude_chars": "",
+          "exclude_lookalikes": false,
+          "start_with_letter": false,
+          "min_upper": 1,
+          "min_lower": 1,
+          "min_digits": 1,
+          "min_symbols": 1
+        }
+      },
+      "expected_secret": "LIr!LjptMS+ENK0H",
+      "expected_entropy": {
+        "bits": 99.66109904793409,
+        "summary": "75 characters in pool"
+      }
+    },
+    {
+      "name": "password_unicode_derivation_inputs",
+      "input": {
+        "key2": "café-🔑",
+        "label": "Café 鍵 🔐",
+        "identifier": "用户-💌@example.test",
+        "version": 1,
+        "mode": "password",
+        "config": {}
+      },
+      "expected_secret": "?3AC+6+APXHnUsWm",
+      "expected_entropy": {
+        "bits": 99.66109904793409,
+        "summary": "75 characters in pool"
+      }
+    }
+  ],
+  "validation_errors": [
+    {
+      "name": "password_empty_upper_pool",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "exclude_chars": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "The upper pool is empty after exclusions.",
+      "expected_entropy_error": "The upper pool is empty after exclusions."
+    },
+    {
+      "name": "password_minima_exceed_length",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "min_upper": 16
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "The active minimum counts exceed the password length.",
+      "expected_entropy_error": "The active minimum counts exceed the password length."
+    },
+    {
+      "name": "password_starting_letter_without_letter_pool",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "upper": false,
+          "lower": false,
+          "start_with_letter": true
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Enable a letter pool to start with a letter.",
+      "expected_entropy_error": "Enable a letter pool to start with a letter."
+    },
+    {
+      "name": "password_no_room_for_starting_letter",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "min_digits": 16,
+          "min_upper": 0,
+          "min_lower": 0,
+          "min_symbols": 0,
+          "start_with_letter": true
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Leave room in the minimum counts for a starting letter.",
+      "expected_entropy_error": "Leave room in the minimum counts for a starting letter."
+    },
+    {
+      "name": "pattern_without_tokens",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pattern",
+        "config": {
+          "pattern": "abc-123"
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Use at least one generator token in the pattern.",
+      "expected_entropy_error": "Use at least one generator token in the pattern."
+    },
+    {
+      "name": "pattern_too_long",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pattern",
+        "config": {
+          "pattern": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Pattern length must be an integer from 1 to 64.",
+      "expected_entropy_error": "Pattern length must be an integer from 1 to 64."
+    },
+    {
+      "name": "passphrase_too_many_words",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "passphrase",
+        "config": {
+          "word_count": 13
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Word count must be an integer from 3 to 12.",
+      "expected_entropy_error": "Word count must be an integer from 3 to 12."
+    },
+    {
+      "name": "pin_too_short",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "pin",
+        "config": {
+          "length": 3
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "PIN length must be an integer from 4 to 12.",
+      "expected_entropy_error": "PIN length must be an integer from 4 to 12."
+    }
+  ],
+  "vault_round_trip": {
+    "key1": "test-master-key-1",
+    "envelope": {
+      "salt": "RKTpTCetikzga+Tz7EME9Q==",
+      "iv": "KIsDQdRJCmd9P688",
+      "data": "t3EzxjYnFHsmV1E89wyVBBMB5LFXKZJJ+RKQaJpoopnIkvlGCFxNfxKG+Ilu5g+2dy3YDrUdLcXlIqyuteawwhAs+ZVw1O89jP25AqJsIkhnlpRNs6UVpu60JwE3GmAlD5iSahvhj72nm2Txq960iOSywziqKj8H57DIRjiXW3HHkaYODXJbpNngJZiiv27YI7nfFSH9u5XeBx1WipxRlYYZEg+2HbcZCkYeJUFx5cRG80TiBgYMXGy9e+U1RuSnf53JtrMBZZlWG0b7CcqE3UjEshFwI1BsBapZ7m6eBnK24Wc77bMKDarg3na4ge30vqUrI64jq3DssJW4SQ6w5T2A0yT2YSccckM3QDZkekvN6KdhqRL/VA2aOBe7a0uZp62UBvU8uUfysiGdgsyFkEgBS8xcPUpWp6fktgZOPmZtozZ75gLhq3fxsAhDKv7jq84KmRqwTB0p6VkBCu7hTPyNcEM078BxYZEa3Lzj2CxFERBgnurAUvkfENQQAU0BfWv/gUeMmVlz03f3TuEBp67oylxVu7QqI+YgofYY6w8km/YpxlouOHro56B50vN+0Omx2HEcZ/ESVng7Hey/fojwEAxwYjjhjUAnAUXfdVAVloBcmz7kQ4Nt9lP8puzRNNiPJwp60nMA5eRRz72bHkEQgv+yNqguRRhrQ/SN+uIfYYfGVseYXUXr3EixEu9d0egqrET/K0TC0tywBMtTyfF9uqPsayplNao9pt6BK/krcuGiWtZkM9LA6fu5hD8cFVCfKfbT+TEN8IJpoZyrxpqZhmTvS23l1t/l/4qNRCJGHbl9EV+/J9naE6cYfcCp3aLYczM5mss2zAdIGJzZ8RBlC3183XW8P/SaVZmGvp1AijCRXfIip0ovWmDHPSQPpoptGc7HhknGQEzTVk2v45bAusFmDFYTzvtR7AwZMkTeVrdfUZnScmXv2tW99wx5Sq/VdlAo4EbqvfB63CFK6MRqdJkmSUNUh/kRi1VsoLoFu5BGdgUKx6abYU81IsVGPcrbfc7gT27rsT42Rwxj0qdjfJ75aN+48qga/Lbl8VsOLfio4J73OMWD6HloOFNQCT7dNRflquV8X8nusOgDXM2Od51xHt0MnFRcwKAyMWuUvP59vdqwq3hQ7/4Rq3eZgcK6QgFXvKoqwGJC2ozxuYo0sogC9lZ3mjkn7j4vkSvs7HaMuV+yvcIZVXe4lHoMZDI+PrT3Q5Xo7uEsyOJNl2ROCG5xdnksd3K8C1VHVWUpFbdsjgWmHMiP3uKMSRad8n4psXNa3nmtchlmfmLDuKMNMXrA02WOUgvuN96SLWpsHMIECDdp1SeUD8kiIisv1h8dO/P9/qAKI2KNUPffNrcz8Cis8O0zsdQ/dDXIwLJ2N0eBB7tVdJaS8CyKT1z57TaGSkaQ5yaHuIWf4Fi7Mt1ftJ3kTfUUHnnfGoYw2G5BGPDL2pHN2j1db/mjvnA+oVSP1RQG0XdqqrV80lVskoy4DNd+RIJGV+BEqFi/Y+p0/AIa6axymj14IzG7gqeP8KHmwOKUQDDdxOHjQwc2K2NJ2ukFgJgz9OLHaisOVPls5yLFjnKEsn2ibdyaR4E3t0srLdIk+mrw5TZzREwTRxRxEqf9uAkBqEkdoBK3QOaZyxmSKjX5Tuvl+ApAvYZau4It7N+AbS3KEnT3FYhAg8kT4Q0OoI/DgJ2ELHJmSrCDwwfluEppr0nb5WH7ftk11DxszUp4MORCgIK7j6+I9JtPtiu4ga/xqU2X0s+FeNtxmxRQ2hzOARm2t9YxSwR034xrDJR9ghck3pbkYQ9mqlYkzzDPtD3lF6IIfqwHNAJ51qtLk3uMLCYfSFIhqwAs2Ot+Q4dDT8PbmPy9tpkATZpkmfERkXZq0yhI95CUNRXwIaJ27wn2EpOhwHbJPb8ZXpGEMPhGpK9/iX2RDX/q1PwR0zrbvHSfwN7Q6F3JuoLUwveV/PwoWRvJFtEjhmMqcicaICJxXdorldZLOvamVRN8BqGZPw+mwywnpaJziEpJ/i8JmtUh1/+tF9orvrJhFbCLalIWBl5i7RdZHl4Wh6Dp5MAkPQD1UQwqVIa9SvfNwf6xt2rTHMQSWQyA2mfTVRf616NeG1TgcwNUu3Cl/vQ3WgBZCY3nZg8DCl3xa9UFE4tgapVDF5KG+9rA3P2Esg+s4hoFdgH+H5b5rI3hJkLk65eC3QWiJzOBUqGNYzrLJNIXSHKhrS24ssiIFmrtKWg/qEwYkB8gKj44itWC59480bWlAKIKBr8HpX5jtF2L7EjBygueZBdv5jwgk/BsBfU3dqs0uvkVXfPc2aWGobZpCYBM3iz6P1h2mamOdjzRJE4zFtgqPkUrAziJYJqI4SXFOf4e8Qx4JfV9sDEEj5Qp6cH/HqfWbXMuJOygtpVYNqyQNtbIcC7kifuyNgKgWnqvTndT1zhlAK+WGv2z/Ubrh5QlLYJ8aO3/e+HatZAmuUXaAhIXjNkZ90I/pK5ThefnPY3WG8d/e5wuTJo9IPMDrZY7zj36m82Pnxp3mRwTPtvT91lImLO/9Eh/HWDCkNBUZvLy9FCNLM9qVy5u7kJrAVKBscdL4l68khjclbKX9FSYlcyMrEIH0TEKDHaoNBBQISQy13WlViEyCO+k6YPLu4rTl51CTgBoD3JxwE7o40gpdqKBAbZazKZJkuN0HmnTI5bv6pyDV8b7yAlKOnxCFVN0MsDt5wg8daDyKtVbdRpWKDgmooXG839/KCKfb8ZA0x2qSOZMdTe+NRM0zZ8ytFlAPjZtuKi4Sp5PqNMEXL3OvRAMS0YamWeK2BQhpHPngN+3GN3A41WIdztoZbZ+tMxzyoZo70z8Kn3YYQeQBdtZjh2QTkpPrQJ+95UV9g4zb1WwmSGE+WeBa01X+jWqDIiv3e8Fzev3F9V21wp/9tOSnOSlVg7NxO4E0N2TzFp3t08Wwjzwvsl5Mn1uY3VYZjQ48opqxbtzzCc2awqb8xDWB/6wBrTaPXMqFFP7kw8nP4DT2fxIVomZ9OOcAS/LCgi1Uz2QBd3d5FMBxP3JGZk85CMZRwVeT/ycnbhv1HImqrLesE1hwVWxJRgwRfueIvEEmDORXChi3Y/9t6/qHk5a2221j8eITNSVqYuAtQHxV1u9Hh17gVmumJR4bHTw3Zi9JD6+3lxCn1mZpDV15qXQg9HInWhn/79cVZSajWEZvPwaJ0QeAO20Ht4QJejQ2VrrywaoJuaYD+sBfJSjB/gnoebt0rEAnxV0LMcLjzLkJT0UInDvETO7o6Pt8DG1Jj8zGhs06ZYXhteDnVuq48eO689oMk5C8p77ZDue7TvutxG/omKfVBNIOjwibLEyVrnRzwWX85I3jgUU/pAN0s49wnGZ85unSF64R4fF+Bs1wfR0HYrNAkzWSVQJsklthrHmHnktT74LDvqpGxp73FPJBVucP2Irtd6/M0VCaPkkcKICWccCaksztoc7hGCO1doUHMNM+j5kKwUElQJD0lUl6PUlnQTItgzz9f1NYtM6BP0MHWY8H5XHwrCexOG4EF0RbV6g+BAV8xfnIBfNX/aK0vADj67c7ZFMAH9MGovGhe6jq8WDEdegpIjjUAM9RzxgakPb8mlKTQlDknjgZFI9riy5drIJedQHT5PVQ53FSCAxkIhXULQVDYifeyGzFeheOVN0Uqxe49D6rtIh8yVoRashZpAyo4g5g1LV/zJe0nVDYI+vMH8T+m9PPn3Bpj+LwJk3AB98691cZv4Lue5kGtRlM2gVKkuOfMgnclXgzh9FJLPKk03++GWjjD5aQ01XEYGymkQDb1vnN0YAJHLV6eMNciazjG+fVAeH9N7HQbTIVNsO73eUQgqmZ0u5EKjXoESQ/I+jZevlEdfiSm15QAktfihqwfHeD0ebPrmvCO7WYRNn"
+    },
+    "decrypted_vault": {
+      "identifiers": [
+        "dev@example.test",
+        "用户-💌@example.test",
+        "café-login"
+      ],
+      "accounts": {
+        "id": "root",
+        "name": "Accounts",
+        "type": "folder",
+        "children": [
+          {
+            "type": "folder",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "Work 🧰",
+            "children": [
+              {
+                "type": "account",
+                "id": "00000000-0000-4000-8000-000000000004",
+                "label": "Build dashboard",
+                "identifier": "dev@example.test",
+                "version": 2,
+                "mode": "pattern",
+                "config": {
+                  "pattern": "UU-dd-S🔧"
+                },
+                "password": "OT-62-*🔧",
+                "custom_fields": [
+                  {
+                    "key": "Environment",
+                    "value": "Staging – 東京"
+                  }
+                ],
+                "note": "Builds run at noon ☀️\nOwners: QA / 開発"
+              },
+              {
+                "type": "folder",
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "Projects",
+                "children": [
+                  {
+                    "type": "folder",
+                    "id": "00000000-0000-4000-8000-000000000003",
+                    "name": "Archive 📦",
+                    "children": [
+                      {
+                        "type": "account",
+                        "id": "00000000-0000-4000-8000-000000000005",
+                        "label": "Café 鍵 🔐",
+                        "identifier": "用户-💌@example.test",
+                        "version": 1001,
+                        "mode": "password",
+                        "config": {
+                          "length": 20,
+                          "custom_symbols": "☕🔑🧪",
+                          "exclude_chars": "0O"
+                        },
+                        "password": "EJyvcTRL48vxZ9w☕EY5🧪",
+                        "custom_fields": [
+                          {
+                            "key": "Recovery",
+                            "value": "café-login"
+                          }
+                        ],
+                        "note": "Rotate after migration 🔁\nBackups: Zürich / 東京"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "folder",
+            "id": "00000000-0000-4000-8000-000000000006",
+            "name": "Personal",
+            "children": [
+              {
+                "type": "account",
+                "id": "00000000-0000-4000-8000-000000000007",
+                "label": "Reading list 📚",
+                "identifier": "café-login",
+                "version": 1,
+                "mode": "passphrase",
+                "config": {
+                  "word_count": 5,
+                  "separator": " • ",
+                  "capitalize": false,
+                  "append_number": false
+                },
+                "password": "lynx • kilt • chin • clover • gear",
+                "custom_fields": [
+                  {
+                    "key": "Language",
+                    "value": "français"
+                  }
+                ],
+                "note": "Première ligne 📖\n第二行 🌙"
+              },
+              {
+                "type": "account",
+                "id": "00000000-0000-4000-8000-000000000008",
+                "label": "Sample keypad",
+                "identifier": "",
+                "version": 3,
+                "mode": "pin",
+                "config": {
+                  "length": 12,
+                  "no_repeats": true
+                },
+                "password": "704045037850",
+                "custom_fields": [
+                  {
+                    "key": "Location",
+                    "value": "Test bench 🧪"
+                  }
+                ],
+                "note": "Use the demo device 📱\nRéinitialisation: lundi"
+              }
+            ]
+          }
+        ]
+      },
+      "notes": {
+        "id": "root",
+        "name": "Notes",
+        "type": "folder",
+        "children": [
+          {
+            "type": "folder",
+            "id": "00000000-0000-4000-8000-000000000009",
+            "name": "Notepad 🗒️",
+            "children": [
+              {
+                "type": "note",
+                "id": "00000000-0000-4000-8000-000000000010",
+                "name": "Release checklist",
+                "content": "À vérifier ✅\nAndroid / Windows\n確認済み 🔒"
+              },
+              {
+                "type": "folder",
+                "id": "00000000-0000-4000-8000-000000000011",
+                "name": "Références",
+                "children": [
+                  {
+                    "type": "note",
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Travel ideas 🌏",
+                    "content": "Café à Montréal ☕\n東京の散歩 🚶\nKeep a blank line below.\n\nFin 📝"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "Café symbols ☕",
+          "mode": "password",
+          "config": {
+            "length": 20,
+            "custom_symbols": "☕🔑🧪",
+            "exclude_chars": "0O"
+          }
+        },
+        {
+          "name": "Long PIN",
+          "mode": "pin",
+          "config": {
+            "length": 12,
+            "no_repeats": true
+          }
+        },
+        {
+          "name": "Plain words",
+          "mode": "passphrase",
+          "config": {
+            "separator": " • ",
+            "capitalize": false,
+            "append_number": false
+          }
+        }
+      ],
+      "saved_key2": "café-🔑"
+    }
+  }
+}
