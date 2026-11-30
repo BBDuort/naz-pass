@@ -1,0 +1,126 @@
+"""Regression checks for portable derivation and desktop vault migration."""
+
+import base64
+import hashlib
+import json
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from pc import engine
+from pc.wordlist import WORDS
+
+
+def generate(mode, config):
+    return engine.generate_secret("sample key 2", "fb", "a@gmail.com", 1, mode, config)
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_wordlist(self):
+        self.assertEqual(len(WORDS), 256)
+        self.assertEqual(len(set(WORDS)), 256)
+        for word in WORDS:
+            self.assertRegex(word, r"^[a-z]{4,7}$")
+
+    def test_vectors(self):
+        rules = dict.fromkeys(engine.POOLS, True)
+        self.assertEqual(engine.generate_password("sample key 2", "fb", "a@gmail.com", 1, 16, rules),
+                         "4QHus+U8aY^nJ-lG")
+        vectors = [
+            ("password", {}, "4QHus+U8aY^nJ-lG"),
+            ("password", {"min_upper": 0, "min_digits": 4, "start_with_letter": True,
+                          "exclude_lookalikes": True}, "h%mx76468aCv&MoX"),
+            ("pattern", {}, "Hack-0441-=lhx"),
+            ("passphrase", {}, "Drum-Index-Bead-Film70"),
+            ("pin", {"no_repeats": True}, "131693"),
+        ]
+        for mode, config, expected in vectors:
+            with self.subTest(mode=mode, config=config):
+                self.assertEqual(generate(mode, config), expected)
+
+    def test_entropy(self):
+        cases = [
+            ("password", {}, 16 * math.log2(75)),
+            ("pattern", {"pattern": "U-dd"}, math.log2(26) + 2 * math.log2(10)),
+            ("passphrase", {}, 32 + math.log2(100)),
+            ("pin", {"no_repeats": True}, math.log2(10) + 5 * math.log2(9)),
+        ]
+        for mode, config, expected in cases:
+            with self.subTest(mode=mode):
+                bits, summary = engine.estimate_entropy(mode, config)
+                self.assertAlmostEqual(bits, expected)
+                self.assertTrue(summary)
+
+    def test_invalid_settings(self):
+        for mode, config in [
+            ("password", {"exclude_chars": engine.UPPER}),
+            ("password", {"min_upper": 16}),
+            ("password", {"upper": False, "lower": False, "start_with_letter": True}),
+            ("password", {"min_digits": 16, "min_upper": 0, "min_lower": 0, "min_symbols": 0,
+                          "start_with_letter": True}),
+            ("pattern", {"pattern": "abc-123"}),
+            ("pattern", {"pattern": "d" * 65}),
+            ("passphrase", {"word_count": 13}),
+            ("pin", {"length": 3}),
+        ]:
+            with self.subTest(mode=mode, config=config):
+                with self.assertRaises(engine.VaultError):
+                    engine.estimate_entropy(mode, config)
+                with self.assertRaises(engine.VaultError):
+                    generate(mode, config)
+
+    def test_long_password_with_wide_symbol_pool(self):
+        symbols = "".join(chr(i) for i in range(0x400, 0x600))
+        config = {"length": 64, "upper": False, "lower": False, "digits": False,
+                  "custom_symbols": symbols}
+        with patch.object(hashlib, "pbkdf2_hmac", wraps=hashlib.pbkdf2_hmac) as derive:
+            result = generate("password", config)
+        self.assertEqual(len(result), 64)
+        self.assertTrue(set(result) <= set(symbols))
+        self.assertEqual(derive.call_args.args[-1], 192)
+
+
+class MigrationTests(unittest.TestCase):
+    def test_encrypted_legacy_vault(self):
+        # Construct the old envelope independently of the current writer.
+        legacy_id = engine.new_id()
+        legacy = {"emails": ["a@gmail.com"], "notes": "original note", "accounts": [{
+            "id": legacy_id, "label": "fb", "email": "a@gmail.com", "version": 1001,
+            "length": 16, "rules": dict.fromkeys(engine.POOLS, True), "password": "LIr!LjptMS+ENK0H",
+        }]}
+        salt, iv = bytes(range(16)), bytes(range(12))
+        key = hashlib.pbkdf2_hmac("sha256", b"test vault", salt, 600_000, 32)
+        data = AESGCM(key).encrypt(iv, json.dumps(legacy).encode(), None)
+        envelope = {k: base64.b64encode(v).decode("ascii")
+                    for k, v in (("salt", salt), ("iv", iv), ("data", data))}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault")
+            original = json.dumps(envelope).encode()
+            path.write_bytes(original)
+            vault = engine.load_vault(path, b"test vault")
+            self.assertEqual(path.read_bytes(), original)
+            entry = vault["accounts"]["children"].pop()
+            self.assertEqual((entry["id"], entry["identifier"], entry["version"], entry["password"]),
+                             (legacy_id, "a@gmail.com", 1001, legacy["accounts"][0]["password"]))
+            self.assertEqual(engine.generate_secret("sample key 2", entry["label"], entry["identifier"],
+                                                    entry["version"], entry["mode"], entry["config"]),
+                             entry["password"])
+            self.assertEqual(vault["identifiers"], legacy["emails"])
+            self.assertEqual(vault["notes"]["children"][0]["content"], legacy["notes"])
+            self.assertEqual(entry["custom_fields"], [])
+            self.assertEqual(entry["config"], engine.DEFAULTS["password"])
+            vault["accounts"]["children"].append({
+                "type": "folder", "name": "Work", "id": engine.new_id(), "children": [entry],
+            })
+            entry["custom_fields"].append({"key": "Recovery", "value": "example"})
+            vault["presets"].append({"name": "Long PIN", "mode": "pin", "config": {"length": 12}})
+            engine.save_vault(path, b"test vault", vault)
+            self.assertEqual(engine.load_vault(path, b"test vault"), vault)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,7 @@ from . import engine
 
 PROTECTED_NAMES = {
     "main.py", "engine.py", "ui.py", "__init__.py", "system.py", "widgets.py",
+    "test_engine.py", "wordlist.py", "accounts_tree.py", "generator_panel.py",
     "gate.py", "notepad.py", "workspace.py", "window.py",
 }
 

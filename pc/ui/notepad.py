@@ -106,9 +106,9 @@ class Notepad(QSplitter):
             while ancestor.parent() is not None:
                 depth += 1
                 ancestor = ancestor.parent()
-            if depth >= engine.MAX_NOTE_DEPTH:
+            if depth >= engine.MAX_TREE_DEPTH:
                 QMessageBox.warning(self, "New folder",
-                                    f"Folders can be nested up to {engine.MAX_NOTE_DEPTH} levels.")
+                                    f"Folders can be nested up to {engine.MAX_TREE_DEPTH} levels.")
                 return
         name = self.prompt_name(f"New {kind}")
         if name is None:

@@ -3,12 +3,14 @@
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox, QSplitter, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QScrollArea, QSpinBox, QSplitter, QTableWidget,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .accounts_tree import AccountsTree
+from .generator_panel import GeneratorPanel
 from .notepad import Notepad
 from .system import check_vault_path
 from .widgets import SecretField, add_button, confirm
@@ -21,9 +23,8 @@ class Workspace(QWidget):
         self.path = path
         self.vault = vault
         self.selected = None
-        self.rows = []
         self.dirty = False
-        self.editing = False
+        self.editing = True
         self.baseline = None
         self.generated_for = None
 
@@ -45,6 +46,7 @@ class Workspace(QWidget):
         layout.addWidget(self.tabs, 1)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.generator.message.connect(self.status.setText)
         self.clipboard_status = QLabel()
         self.clipboard_status.setWordWrap(True)
         self.clipboard_status.setAccessibleName("Clipboard status")
@@ -61,33 +63,13 @@ class Workspace(QWidget):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(action)
         self.load_form(None)
-        self.refresh_table()
 
     def build_accounts(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
-        left = QGroupBox("Saved Accounts")
-        left_layout = QVBoxLayout(left)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search by label or email")
-        self.search.setAccessibleName("Search by label or email")
-        left_layout.addWidget(self.search)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(("Service / Label", "Account Email", "Ver", "Copy"))
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setDefaultSectionSize(36)
-        self.table.verticalHeader().hide()
-        header = self.table.horizontalHeader()
-        for column in (0, 1):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-        for column in (2, 3):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        left_layout.addWidget(self.table, 1)
-        add_button(left_layout, "New / Clear", self.new_entry)
-        splitter.addWidget(left)
+        self.explorer = AccountsTree(self, self.vault["accounts"])
+        splitter.addWidget(self.explorer)
 
         right = QGroupBox("Entry Editor && Generator")
         right_layout = QVBoxLayout(right)
@@ -101,16 +83,16 @@ class Workspace(QWidget):
         self.label.setMaxLength(2_147_483_647)
         form.addRow("Service / Label", self.label)
 
-        self.email = QComboBox()
-        self.email.setEditable(True)
-        self.email.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.email.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.email.lineEdit().setMaxLength(2_147_483_647)
-        emails = QHBoxLayout()
-        emails.addWidget(self.email, 1)
-        add_button(emails, "Add", lambda: self.change_email(True))
-        add_button(emails, "Remove", lambda: self.change_email(False))
-        form.addRow("Account Email", emails)
+        self.identifier = QComboBox()
+        self.identifier.setEditable(True)
+        self.identifier.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.identifier.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.identifier.lineEdit().setMaxLength(2_147_483_647)
+        identifiers = QHBoxLayout()
+        identifiers.addWidget(self.identifier, 1)
+        add_button(identifiers, "Add", lambda: self.change_identifier(True))
+        add_button(identifiers, "Remove", lambda: self.change_identifier(False))
+        form.addRow("Primary Login / Identifier", identifiers)
 
         self.version = QSpinBox()
         self.version.setRange(1, 999)
@@ -122,42 +104,51 @@ class Workspace(QWidget):
         version_row.addWidget(self.legacy_version_label, 1)
         self.change_version_button = add_button(version_row, "Change Version", self.change_version)
         form.addRow("Version", version_row)
-        self.length = QSpinBox()
-        self.length.setRange(4, 64)
-        form.addRow("Length", self.length)
-
-        rules = QHBoxLayout()
-        self.rules = {name: QCheckBox(name.title()) for name in engine.POOLS}
-        for checkbox in self.rules.values():
-            rules.addWidget(checkbox)
-        form.addRow("Character Rules", rules)
-        self.password = SecretField(readonly=True)
-        form.addRow("Generated Password", self.password)
+        self.fields = QTableWidget(0, 2)
+        self.fields.setHorizontalHeaderLabels(("Key", "Value"))
+        self.fields.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.fields.verticalHeader().hide()
+        self.fields.setMinimumHeight(80)
+        self.fields.setMaximumHeight(130)
+        self.fields.setAccessibleName("Custom fields")
+        form.addRow("Custom fields", self.fields)
+        field_actions = QHBoxLayout()
+        add_button(field_actions, "+ Field", self.add_field)
+        add_button(field_actions, "−", self.remove_field).setAccessibleName("Remove field")
+        field_actions.addStretch(1)
+        form.addRow(field_actions)
         right_layout.addLayout(form)
+
+        self.generator = GeneratorPanel(self.vault["presets"])
+        right_layout.addWidget(self.generator)
+        self.generator.changed.connect(self.update_indicator)
+        self.generator.presets_changed.connect(self.mark_dirty)
+        output = QFormLayout()
+        self.password = SecretField(readonly=True)
+        output.addRow("Generated Password", self.password)
+        right_layout.addLayout(output)
         add_button(right_layout, "Generate Password", self.generate).setProperty("primary", True)
         entry_actions = QHBoxLayout()
         add_button(entry_actions, "Save Entry", self.save_entry)
         add_button(entry_actions, "Delete Entry", self.delete_entry).setProperty("danger", True)
         right_layout.addLayout(entry_actions)
         right_layout.addStretch(1)
-        splitter.addWidget(right)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(right)
+        splitter.addWidget(scroll)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([340, 480])
+        splitter.setSizes([300, 580])
 
-        self.search.textChanged.connect(self.refresh_table)
-        self.table.currentCellChanged.connect(self.choose_row)
         for field in (self.label, self.password.entry):
             field.textChanged.connect(self.update_indicator)
-        for field in (self.version, self.length):
-            field.valueChanged.connect(self.update_indicator)
-        self.email.editTextChanged.connect(self.update_indicator)
-        for checkbox in self.rules.values():
-            checkbox.toggled.connect(self.update_indicator)
+        self.version.valueChanged.connect(self.update_indicator)
+        self.identifier.editTextChanged.connect(self.update_indicator)
         return splitter
 
     def snapshot(self):
-        return self.params(), self.password.entry.text()
+        return self.params(), self.custom_fields(), self.password.entry.text()
 
     def draft(self):
         return self.snapshot() != self.baseline
@@ -177,70 +168,61 @@ class Workspace(QWidget):
         self.status.clear()
         self.update_indicator()
 
-    def refresh_table(self):
-        query = self.search.text().casefold()
-        self.rows = [
-            account for account in self.vault["accounts"]
-            if query in account["label"].casefold() or query in account["email"].casefold()
-        ]
-        with QSignalBlocker(self.table):
-            self.table.clearContents()
-            self.table.setRowCount(len(self.rows))
-            for row, account in enumerate(self.rows):
-                for column, name in enumerate(("label", "email", "version")):
-                    self.table.setItem(row, column, QTableWidgetItem(str(account[name])))
-                copy = QPushButton("Copy")
-                copy.clicked.connect(lambda _, account=account: self.copy(account))
-                self.table.setCellWidget(row, 3, copy)
-            self.restore_selection()
+    def insert_field(self, key, value):
+        row = self.fields.rowCount()
+        self.fields.insertRow(row)
+        for column, (label, text) in enumerate((("Key", key), ("Value", value))):
+            entry = QLineEdit()
+            entry.setMaxLength(2_147_483_647)
+            entry.setAccessibleName(f"Field {row + 1} {label}")
+            entry.setText(text)
+            self.fields.setCellWidget(row, column, entry)
+            entry.textChanged.connect(self.update_indicator)
+        return row
 
-    def restore_selection(self):
-        with QSignalBlocker(self.table):
-            if self.selected in self.rows:
-                self.table.selectRow(self.rows.index(self.selected))
-            else:
-                self.table.setCurrentCell(-1, -1)
-                self.table.clearSelection()
+    def add_field(self):
+        row = self.insert_field("", "")
+        self.fields.setCurrentCell(row, 0)
+        self.fields.cellWidget(row, 0).setFocus()
+        self.update_indicator()
 
-    def choose_row(self, row, _column, _previous_row, _previous_column):
-        account = self.rows[row] if row >= 0 else None
-        if not self.select(account):
-            self.restore_selection()
+    def remove_field(self):
+        row = self.fields.currentRow()
+        if row >= 0:
+            self.fields.removeRow(row)
+            self.update_indicator()
+
+    def custom_fields(self):
+        return [{"key": self.fields.cellWidget(row, 0).text(), "value": self.fields.cellWidget(row, 1).text()}
+                for row in range(self.fields.rowCount())]
 
     def new_entry(self):
-        if self.select(None):
-            self.restore_selection()
-            self.tabs.setCurrentWidget(self.accounts)
-            self.label.setFocus()
+        self.tabs.setCurrentWidget(self.accounts)
+        self.explorer.new_entry()
 
     def focus_search(self):
         self.tabs.setCurrentWidget(self.accounts)
-        self.search.setFocus()
+        self.explorer.search.setFocus()
 
-    def refresh_emails(self, text):
-        with QSignalBlocker(self.email):
-            self.email.clear()
-            self.email.addItems(self.vault["emails"])
-            self.email.setEditText(text)
+    def refresh_identifiers(self, text):
+        with QSignalBlocker(self.identifier):
+            self.identifier.clear()
+            self.identifier.addItems(self.vault["identifiers"])
+            self.identifier.setEditText(text)
 
     def load_form(self, account):
         self.editing = True
         self.selected = account
         self.password.reset()
-        if account is None:
-            self.label.setText("")
-            self.refresh_emails("")
-            self.load_version(1)
-            self.length.setValue(16)
-            for checkbox in self.rules.values():
-                checkbox.setChecked(True)
-        else:
-            self.label.setText(account["label"])
-            self.refresh_emails(account["email"])
-            self.load_version(account["version"])
-            self.length.setValue(account["length"])
-            for name, checkbox in self.rules.items():
-                checkbox.setChecked(account["rules"][name])
+        self.label.setText(account["label"] if account else "")
+        self.refresh_identifiers(account["identifier"] if account else "")
+        self.load_version(account["version"] if account else 1)
+        self.generator.load(account["mode"] if account else "password", account["config"] if account else {})
+        fields = account["custom_fields"] if account else []
+        self.fields.setRowCount(0)
+        for field in fields:
+            self.insert_field(field["key"], field["value"])
+        if account:
             self.password.entry.setText(account["password"])
         self.generated_for = self.params() if account is not None else None
         self.baseline = self.snapshot()
@@ -257,12 +239,13 @@ class Workspace(QWidget):
         return True
 
     def params(self):
+        mode, config = self.generator.settings()
         return {
             "label": self.label.text(),
-            "email": self.email.currentText(),
+            "identifier": self.identifier.currentText(),
             "version": self.legacy_version or self.version.value(),
-            "length": self.length.value(),
-            "rules": {name: checkbox.isChecked() for name, checkbox in self.rules.items()},
+            "mode": mode,
+            "config": config,
         }
 
     def load_version(self, version):
@@ -280,19 +263,19 @@ class Workspace(QWidget):
         self.update_indicator()
         self.status.clear()
 
-    def change_email(self, adding):
-        email = self.email.currentText()
-        emails = self.vault["emails"]
-        if adding and email and email not in emails:
-            emails.append(email)
-        elif not adding and email in emails:
-            emails.remove(email)
+    def change_identifier(self, adding):
+        identifier = self.identifier.currentText()
+        identifiers = self.vault["identifiers"]
+        if adding and identifier and identifier not in identifiers:
+            identifiers.append(identifier)
+        elif not adding and identifier in identifiers:
+            identifiers.remove(identifier)
         else:
-            self.status.setText("Enter a new email to add, or select a listed email to remove.")
+            self.status.setText("Enter a new identifier to add, or select a saved identifier to remove.")
             return
-        self.refresh_emails(email)
+        self.refresh_identifiers(identifier)
         self.mark_dirty()
-        self.status.setText("Email list updated.")
+        self.status.setText("Identifier list updated.")
 
     def generate(self):
         params = self.params()
@@ -304,7 +287,7 @@ class Workspace(QWidget):
             self.status.setText("Password generated. Use Save Entry to keep it.")
 
         self.window.run(self, "Generating password...",
-                        lambda: engine.generate_password(key2, **params), generated)
+                        lambda: engine.generate_secret(key2, **params), generated)
 
     def save_entry(self):
         params = self.params()
@@ -313,25 +296,19 @@ class Workspace(QWidget):
             self.status.setText("Generate a password for the current entry settings first.")
             return
         if self.selected is None:
-            self.selected = {"id": engine.new_id()}
-            self.vault["accounts"].append(self.selected)
-        self.selected.update(params, password=password)
+            self.selected = {"id": engine.new_id(), "type": "account"}
+            self.explorer.parent_folder()["children"].append(self.selected)
+        self.selected.update(params, custom_fields=self.custom_fields(), password=password)
         self.baseline = self.snapshot()
         self.mark_dirty()
-        self.refresh_table()
+        with QSignalBlocker(self.explorer.search):
+            self.explorer.search.clear()
+        self.explorer.rebuild(self.selected["id"])
         self.status.setText("Entry stored in memory. Use Save Vault to write it to disk.")
 
     def delete_entry(self):
-        if self.selected is None:
-            return
-        if confirm(self, "Delete entry?", "Delete the selected entry and its password?"):
-            self.vault["accounts"].remove(self.selected)
-            self.selected["rules"].clear()
-            self.selected.clear()
-            self.load_form(None)
-            self.mark_dirty()
-            self.refresh_table()
-            self.status.setText("Entry deleted from memory.")
+        if self.selected is not None:
+            self.explorer.delete()
 
     def save(self):
         path = self.path
@@ -353,9 +330,6 @@ class Workspace(QWidget):
         self.window.run(self, "Saving encrypted vault...",
                         lambda: engine.save_vault(path, appkey, vault), saved)
 
-    def copy(self, account):
-        self.window.copy_password(account["password"])
-
     def can_leave(self):
         return not (self.dirty or self.draft()) or confirm(
             self, "Discard unsaved changes?", "Discard unsaved vault changes and entry edits?",
@@ -367,23 +341,15 @@ class Workspace(QWidget):
         self.password.reset()
         self.label.setText("")
         self.load_version(1)
-        self.length.setValue(16)
-        self.email.clear()
-        self.email.lineEdit().setText("")
-        for checkbox in self.rules.values():
-            checkbox.setChecked(False)
-        with QSignalBlocker(self.search), QSignalBlocker(self.table):
-            self.search.setText("")
-            self.table.setRowCount(0)
+        self.identifier.clear()
+        self.identifier.lineEdit().setText("")
+        self.fields.setRowCount(0)
+        self.generator.dispose()
+        self.explorer.dispose()
         self.notes.dispose()
         self.status.clear()
         self.indicator.clear()
-        for account in self.vault["accounts"]:
-            account["rules"].clear()
-            account.clear()
-        self.vault["accounts"].clear()
-        self.vault["emails"].clear()
+        self.vault["presets"].clear()
         self.vault.clear()
-        self.rows.clear()
         self.selected = self.baseline = self.generated_for = None
         self.path = ""

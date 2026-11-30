@@ -1,0 +1,225 @@
+"""Generator settings, vault presets and live pool-size estimates."""
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from . import engine
+from .widgets import add_button, confirm
+
+
+BUILTINS = (
+    ("Standard (16)", "password", {}),
+    ("Max Entropy (24)", "password", {"length": 24}),
+    ("No Look-Alikes (16)", "password", {"exclude_lookalikes": True}),
+    ("Alphanumeric (16)", "password", {"symbols": False}),
+    ("Memorable Passphrase", "passphrase", {}),
+    ("6-Digit PIN", "pin", {}),
+)
+
+
+class GeneratorPanel(QWidget):
+    changed = pyqtSignal()
+    presets_changed = pyqtSignal()
+    message = pyqtSignal(str)
+
+    def __init__(self, presets):
+        super().__init__()
+        self.presets = presets
+        self.controls = {}
+        self.loading = True
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        self.preset = QComboBox()
+        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        row.addWidget(self.preset, 1)
+        add_button(row, "Save Preset", self.save_preset)
+        self.remove = add_button(row, "Delete Preset", self.delete_preset)
+        form.addRow("Preset", row)
+        self.mode = QComboBox()
+        self.stack = QStackedWidget()
+        form.addRow("Mode", self.mode)
+        layout.addWidget(self.stack)
+        for mode, name in (("password", "Password"), ("pattern", "Pattern"),
+                           ("passphrase", "Passphrase"), ("pin", "PIN")):
+            self.mode.addItem(name, mode)
+            self.controls[mode] = {}
+            page = QWidget()
+            fields = QFormLayout(page)
+            fields.setContentsMargins(0, 0, 0, 0)
+            if mode == "password":
+                self.add_control(fields, mode, "length", "Length", (4, 64))
+                for pool in engine.POOLS:
+                    rule = self.make_control(mode, pool, pool.title())
+                    minimum = self.make_control(mode, f"min_{pool}", f"Minimum {pool}", (0, 64))
+                    rule.setText(pool.title())
+                    rule.toggled.connect(minimum.setEnabled)
+                    line = QHBoxLayout()
+                    line.addWidget(rule, 1)
+                    line.addWidget(QLabel("Min"))
+                    line.addWidget(minimum)
+                    fields.addRow(line)
+            if mode == "pattern":
+                self.add_control(fields, mode, "pattern", "Pattern Blueprint")
+                hint = QLabel("U uppercase · l lowercase · d digit · S symbol")
+                fields.addRow(hint)
+            if mode in ("password", "pattern"):
+                self.add_control(fields, mode, "custom_symbols", "Custom Symbols")
+                self.add_control(fields, mode, "exclude_chars", "Exclude Chars")
+                self.add_control(fields, mode, "exclude_lookalikes", "Exclude Look-Alikes (0O1lI|)")
+            if mode == "password":
+                self.add_control(fields, mode, "start_with_letter", "Must Start With Letter")
+            if mode == "passphrase":
+                self.add_control(fields, mode, "word_count", "Word Count", (3, 12))
+                self.add_control(fields, mode, "separator", "Separator")
+                self.add_control(fields, mode, "capitalize", "Capitalize")
+                self.add_control(fields, mode, "append_number", "Append Number")
+            if mode == "pin":
+                self.add_control(fields, mode, "length", "PIN Length", (4, 12))
+                self.add_control(fields, mode, "no_repeats", "No Adjacent Repeats")
+            self.stack.addWidget(page)
+        self.entropy = QLabel()
+        self.entropy.setWordWrap(True)
+        self.entropy.setToolTip("Theoretical pool-size estimate. Password minima, starting-letter rules "
+                                "and byte-mapping bias can reduce the effective entropy.")
+        layout.addWidget(self.entropy)
+        self.mode.currentIndexChanged.connect(self.show_mode)
+        self.show_mode(self.mode.currentIndex())
+        self.mode.currentIndexChanged.connect(self.refresh)
+        self.preset.activated.connect(self.apply_preset)
+        self.fill_presets()
+        self.load("password", {})
+
+    def show_mode(self, index):
+        for i in range(self.stack.count()):
+            policy = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
+            self.stack.widget(i).setSizePolicy(QSizePolicy.Policy.Expanding, policy)
+        self.stack.setCurrentIndex(index)
+        self.stack.updateGeometry()
+
+    def make_control(self, mode, key, label, limits=None):
+        default = engine.DEFAULTS[mode][key]
+        if isinstance(default, bool):
+            widget = QCheckBox()
+            widget.setChecked(default)
+            signal = widget.toggled
+        elif limits:
+            widget = QSpinBox()
+            widget.setRange(*limits)
+            widget.setValue(default)
+            signal = widget.valueChanged
+        else:
+            widget = QLineEdit(default)
+            widget.setMaxLength(2_147_483_647)
+            signal = widget.textChanged
+        widget.setAccessibleName(label)
+        signal.connect(self.refresh)
+        self.controls[mode][key] = widget
+        return widget
+
+    def add_control(self, form, mode, key, label, limits=None):
+        widget = self.make_control(mode, key, label, limits)
+        if isinstance(widget, QCheckBox):
+            widget.setText(label)
+            form.addRow(widget)
+        else:
+            form.addRow(label, widget)
+
+    def settings(self):
+        mode = self.mode.currentData()
+        config = {}
+        for key, widget in self.controls[mode].items():
+            if isinstance(widget, QCheckBox):
+                config[key] = widget.isChecked()
+            elif isinstance(widget, QSpinBox):
+                config[key] = widget.value()
+            else:
+                config[key] = widget.text()
+        return mode, config
+
+    def load(self, mode, config):
+        self.loading = True
+        self.mode.setCurrentIndex(self.mode.findData(mode))
+        for key, value in (engine.DEFAULTS[mode] | config).items():
+            widget = self.controls[mode][key]
+            if isinstance(widget, QCheckBox):
+                widget.setChecked(value)
+            elif isinstance(widget, QSpinBox):
+                widget.setValue(value)
+            else:
+                widget.setText(value)
+        self.loading = False
+        self.refresh()
+
+    def fill_presets(self):
+        self.preset.clear()
+        self.preset.addItem("Custom settings")
+        for name, mode, config in BUILTINS:
+            self.preset.addItem(name, (mode, engine.DEFAULTS[mode] | config))
+        for preset in self.presets:
+            mode = preset["mode"]
+            self.preset.addItem(preset["name"], (mode, engine.DEFAULTS[mode] | preset["config"]))
+
+    def refresh(self):
+        if self.loading:
+            return
+        mode, config = self.settings()
+        try:
+            bits, summary = engine.estimate_entropy(mode, config)
+            self.entropy.setText(f"Entropy: {bits:.1f} bits · {summary}")
+        except engine.VaultError as exc:
+            self.entropy.setText(f"Entropy: — · {exc}")
+        if self.preset.currentData() != (mode, config):
+            index = next((i for i in range(1, self.preset.count())
+                          if self.preset.itemData(i) == (mode, config)), 0)
+            self.preset.setCurrentIndex(index)
+        self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))
+        self.changed.emit()
+
+    def apply_preset(self, index):
+        if index:
+            self.load(*self.preset.itemData(index))
+        else:
+            self.remove.setEnabled(False)
+
+    def save_preset(self):
+        mode, config = self.settings()
+        try:
+            engine.estimate_entropy(mode, config)
+        except engine.VaultError as exc:
+            self.message.emit(str(exc))
+            return
+        name, ok = QInputDialog.getText(self, "Save Preset", "Preset name")
+        if not ok:
+            return
+        name = name.strip()
+        if not name or any(self.preset.itemText(i).casefold() == name.casefold()
+                           for i in range(self.preset.count())):
+            self.message.emit("Enter a unique preset name.")
+            return
+        self.presets.append({"name": name, "mode": mode, "config": config})
+        self.fill_presets()
+        self.preset.setCurrentIndex(self.preset.count() - 1)
+        self.refresh()
+        self.presets_changed.emit()
+
+    def delete_preset(self):
+        index = self.preset.currentIndex() - len(BUILTINS) - 1
+        if index >= 0 and confirm(self, "Delete preset?", f"Delete {self.preset.currentText()}?"):
+            del self.presets[index]
+            self.fill_presets()
+            self.refresh()
+            self.presets_changed.emit()
+
+    def dispose(self):
+        self.loading = True
+        self.preset.clear()
+        for widgets in self.controls.values():
+            for widget in widgets.values():
+                if isinstance(widget, QLineEdit):
+                    widget.setText("")
