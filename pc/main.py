@@ -13,7 +13,6 @@ if __name__ == "__main__":
         from ui import VaultWindow
 
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
     window = VaultWindow()
     window.show()
     sys.exit(app.exec())

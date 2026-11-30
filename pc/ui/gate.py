@@ -8,7 +8,13 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QFrame, QHBoxLa
 from . import engine
 from .banner import NotificationBanner
 from .system import check_vault_path, create_vault
-from .widgets import FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
+from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
+
+
+PANEL_MIN_WIDTH = 460
+PANEL_MARGINS = (20, 17, 20, 20)
+PANEL_SPACING = 10
+GATE_MARGINS = (14, 12, 14, 12)
 
 
 class Gate(QWidget):
@@ -17,15 +23,18 @@ class Gate(QWidget):
         self.window = window
         panel = QFrame()
         panel.setProperty("card", True)
-        panel.setMinimumWidth(440)
+        panel.setMinimumWidth(PANEL_MIN_WIDTH)
         form = QVBoxLayout(panel)
+        form.setContentsMargins(*PANEL_MARGINS)
+        form.setSpacing(PANEL_SPACING)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(*GATE_MARGINS)
         bar = QHBoxLayout()
         bar.addStretch()
-        add_button(bar, "Dark / Light", window.toggle_theme)
+        self.theme_button = window.add_theme_toggle(bar)
         layout.addLayout(bar)
         layout.addWidget(panel, 1, alignment=Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("NazPass")
+        title = QLabel(APP_NAME)
         title.setProperty("heading", True)
         form.addWidget(title)
 

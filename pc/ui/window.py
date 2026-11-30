@@ -8,11 +8,18 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QVBoxLayout, QWidget
 
 from .gate import Gate
 from .system import VaultWorker, windows_clipboard
-from .theme import apply_theme
+from .theme import TOKENS, apply_theme
+from .transitions import FadeStack, ThemeTransition
 from .widgets import (
-    APP_NAME, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS, FadeStack,
+    APP_NAME, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS,
+    MILLISECONDS_PER_MINUTE, add_button,
 )
 from .workspace import Workspace
+
+
+WINDOW_DEFAULT_SIZE = (840, 540)
+WINDOW_MIN_SIZE = (700, 480)
+THEME_TOGGLE_MIN_WIDTH = 112
 
 
 class VaultWindow(QWidget):
@@ -21,9 +28,9 @@ class VaultWindow(QWidget):
         self.setWindowTitle(APP_NAME)
         self.setObjectName("vaultWindow")
         self.dark = True
-        apply_theme(self.dark)
-        self.resize(840, 540)
-        self.setMinimumSize(700, 480)
+        apply_theme(self, self.dark)
+        self.resize(*WINDOW_DEFAULT_SIZE)
+        self.setMinimumSize(*WINDOW_MIN_SIZE)
         self.appkey = bytearray()
         self.thread = None
         self.worker = None
@@ -53,14 +60,26 @@ class VaultWindow(QWidget):
         self.workspace = None
         self.stack.addWidget(self.gate)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(*TOKENS["no_margins"])
         layout.addWidget(self.stack)
+        self.theme_transition = ThemeTransition(self)
 
         QApplication.instance().installEventFilter(self)
 
     def toggle_theme(self):
         self.dark = not self.dark
-        apply_theme(self.dark)
+        self.theme_transition.set_dark(self.dark)
+        self.gate.theme_button.setText(self.theme_label())
+        if self.workspace is not None:
+            self.workspace.theme_button.setText(self.theme_label())
+
+    def add_theme_toggle(self, layout):
+        button = add_button(layout, self.theme_label(), self.toggle_theme)
+        button.setMinimumWidth(THEME_TOGGLE_MIN_WIDTH)
+        return button
+
+    def theme_label(self):
+        return "Switch to Light" if self.dark else "Switch to Dark"
 
     def eventFilter(self, watched, event):
         if self.workspace is not None and event.type() in (
@@ -171,7 +190,8 @@ class VaultWindow(QWidget):
         self.clear_clipboard()
         self.reset()
         self.gate.set_path(path, creating=False)
-        self.gate.banner.notify("Vault locked after 5 minutes of inactivity.")
+        minutes = IDLE_LOCK_MS // MILLISECONDS_PER_MINUTE
+        self.gate.banner.notify(f"Vault locked after {minutes} minutes of inactivity.")
 
     def reset(self):
         self.idle_timer.stop()

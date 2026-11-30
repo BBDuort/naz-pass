@@ -34,6 +34,7 @@ class ReadOnlyFields(QTableWidget):
     def __init__(self, copy):
         super().__init__(0, 3)
         self.copy = copy
+        self.setAlternatingRowColors(True)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def keyPressEvent(self, event):

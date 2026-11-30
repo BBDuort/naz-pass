@@ -2,19 +2,25 @@
 
 import os
 import tempfile
+from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
 from . import engine
 
 
-PROTECTED_NAMES = {
-    "vault_crypto.py", "vault_schema.py", "generator.py",
-    "main.py", "engine.py", "ui.py", "__init__.py", "system.py", "widgets.py",
-    "test_engine.py", "test_ui.py", "wordlist.py", "accounts_tree.py", "generator_panel.py",
-    "theme.py", "banner.py", "tree_move.py", "account_detail.py",
-    "gate.py", "notepad.py", "workspace.py", "window.py",
-}
+# Keep the former single-file layouts protected alongside current package modules.
+LEGACY_SOURCE_NAMES = {"engine.py", "ui.py"}
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 2
+
+
+def _source_filenames(package_root):
+    return {path.name.casefold() for path in package_root.rglob("*")
+            if path.suffix.casefold() == ".py" and path.is_file()}
+
+
+PROTECTED_NAMES = _source_filenames(Path(__file__).resolve().parents[1]) | LEGACY_SOURCE_NAMES
 
 
 def windows_clipboard(owner, text=None, expected_sequence=None):
@@ -63,8 +69,8 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
         if not private:
             raise OSError("Could not register clipboard privacy format")
         # Publish the history/sync exclusion and Unicode text in the same transaction.
-        for fmt, data in ((private, b"\x01"), (13, (text + "\0").encode("utf-16-le"))):
-            block = kernel.GlobalAlloc(2, len(data))  # GMEM_MOVEABLE
+        for fmt, data in ((private, b"\x01"), (CF_UNICODETEXT, (text + "\0").encode("utf-16-le"))):
+            block = kernel.GlobalAlloc(GMEM_MOVEABLE, len(data))
             if not block:
                 raise OSError("Clipboard allocation failed")
             try:

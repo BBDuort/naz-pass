@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from pc import engine, generator, vault_crypto, vault_schema
-from pc.wordlist import WORDS
+from pc import engine
+from pc.engine import generator, vault_crypto, vault_schema
+from pc.engine.wordlist import WORDS
 
 
 def generate(mode, config):
@@ -22,7 +23,7 @@ def generate(mode, config):
 class GeneratorTests(unittest.TestCase):
     def test_engine_reexports(self):
         for module, names in (
-            (generator, ("UPPER", "LOWER", "DIGITS", "SYMBOLS", "WORDS", "POOLS", "TOKENS",
+            (generator, ("UPPER", "LOWER", "DIGITS", "SYMBOLS", "WORDS", "POOLS", "TOKENS", "LOOKALIKE_CHARACTERS",
                          "DEFAULTS", "LIMITS", "estimate_entropy", "fingerprint",
                          "generate_secret", "generate_password")),
             (vault_crypto, ("VaultError", "load_vault", "save_vault")),
@@ -94,6 +95,17 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(len(result), 64)
         self.assertTrue(set(result) <= set(symbols))
         self.assertEqual(derive.call_args.args[-1], 192)
+
+    def test_passphrase_validation_accepts_shortest_and_longest_words(self):
+        shortest = min(WORDS, key=len).title()
+        longest = max(WORDS, key=len).title()
+        vault = engine.empty_vault()
+        vault["accounts"]["children"].append({
+            "type": "account", "id": engine.new_id(), "label": "Example", "identifier": "",
+            "version": 1, "mode": "passphrase", "config": {"word_count": 3, "separator": ""},
+            "password": shortest + longest + shortest + "04", "custom_fields": [], "note": "",
+        })
+        engine.validate_vault(vault)
 
 
 class MigrationTests(unittest.TestCase):

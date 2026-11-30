@@ -10,16 +10,21 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
+PBKDF2_ITERATIONS = 600_000
+AES_KEY_BYTES = 32
+SALT_BYTES = 16
+IV_BYTES = 12
+AUTH_TAG_BYTES = 16
+
+
 class VaultError(ValueError):
     """An error suitable for display without revealing secret values."""
 
 
 def _validated(vault, *, migrate=False):
     # The schema and generator share VaultError. Resolve the schema at the I/O boundary.
-    if __package__:
-        from . import vault_schema
-    else:
-        import vault_schema
+    from . import vault_schema
+
     if migrate:
         vault = vault_schema._migrate(vault)
     vault_schema.validate_vault(vault)
@@ -30,7 +35,7 @@ def _cipher(appkey, salt):
     secret = appkey.encode("utf-8") if isinstance(appkey, str) else appkey
     if not isinstance(secret, (bytes, bytearray)) or not secret:
         raise VaultError("Enter a vault key.")
-    key = hashlib.pbkdf2_hmac("sha256", secret, salt, 600_000, 32)
+    key = hashlib.pbkdf2_hmac("sha256", secret, salt, PBKDF2_ITERATIONS, AES_KEY_BYTES)
     return AESGCM(key)
 
 
@@ -49,7 +54,7 @@ def load_vault(path, appkey):
             raise VaultError("Expected a vault with salt, iv and data fields.")
         salt, iv, data = (base64.b64decode(envelope[k], validate=True)
                           for k in ("salt", "iv", "data"))
-        if len(salt) != 16 or len(iv) != 12 or len(data) < 16:
+        if len(salt) != SALT_BYTES or len(iv) != IV_BYTES or len(data) < AUTH_TAG_BYTES:
             raise VaultError("Invalid vault salt, IV or ciphertext length.")
         plaintext = _cipher(appkey, salt).decrypt(iv, data, None)
         vault = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_unique_object)
@@ -68,7 +73,7 @@ def save_vault(path, appkey, vault):
     temp_path = None
     try:
         _validated(vault)
-        salt, iv = os.urandom(16), os.urandom(12)
+        salt, iv = os.urandom(SALT_BYTES), os.urandom(IV_BYTES)
         plaintext = json.dumps(vault, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         data = _cipher(appkey, salt).encrypt(iv, plaintext, None)
         envelope = {k: base64.b64encode(v).decode("ascii")

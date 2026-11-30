@@ -2,13 +2,14 @@
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QGridLayout, QTabWidget,
-    QLineEdit, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QGridLayout,
+    QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import engine
 from .theme import TOKENS
-from .widgets import add_button, confirm, make_line_edit
+from .transitions import FadeStack, FadeTabs
+from .widgets import StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
 
 
 BUILTINS = (
@@ -19,6 +20,7 @@ BUILTINS = (
     ("Memorable Passphrase", "passphrase", {}),
     ("6-Digit PIN", "pin", {}),
 )
+PRESET_MIN_CONTENTS_LENGTH = 9
 
 
 class GeneratorPanel(QWidget):
@@ -32,20 +34,21 @@ class GeneratorPanel(QWidget):
         self.controls = {}
         self.loading = True
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(*TOKENS["no_margins"])
         row = QHBoxLayout()
-        self.mode = QComboBox()
+        self.mode = StyledComboBox()
         self.mode.setAccessibleName("Generator mode")
         row.addWidget(self.mode)
-        self.preset = QComboBox()
+        self.preset = StyledComboBox()
         self.preset.setProperty("badge", True)
         self.preset.setAccessibleName("Generation preset")
-        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setMinimumContentsLength(PRESET_MIN_CONTENTS_LENGTH)
         row.addWidget(self.preset, 1)
         add_button(row, "Save Preset", self.save_preset)
         self.remove = add_button(row, "Delete Preset", self.delete_preset)
         layout.addLayout(row)
-        self.stack = QStackedWidget()
+        self.stack = FadeStack()
         layout.addWidget(self.stack)
         for mode, name in (("password", "Password"), ("pattern", "Pattern"),
                            ("passphrase", "Passphrase"), ("pin", "PIN")):
@@ -53,9 +56,10 @@ class GeneratorPanel(QWidget):
             self.controls[mode] = {}
             page = QWidget()
             fields = QFormLayout(page)
-            fields.setContentsMargins(0, 0, 0, 0)
+            fields.setContentsMargins(*TOKENS["no_margins"])
             if mode == "password":
-                rules = QTabWidget()
+                rules = FadeTabs()
+                rules.setProperty("compact", True)
                 fields.addRow(rules)
                 pool_page = QWidget()
                 grid = QGridLayout(pool_page)
@@ -85,7 +89,8 @@ class GeneratorPanel(QWidget):
             if mode in ("password", "pattern"):
                 self.add_control(fields, mode, "custom_symbols", "Custom Symbols")
                 self.add_control(fields, mode, "exclude_chars", "Exclude Chars")
-                self.add_control(fields, mode, "exclude_lookalikes", "Exclude Look-Alikes (0O1lI|)")
+                self.add_control(fields, mode, "exclude_lookalikes",
+                                 f"Exclude Look-Alikes ({engine.LOOKALIKE_CHARACTERS})")
             if mode == "passphrase":
                 self.add_control(fields, mode, "word_count", "Word Count", engine.LIMITS["word_count"])
                 self.add_control(fields, mode, "separator", "Separator")
@@ -122,7 +127,7 @@ class GeneratorPanel(QWidget):
             widget.setChecked(default)
             signal = widget.toggled
         elif limits:
-            widget = QSpinBox()
+            widget = StyledSpinBox()
             widget.setRange(*limits)
             widget.setValue(default)
             signal = widget.valueChanged
@@ -177,6 +182,13 @@ class GeneratorPanel(QWidget):
             mode = preset["mode"]
             self.preset.addItem(preset["name"], (mode, engine.DEFAULTS[mode] | preset["config"]))
 
+    def preset_index(self, settings):
+        return next((i for i in range(1, self.preset.count()) if self.preset.itemData(i) == settings), 0)
+
+    def preset_name(self, mode, config):
+        index = self.preset_index((mode, engine.DEFAULTS[mode] | config))
+        return self.preset.itemText(index) if index else "Custom"
+
     def refresh(self):
         if self.loading:
             return
@@ -187,9 +199,7 @@ class GeneratorPanel(QWidget):
         except engine.VaultError as exc:
             self.entropy.setText(f"Entropy: — · {exc}")
         if self.preset.currentData() != (mode, config):
-            index = next((i for i in range(1, self.preset.count())
-                          if self.preset.itemData(i) == (mode, config)), 0)
-            self.preset.setCurrentIndex(index)
+            self.preset.setCurrentIndex(self.preset_index((mode, config)))
         self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))
         self.changed.emit()
 

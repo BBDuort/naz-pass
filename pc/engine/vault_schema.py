@@ -2,21 +2,18 @@
 
 import uuid
 
-if __package__:
-    from .generator import (
-        DEFAULTS, DIGITS, LOWER, POOLS, UPPER, WORDS, _alphabet, _password_pools,
-        _pattern_pools, _settings, _text, _version, estimate_entropy,
-    )
-    from .vault_crypto import VaultError
-else:
-    from generator import (
-        DEFAULTS, DIGITS, LOWER, POOLS, UPPER, WORDS, _alphabet, _password_pools,
-        _pattern_pools, _settings, _text, _version, estimate_entropy,
-    )
-    from vault_crypto import VaultError
+from .generator import (
+    DEFAULTS, DIGITS, LETTERS, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
+    _pattern_pools, _settings, _text, _version, estimate_entropy,
+)
+from .vault_crypto import VaultError
+from .wordlist import WORDS
 
 
 MAX_TREE_DEPTH = 20  # The root is level zero. Notes may live in the deepest folder.
+MIN_WORD_LENGTH = min(map(len, WORDS))
+MAX_WORD_LENGTH = max(map(len, WORDS))
+ITEM_UUID_VERSION = 4
 
 
 def empty_vault():
@@ -38,7 +35,7 @@ def _validate_id(value, seen):
         identifier = uuid.UUID(value)
     except ValueError:
         raise VaultError("Invalid item UUID.") from None
-    if identifier.version != 4 or str(identifier) != value.lower():
+    if identifier.version != ITEM_UUID_VERSION or str(identifier) != value.lower():
         raise VaultError("Invalid item UUID.")
     if identifier in seen:
         raise VaultError("Duplicate item UUID.")
@@ -47,16 +44,17 @@ def _validate_id(value, seen):
 
 def _matches_phrase(password, c):
     if c["append_number"]:
-        if len(password) < 2 or any(ch not in DIGITS for ch in password[-2:]):
+        digits = PASSPHRASE_SUFFIX_DIGITS
+        if len(password) < digits or any(ch not in DIGITS for ch in password[-digits:]):
             return False
-        password = password[:-2]
+        password = password[:-digits]
     words = {word.title() if c["capitalize"] else word for word in WORDS}
     # Separators can be empty or occur inside words. Track all possible word boundaries.
     positions = {0}
     for index in range(c["word_count"]):
         separator = c["separator"] if index else ""
         starts = [pos + len(separator) for pos in positions if password.startswith(separator, pos)]
-        positions = {pos + size for pos in starts for size in range(4, 8)
+        positions = {pos + size for pos in starts for size in range(MIN_WORD_LENGTH, MAX_WORD_LENGTH + 1)
                      if pos + size <= len(password) and password[pos:pos + size] in words}
     return len(password) in positions
 
@@ -78,7 +76,7 @@ def _matches_password(password, mode, c):
     pools = _password_pools(c)
     alphabet = set(_alphabet(pools))
     return (all(ch in alphabet for ch in password)
-            and (not c["start_with_letter"] or password[0] in UPPER + LOWER)
+            and (not c["start_with_letter"] or password[0] in LETTERS)
             and all(sum(ch in pool for ch in password) >= c[f"min_{name}"]
                     for name, pool in pools.items()))
 

@@ -4,7 +4,10 @@ from PyQt6.QtCore import QAbstractAnimation, QPropertyAnimation, QTimer, Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QWidget
 
 from .theme import TOKENS
-from .widgets import CLIPBOARD_TIMEOUT_MS, add_button
+from .widgets import CLIPBOARD_TIMEOUT_MS, MILLISECONDS_PER_SECOND, add_button
+
+
+CLIPBOARD_PROGRESS_SIZE = (60, 7)
 
 
 class NotificationBanner(QFrame):
@@ -21,7 +24,7 @@ class NotificationBanner(QFrame):
         layout.addWidget(self.message, 1)
         self.clip = QWidget()
         controls = QHBoxLayout(self.clip)
-        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setContentsMargins(*TOKENS["no_margins"])
         self.seconds = QLabel()
         self.seconds.setProperty("badge", True)
         self.seconds.setProperty("mono", True)
@@ -33,7 +36,7 @@ class NotificationBanner(QFrame):
         self.animation.setStartValue(CLIPBOARD_TIMEOUT_MS)
         self.animation.setEndValue(0)
         self.progress.setTextVisible(False)
-        self.progress.setFixedSize(60, 7)
+        self.progress.setFixedSize(*CLIPBOARD_PROGRESS_SIZE)
         controls.addWidget(self.seconds)
         controls.addWidget(self.progress)
         self.clear_button = add_button(controls, "Clear Now", clear_clipboard) if clear_clipboard else None
@@ -68,7 +71,8 @@ class NotificationBanner(QFrame):
         if milliseconds is None:
             self.animation.stop()
         else:
-            self.seconds.setText(f"{(milliseconds + 999) // 1000}s")
+            seconds = (milliseconds + MILLISECONDS_PER_SECOND - 1) // MILLISECONDS_PER_SECOND
+            self.seconds.setText(f"{seconds}s")
             if milliseconds and self.animation.state() != QAbstractAnimation.State.Running:
                 self.animation.start()
             self.animation.setCurrentTime(CLIPBOARD_TIMEOUT_MS - milliseconds)

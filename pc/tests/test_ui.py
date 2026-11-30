@@ -8,21 +8,47 @@ import time
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtCore import QEvent, QPoint, QTimer, Qt
-from PyQt6.QtGui import QDrag
+from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
+from PyQt6.QtGui import QDrag, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
 
 from pc import engine
+from pc.ui.account_editor import AccountEditor
 from pc.ui.accounts_tree import FolderPicker
 from pc.ui.banner import NotificationBanner
-from pc.ui.theme import TOKENS
+from pc.ui.system import PROTECTED_NAMES, _source_filenames, check_vault_path
+from pc.ui.theme import DARK, LIGHT, TOKENS
+from pc.ui.transitions import FadeTabs
 from pc.ui.widgets import CLIPBOARD_TIMEOUT_MS, SecretField
 from pc.ui.window import VaultWindow
 
 
 def folder(name):
     return {"type": "folder", "id": engine.new_id(), "name": name, "children": []}
+
+
+class ProtectedNameTests(unittest.TestCase):
+    def test_source_filenames_are_protected_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("main.py", "vault_crypto.py", "transitions.py", "account_editor.py", "test_ui.py",
+                         "engine.py", "ui.py"):
+                with self.subTest(name=name):
+                    self.assertIn(name, PROTECTED_NAMES)
+                    with self.assertRaisesRegex(engine.VaultError, "app source file"):
+                        check_vault_path(root / name.upper())
+            check_vault_path(root / "vault.json")
+
+    def test_filename_discovery_includes_new_nested_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested = root / "new" / "feature"
+            nested.mkdir(parents=True)
+            (nested / "Future_Module.py").touch()
+            (nested / "ignored.txt").touch()
+            (nested / "folder.py").mkdir()
+            self.assertEqual(_source_filenames(root), {"future_module.py"})
 
 
 class DesktopTests(unittest.TestCase):
@@ -53,6 +79,10 @@ class DesktopTests(unittest.TestCase):
             QTest.qWait(10)
         self.assertIsNone(self.win.thread)
 
+    def click_editor_button(self, text):
+        button = next(button for button in self.w.editor.findChildren(QPushButton) if button.text() == text)
+        button.click()
+
     def tearDown(self):
         self.await_worker()
         self.win.reset()
@@ -63,18 +93,19 @@ class DesktopTests(unittest.TestCase):
 
     def test_inspect_edit_generate_and_remember(self):
         w = self.w
-        w.explorer.tree.setCurrentItem(w.explorer.items[self.entry["id"]])
+        self.assertIsInstance(w.editor, AccountEditor)
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
         self.assertIs(w.panes.currentWidget(), w.detail)
         self.assertEqual(w.detail.pills[2].value, "6-Digit PIN")
         self.assertEqual(w.detail.fields.item(0, 1).text(), "One")
         w.edit_entry()
         note = "Key 2 reminder\nRecovery email 🔑"
-        w.note.setPlainText(note)
-        w.add_field()
-        self.assertEqual(w.fields.cellWidget(1, 0).placeholderText(), "e.g. Website, Recovery Email")
-        self.assertEqual(w.fields.cellWidget(1, 1).placeholderText(), "e.g. https://...")
-        w.remove_field()
-        w.save_entry()
+        w.editor.note.setPlainText(note)
+        w.editor.add_field()
+        self.assertEqual(w.editor.fields.cellWidget(1, 0).placeholderText(), "e.g. Website, Recovery Email")
+        self.assertEqual(w.editor.fields.cellWidget(1, 1).placeholderText(), "e.g. https://...")
+        w.editor.remove_field()
+        self.click_editor_button("Save Entry")
         self.assertEqual(self.entry["version"], 1001)
         self.assertEqual(self.entry["password"], "123456")
         self.assertEqual(self.entry["note"], note)
@@ -86,16 +117,16 @@ class DesktopTests(unittest.TestCase):
             QTest.keyClick(w.detail.note, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
             private_copy.assert_called_once_with(note)
         w.new_entry()
-        w.label.setText("fb")
-        w.identifier.setEditText("a@gmail.com")
-        w.key2.entry.setText("sample key 2")
-        w.save_entry()
+        w.editor.label.setText("fb")
+        w.editor.identifier.setEditText("a@gmail.com")
+        w.editor.key2.entry.setText("sample key 2")
+        self.click_editor_button("Save Entry")
         self.assertEqual(w.banner.badge.property("severity"), "warning")
-        w.generate()
+        self.click_editor_button("Generate Password")
         self.await_worker()
-        self.assertEqual(w.password.entry.text(), "4QHus+U8aY^nJ-lG")
-        w.save_entry()
-        w.remember.setChecked(True)
+        self.assertEqual(w.editor.password.entry.text(), "4QHus+U8aY^nJ-lG")
+        self.click_editor_button("Save Entry")
+        w.editor.remember.setChecked(True)
         w.save()
         self.await_worker()
         self.win.lock()
@@ -105,19 +136,64 @@ class DesktopTests(unittest.TestCase):
         self.win.gate.submit()
         self.await_worker()
         w = self.win.workspace
-        self.assertEqual(w.key2.entry.text(), "sample key 2")
-        self.assertTrue(w.remember.isChecked())
+        self.assertEqual(w.editor.key2.entry.text(), "sample key 2")
+        self.assertTrue(w.editor.remember.isChecked())
         account = w.vault["accounts"]["children"][1]
-        w.explorer.tree.setCurrentItem(w.explorer.items[account["id"]])
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[account["id"]])
         self.assertEqual(w.detail.note.toPlainText(), note)
         w.edit_entry()
-        w.note.clear()
-        w.save_entry()
+        w.editor.note.clear()
+        w.editor.save_entry()
         self.assertTrue(w.detail.note.isHidden())
-        w.remember.setChecked(False)
+        w.editor.remember.setChecked(False)
         w.save()
         self.await_worker()
         self.assertEqual(engine.load_vault(self.path, b"master")["saved_key2"], "")
+
+    def test_editor_identifier_version_and_back_controls(self):
+        w = self.w
+        editor = w.editor
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        w.edit_entry()
+        self.assertFalse(editor.version.isVisible())
+        self.assertEqual(editor.legacy_version_label.text(), "1001")
+        self.click_editor_button("Change Version")
+        self.assertTrue(editor.version.isVisible())
+        self.assertEqual(editor.params()["version"], engine.LIMITS["version"][1])
+        self.assertEqual(w.indicator.text(), "Entry draft")
+        editor.identifier.setEditText("new alias")
+        self.click_editor_button("Add")
+        self.assertEqual(w.vault["identifiers"], ["new alias"])
+        self.click_editor_button("Remove")
+        self.assertEqual(w.vault["identifiers"], [])
+        self.assertEqual(editor.identifier.currentText(), "new alias")
+        with patch("pc.ui.workspace.confirm", side_effect=[False, True]):
+            self.click_editor_button("Back to Details")
+            self.assertIs(w.panes.currentWidget(), editor)
+            self.click_editor_button("Back to Details")
+        self.assertIs(w.panes.currentWidget(), w.detail)
+        self.assertEqual(editor.params()["version"], 1001)
+        self.assertEqual(editor.identifier.currentText(), "alias")
+        self.assertFalse(editor.draft())
+
+    def test_idle_lock_drops_pending_editor_result(self):
+        w = self.w
+        editor = w.editor
+        w.new_entry()
+        editor.label.setText("private label")
+        editor.key2.entry.setText("private key")
+        self.click_editor_button("Generate Password")
+        self.assertIs(self.win.work_screen, w)
+        self.win.auto_lock()
+        self.assertIsNone(self.win.workspace)
+        self.assertIsNone(self.win.work_done)
+        self.assertEqual(editor.key2.entry.text(), "")
+        self.assertEqual(editor.label.text(), "")
+        self.assertEqual(editor.password.entry.text(), "")
+        self.assertFalse(w.explorer.tree.items or w.explorer.tree.nodes)
+        self.assertFalse(w.notes.tree.items or w.notes.tree.nodes)
+        self.await_worker()
+        self.assertTrue(self.win.gate.isEnabled())
 
     def test_rotate_dialog_and_failed_write(self):
         w = self.w
@@ -202,7 +278,7 @@ class DesktopTests(unittest.TestCase):
         banner.countdown(0)
         QTest.qWait(TOKENS["expiry_hold_ms"] + 100)
         self.assertFalse(banner.isVisible())
-        self.w.explorer.tree.setCurrentItem(self.w.explorer.items[self.entry["id"]])
+        self.w.explorer.tree.setCurrentItem(self.w.explorer.tree.items[self.entry["id"]])
         self.assertIsNotNone(self.w.detail.graphicsEffect())
         self.w.edit_entry()
         self.assertIsNone(self.w.detail.graphicsEffect())
@@ -217,24 +293,120 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(TOKENS["fade_ms"] + 100)
         self.assertIsNone(self.win.gate.graphicsEffect())
 
+    def test_theme_fade_reverses_and_updates_both_screens(self):
+        transition = self.win.theme_transition
+        animation = transition.animation
+        button = self.w.theme_button
+        self.assertEqual(button.text(), "Switch to Light")
+
+        def check_finished(colors):
+            deadline = time.monotonic() + 2
+            while animation.state() == QAbstractAnimation.State.Running and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertFalse(transition.isVisible())
+            self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), colors["base"])
+
+        button.click()
+        self.assertTrue(transition.isVisible())
+        self.assertEqual(animation.state(), QAbstractAnimation.State.Running)
+        animation.setCurrentTime(animation.duration() // 3)
+        self.assertGreater(transition.veil.alphaF(), 0)
+        button.click()
+        self.assertEqual(animation.direction(), QAbstractAnimation.Direction.Backward)
+        check_finished(DARK)
+
+        button.click()
+        check_finished(LIGHT)
+        self.assertEqual(button.text(), "Switch to Dark")
+        self.win.lock()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        gate_button = self.win.gate.theme_button
+        self.assertEqual(gate_button.text(), "Switch to Dark")
+        gate_button.click()
+        check_finished(DARK)
+        self.assertEqual(gate_button.text(), "Switch to Light")
+
+    def test_tab_fades_follow_visible_pages_and_clean_up(self):
+        w = self.w
+        bar = w.tabs.tabBar()
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(1).center())
+        self.assertIs(w.tabs.currentWidget(), w.notes)
+        self.assertLess(w.notes.graphicsEffect().opacity(), 1)
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(0).center())
+        self.assertIsNone(w.notes.graphicsEffect())
+        self.assertIsNotNone(w.accounts.graphicsEffect())
+
+        w.edit_entry()
+        w.editor.tabs.setCurrentIndex(1)
+        rules_page = w.editor.tabs.currentWidget()
+        self.assertIsNone(w.accounts.graphicsEffect())
+        self.assertIsNone(w.editor.graphicsEffect())
+        self.assertIsNotNone(rules_page.graphicsEffect())
+
+        rules = w.editor.generator.findChild(FadeTabs)
+        rules.setCurrentIndex(1)
+        self.assertIsNotNone(rules.currentWidget().graphicsEffect())
+        self.assertIsNone(rules_page.graphicsEffect())
+
+        w.editor.generator.mode.setCurrentIndex(w.editor.generator.mode.findData("pin"))
+        self.assertIsNone(rules.currentWidget().graphicsEffect())
+        page = w.editor.generator.stack.currentWidget()
+        self.assertIsNotNone(page.graphicsEffect())
+        QTest.qWait(TOKENS["fade_ms"] + 100)
+        self.assertIsNone(page.graphicsEffect())
+        self.assertEqual(w.editor.generator.settings()[0], "pin")
+
+    def test_checkbox_indicators_in_both_themes(self):
+        self.w.edit_entry()
+        self.w.editor.tabs.setCurrentIndex(1)
+        QTest.qWait(TOKENS["fade_ms"] + 100)
+        check = self.w.editor.remember
+
+        def indicator_colors():
+            option = QStyleOptionButton()
+            check.initStyleOption(option)
+            rect = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
+            image = check.grab(rect).toImage()
+            return {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
+
+        for colors in (DARK, LIGHT):
+            with self.subTest(theme=colors["base"]):
+                check.setEnabled(True)
+                check.setTristate(False)
+                check.setChecked(False)
+                check.setFocus()
+                self.assertTrue({colors["inset"], colors["focus"]} <= indicator_colors())
+                QTest.keyClick(check, Qt.Key.Key_Space)
+                self.assertTrue(check.isChecked())
+                self.assertTrue({colors["mark"], colors["check_ink"]} <= indicator_colors())
+                check.setCheckState(Qt.CheckState.PartiallyChecked)
+                self.assertIn(colors["check_ink"], indicator_colors())
+                check.setEnabled(False)
+                self.assertTrue({colors["disabled_mark"], colors["disabled_check_ink"]} <= indicator_colors())
+                check.setChecked(False)
+                self.assertIn(colors["disabled_bg"], indicator_colors())
+            if colors is DARK:
+                self.win.toggle_theme()
+                QTest.qWait(TOKENS["theme_ms"] + 100)
+
     def test_tree_moves_depth_and_selection(self):
         w = self.w
         explorer = w.explorer
         source_id = self.entry["id"]
         group_id = self.group["id"]
         self.assertTrue(explorer.tree.dragEnabled())
-        explorer.tree.setCurrentItem(explorer.items[source_id])
-        self.assertTrue(explorer.tree.move_item(explorer.items[source_id], explorer.items[group_id]))
+        explorer.tree.setCurrentItem(explorer.tree.items[source_id])
+        self.assertTrue(explorer.tree.move_item(explorer.tree.items[source_id], explorer.tree.items[group_id]))
         self.assertIs(self.group["children"][0], self.entry)
         self.assertEqual(w.detail.path.value, "Accounts / Gaming")
-        self.assertIsNotNone(explorer.tree.itemWidget(explorer.items[source_id], 1))
-        self.assertFalse(explorer.tree.move_item(explorer.items[group_id], explorer.items[source_id]))
+        self.assertIsNotNone(explorer.tree.itemWidget(explorer.tree.items[source_id], 1))
+        self.assertFalse(explorer.tree.move_item(explorer.tree.items[group_id], explorer.tree.items[source_id]))
         picker = FolderPicker(explorer.root, self.entry, self.group, explorer)
         self.assertEqual(picker.tree.topLevelItem(0).text(0), "Accounts")
         picker.reject()
         notes = w.notes
         self.assertTrue(notes.tree.dragEnabled())
-        root = notes.nodes["root"]
+        root = notes.tree.nodes["root"]
         parent = root
         for depth in range(engine.MAX_TREE_DEPTH):
             child = folder(str(depth))
@@ -244,14 +416,14 @@ class DesktopTests(unittest.TestCase):
         note = dict(type="note", id=engine.new_id(), name="Text", content="original")
         root["children"].extend([other, note])
         notes.after_move("root")
-        self.assertFalse(notes.tree.move_item(notes.items[other["id"]], notes.items[parent["id"]]))
+        self.assertFalse(notes.tree.move_item(notes.tree.items[other["id"]], notes.tree.items[parent["id"]]))
         self.assertEqual(w.banner.badge.property("severity"), "warning")
         first = root["children"][0]
-        self.assertFalse(notes.tree.move_item(notes.items[first["id"]], notes.items[parent["id"]]))
-        self.assertTrue(notes.tree.move_item(notes.items[note["id"]], notes.items[parent["id"]]))
+        self.assertFalse(notes.tree.move_item(notes.tree.items[first["id"]], notes.tree.items[parent["id"]]))
+        self.assertTrue(notes.tree.move_item(notes.tree.items[note["id"]], notes.tree.items[parent["id"]]))
         notes.editor.setPlainText("changed")
         self.assertEqual(parent["children"][0]["content"], "changed")
-        self.assertTrue(notes.tree.move_item(notes.items[note["id"]], notes.root_item, 0))
+        self.assertTrue(notes.tree.move_item(notes.tree.items[note["id"]], notes.tree.topLevelItem(0), 0))
         self.assertIs(root["children"][0], note)
         engine.validate_vault(w.vault)
         self.assertEqual(w.indicator.text(), "Unsaved")
@@ -282,7 +454,7 @@ class DesktopTests(unittest.TestCase):
         notes = w.notes
         note = dict(type="note", id=engine.new_id(), name="Text", content="original")
         group = folder("Archive")
-        notes.nodes["root"]["children"].extend([note, group])
+        notes.tree.nodes["root"]["children"].extend([note, group])
         notes.after_move("root")
         for tab, explorer, source, destination in (
             (w.accounts, w.explorer, self.entry, self.group),
@@ -292,7 +464,7 @@ class DesktopTests(unittest.TestCase):
             self.app.processEvents()
             tree = explorer.tree
             def point(node):
-                rect = tree.visualItemRect(explorer.items[node["id"]])
+                rect = tree.visualItemRect(explorer.tree.items[node["id"]])
                 pos = QPoint(rect.left() + 12, rect.center().y())
                 return self.win.mapFromGlobal(tree.viewport().mapToGlobal(pos))
 
@@ -311,7 +483,7 @@ class DesktopTests(unittest.TestCase):
             QTest.qWait(180)
             timeout.stop()
             self.assertEqual(destination["children"], [source])
-            self.assertEqual(explorer.items[source["id"]].parent(), explorer.items[destination["id"]])
+            self.assertEqual(explorer.tree.items[source["id"]].parent(), explorer.tree.items[destination["id"]])
 
     def test_keyboard_activity_restarts_idle_timer(self):
         self.win.idle_timer.start(300)

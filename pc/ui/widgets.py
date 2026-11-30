@@ -1,10 +1,10 @@
 """Shared controls, dialogs and desktop styling."""
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PyQt6.QtGui import QKeySequence
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
-    QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QMenu, QMessageBox,
-    QPlainTextEdit, QPushButton, QStackedWidget, QWidget,
+    QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QWidget,
 )
 
 from .theme import TOKENS
@@ -15,10 +15,23 @@ FILE_FILTER = "All Files (*)"
 PRIVATE_DIALOG = QFileDialog.Option.DontUseNativeDialog
 MAX_TEXT_LENGTH = 2_147_483_647
 CLIPBOARD_TIMEOUT_MS = 20_000
-IDLE_LOCK_MS = 5 * 60 * 1000
+MILLISECONDS_PER_SECOND = 1000
+MILLISECONDS_PER_MINUTE = 60 * MILLISECONDS_PER_SECOND
+IDLE_LOCK_MS = 5 * MILLISECONDS_PER_MINUTE
 CLIPBOARD_TICK_MS = 100
 CLIPBOARD_RETRY_MS = 200
 FIELD_HEADERS = ("Field Name", "Value")
+ACCOUNT_NOTE_MAX_HEIGHT = 76
+CHEVRON_HALF_WIDTH = 3
+CHEVRON_HALF_HEIGHT = 2
+CHEVRON_STROKE_WIDTH = 1.5
+EXPLORER_SPLITTER_STRETCH = (1, 2)
+
+
+def size_explorer_splitter(splitter, sizes):
+    for index, stretch in enumerate(EXPLORER_SPLITTER_STRETCH):
+        splitter.setStretchFactor(index, stretch)
+    splitter.setSizes(sizes)
 
 
 def make_line_edit(text="", *, placeholder="", mono=False):
@@ -30,47 +43,56 @@ def make_line_edit(text="", *, placeholder="", mono=False):
     return entry
 
 
-class FadeStack(QStackedWidget):
-    def __init__(self):
-        super().__init__()
-        self.animation = QPropertyAnimation(self)
-        self.animation.setPropertyName(b"opacity")
-        self.animation.setDuration(TOKENS["fade_ms"])
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.animation.setStartValue(0.0)
-        self.animation.setEndValue(1.0)
-        self.animation.finished.connect(self.clear_effect)
-        self.currentChanged.connect(self.fade_in)
-
-    def clear_effect(self):
-        self.animation.stop()
-        effect = self.animation.targetObject()
-        if effect is not None:
-            self.animation.setTargetObject(None)
-            effect.parent().setGraphicsEffect(None)
-
-    def fade_in(self):
-        self.clear_effect()
-        page = self.currentWidget()
-        if page is None or not self.isVisible():
-            return
-        # Qt cannot paint nested opacity effects reliably during overlapping fades.
-        parent = self.parentWidget()
-        while parent is not None:
-            if isinstance(parent, FadeStack):
-                parent.clear_effect()
-            parent = parent.parentWidget()
-        effect = QGraphicsOpacityEffect(page)
-        page.setGraphicsEffect(effect)
-        self.animation.setTargetObject(effect)
-        self.animation.start()
-
-
 def add_button(layout, text, action):
     button = QPushButton(text)
     button.clicked.connect(action)
     layout.addWidget(button)
     return button
+
+
+def _draw_chevron(painter, rect, color, *, up=False):
+    center = QRectF(rect).center()
+    rise = -CHEVRON_HALF_HEIGHT if up else CHEVRON_HALF_HEIGHT
+    pen = QPen(color, CHEVRON_STROKE_WIDTH)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(pen)
+    painter.drawPolyline(QPolygonF([
+        center + QPointF(-CHEVRON_HALF_WIDTH, -rise), center + QPointF(0, rise),
+        center + QPointF(CHEVRON_HALF_WIDTH, -rise),
+    ]))
+
+
+class StyledComboBox(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        rect = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxArrow, self,
+        )
+        painter = QPainter(self)
+        _draw_chevron(painter, rect, option.palette.color(QPalette.ColorRole.Text))
+        painter.end()
+
+
+class StyledSpinBox(QSpinBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        painter = QPainter(self)
+        for up, control, step in (
+            (True, QStyle.SubControl.SC_SpinBoxUp, self.StepEnabledFlag.StepUpEnabled),
+            (False, QStyle.SubControl.SC_SpinBoxDown, self.StepEnabledFlag.StepDownEnabled),
+        ):
+            rect = self.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, control, self)
+            group = QPalette.ColorGroup.Disabled
+            if self.isEnabled() and option.stepEnabled & step:
+                group = QPalette.ColorGroup.Active
+            _draw_chevron(painter, rect, option.palette.color(group, QPalette.ColorRole.Text), up=up)
+        painter.end()
 
 
 def confirm(parent, title, text):
@@ -133,7 +155,7 @@ class AccountNoteEdit(_PrivateClipboard, QPlainTextEdit):
         super().__init__(copy)
         self.setAccessibleName("Account note")
         self.setReadOnly(readonly)
-        self.setMaximumHeight(76)
+        self.setMaximumHeight(ACCOUNT_NOTE_MAX_HEIGHT)
         if not readonly:
             self.setPlaceholderText("Optional notes, Key 2 reminders, or recovery info...")
 
@@ -159,7 +181,7 @@ class SecretField(QWidget):
         self.entry.setEchoMode(QLineEdit.EchoMode.Password)
         self.setFocusProxy(self.entry)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(*TOKENS["no_margins"])
         layout.addWidget(self.entry, 1)
         self.reveal = add_button(layout, "Show", self.toggle)
 

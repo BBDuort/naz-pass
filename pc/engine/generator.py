@@ -2,24 +2,30 @@
 
 import hashlib
 import math
+from string import ascii_lowercase, ascii_uppercase, digits
 
-if __package__:
-    from .vault_crypto import VaultError
-    from .wordlist import WORDS
-else:
-    from vault_crypto import VaultError
-    from wordlist import WORDS
+from .vault_crypto import VaultError
+from .wordlist import WORDS
 
 
 LIMITS = {
     "password_length": (4, 64), "min_pool": (0, 64), "pattern_length": (1, 64),
     "word_count": (3, 12), "pin_length": (4, 12), "version": (1, 999),
 }
-UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-LOWER = "abcdefghijklmnopqrstuvwxyz"
-DIGITS = "0123456789"
+UPPER = ascii_uppercase
+LOWER = ascii_lowercase
+LETTERS = UPPER + LOWER
+DIGITS = digits
 SYMBOLS = "!@#$%^&*_-+=?"
 POOLS = {"upper": UPPER, "lower": LOWER, "digits": DIGITS, "symbols": SYMBOLS}
+LOOKALIKE_CHARACTERS = "0O1lI|"
+PBKDF2_ITERATIONS = 100_000
+PBKDF2_BLOCK_BYTES = hashlib.sha256().digest_size
+MIN_STREAM_BYTES = 128
+BITS_PER_BYTE = 8
+FINGERPRINT_LENGTH = 4
+PASSPHRASE_SUFFIX_DIGITS = 2
+PASSPHRASE_SUFFIX_RANGE = len(DIGITS) ** PASSPHRASE_SUFFIX_DIGITS
 
 
 def _integer(value, minimum, maximum, label):
@@ -69,7 +75,7 @@ def _settings(mode, config):
 def _filtered_pools(config, active):
     excluded = set(config["exclude_chars"])
     if config["exclude_lookalikes"]:
-        excluded.update("0O1lI|")
+        excluded.update(LOOKALIKE_CHARACTERS)
     pools = {}
     for name in active:
         source = config["custom_symbols"] if name == "symbols" else POOLS[name]
@@ -94,7 +100,7 @@ def _password_pools(c):
         if not ({"upper", "lower"} & pools.keys()):
             raise VaultError("Enable a letter pool to start with a letter.")
         if reserved == c["length"] and not any(
-            c[f"min_{name}"] and any(ch in UPPER + LOWER for ch in pool)
+            c[f"min_{name}"] and any(ch in LETTERS for ch in pool)
             for name, pool in pools.items()
         ):
             raise VaultError("Leave room in the minimum counts for a starting letter.")
@@ -126,16 +132,20 @@ def estimate_entropy(mode: str, config: dict) -> tuple[float, str]:
         bits = [math.log2(len(pools[ch])) for ch in c["pattern"] if ch in pools]
         return sum(bits), f"{len(bits)} generated positions"
     if mode == "passphrase":
-        extra = math.log2(100) if c["append_number"] else 0
-        return c["word_count"] * 8.0 + extra, "256 words" + (" + 2 digits" if extra else "")
-    following = 9 if c["no_repeats"] else 10
-    return math.log2(10) + (c["length"] - 1) * math.log2(following), (
-        "10 digits, no adjacent repeats" if c["no_repeats"] else "10 digits"
-    )
+        bits = c["word_count"] * math.log2(len(WORDS))
+        summary = f"{len(WORDS)} words"
+        if c["append_number"]:
+            bits += math.log2(PASSPHRASE_SUFFIX_RANGE)
+            summary += f" + {PASSPHRASE_SUFFIX_DIGITS} digits"
+        return bits, summary
+    digit_count = len(DIGITS)
+    following = digit_count - int(c["no_repeats"])
+    suffix = ", no adjacent repeats" if c["no_repeats"] else ""
+    return math.log2(digit_count) + (c["length"] - 1) * math.log2(following), f"{digit_count} digits{suffix}"
 
 
 def _width(size):
-    return max(1, ((size - 1).bit_length() + 7) // 8)
+    return max(1, ((size - 1).bit_length() + BITS_PER_BYTE - 1) // BITS_PER_BYTE)
 
 
 def _draw(pool, stream):
@@ -149,22 +159,23 @@ def _password(c, pools, alphabet, stream):
     slots = [pool for name, pool in pools.items() for _ in range(c[f"min_{name}"])]
     slots.extend([alphabet] * (c["length"] - len(slots)))
     chars = [_draw(pool, stream) for pool in slots]
-    letters = UPPER + LOWER
-    if c["start_with_letter"] and not any(ch in letters for ch in chars):
+    if c["start_with_letter"] and not any(ch in LETTERS for ch in chars):
         # Replace only a slot whose original pool permits the replacement.
-        pos = next(i for i, pool in enumerate(slots) if any(ch in letters for ch in pool))
-        chars[pos] = _draw("".join(ch for ch in slots[pos] if ch in letters), stream)
+        pos = next(i for i, pool in enumerate(slots) if any(ch in LETTERS for ch in pool))
+        chars[pos] = _draw("".join(ch for ch in slots[pos] if ch in LETTERS), stream)
     for i in range(len(chars) - 1, 0, -1):
         j = next(stream) % (i + 1)
         chars[i], chars[j] = chars[j], chars[i]
-    if c["start_with_letter"] and chars[0] not in letters:
-        pos = next(i for i, ch in enumerate(chars) if ch in letters)
+    if c["start_with_letter"] and chars[0] not in LETTERS:
+        pos = next(i for i, ch in enumerate(chars) if ch in LETTERS)
         chars[0], chars[pos] = chars[pos], chars[0]
     return "".join(chars)
 
 
 def fingerprint(key2):
-    return hashlib.sha256(key2.encode("utf-8")).hexdigest()[:4] if key2 else "----"
+    if not key2:
+        return "-" * FINGERPRINT_LENGTH
+    return hashlib.sha256(key2.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
 
 
 def generate_secret(key2, label, identifier, version, mode, config):
@@ -179,7 +190,7 @@ def generate_secret(key2, label, identifier, version, mode, config):
         alphabet = _alphabet(pools)
         required = c["length"] * _width(len(alphabet)) + c["length"] - 1
         if c["start_with_letter"]:
-            required += 1  # at most 52 possible ASCII letters
+            required += _width(len(LETTERS))
     elif mode == "pattern":
         tokens = _pattern_pools(c)
         required = sum(_width(len(tokens[ch])) for ch in c["pattern"] if ch in tokens)
@@ -187,9 +198,10 @@ def generate_secret(key2, label, identifier, version, mode, config):
         required = c["word_count"] + int(c["append_number"])
     else:
         required = c["length"]
-    dklen = max(128, 32 * ((required + 31) // 32))
+    blocks = (required + PBKDF2_BLOCK_BYTES - 1) // PBKDF2_BLOCK_BYTES
+    dklen = max(MIN_STREAM_BYTES, blocks * PBKDF2_BLOCK_BYTES)
     salt = f"{label}|{identifier}|v{version}".encode("utf-8")
-    stream = iter(hashlib.pbkdf2_hmac("sha256", key2.encode("utf-8"), salt, 100_000, dklen))
+    stream = iter(hashlib.pbkdf2_hmac("sha256", key2.encode("utf-8"), salt, PBKDF2_ITERATIONS, dklen))
     if mode == "password":
         return _password(c, pools, alphabet, stream)
     if mode == "pattern":
@@ -199,7 +211,10 @@ def generate_secret(key2, label, identifier, version, mode, config):
         if c["capitalize"]:
             words = [word.title() for word in words]
         phrase = c["separator"].join(words)
-        return phrase + (f"{next(stream) % 100:02d}" if c["append_number"] else "")
+        if c["append_number"]:
+            number = next(stream) % PASSPHRASE_SUFFIX_RANGE
+            phrase += f"{number:0{PASSPHRASE_SUFFIX_DIGITS}d}"
+        return phrase
     digits = []
     for _ in range(c["length"]):
         pool = DIGITS.replace(digits[-1], "") if digits and c["no_repeats"] else DIGITS
