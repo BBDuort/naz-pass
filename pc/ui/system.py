@@ -9,8 +9,10 @@ from . import engine
 
 
 PROTECTED_NAMES = {
+    "vault_crypto.py", "vault_schema.py", "generator.py",
     "main.py", "engine.py", "ui.py", "__init__.py", "system.py", "widgets.py",
-    "test_engine.py", "wordlist.py", "accounts_tree.py", "generator_panel.py",
+    "test_engine.py", "test_ui.py", "wordlist.py", "accounts_tree.py", "generator_panel.py",
+    "theme.py", "banner.py", "tree_move.py", "account_detail.py",
     "gate.py", "notepad.py", "workspace.py", "window.py",
 }
 

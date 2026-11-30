@@ -3,46 +3,55 @@
 import os
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import engine
+from .banner import NotificationBanner
 from .system import check_vault_path, create_vault
-from .widgets import FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm
+from .widgets import FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
 
 
 class Gate(QWidget):
     def __init__(self, window):
         super().__init__()
         self.window = window
-        panel = QWidget()
+        panel = QFrame()
+        panel.setProperty("card", True)
         panel.setMinimumWidth(440)
         form = QVBoxLayout(panel)
         layout = QVBoxLayout(self)
-        layout.addWidget(panel, alignment=Qt.AlignmentFlag.AlignCenter)
+        bar = QHBoxLayout()
+        bar.addStretch()
+        add_button(bar, "Dark / Light", window.toggle_theme)
+        layout.addLayout(bar)
+        layout.addWidget(panel, 1, alignment=Qt.AlignmentFlag.AlignCenter)
+        title = QLabel("NazPass")
+        title.setProperty("heading", True)
+        form.addWidget(title)
 
         actions = QHBoxLayout()
         add_button(actions, "Open Existing Vault...", self.browse)
         add_button(actions, "Create New Vault...", self.choose_new)
         form.addLayout(actions)
 
-        self.path_field = QLineEdit()
+        self.path_field = make_line_edit(placeholder="No vault selected")
         self.path_field.setReadOnly(True)
-        self.path_field.setPlaceholderText("No vault selected")
         self.path_field.setAccessibleName("Selected vault path")
         form.addWidget(self.path_field)
 
-        self.key = SecretField()
-        self.confirm_key = SecretField()
+        self.key = SecretField(copy=window.copy_password)
+        self.confirm_key = SecretField(copy=window.copy_password)
         keys = QFormLayout()
         keys.addRow("Vault Master Key (Key 1)", self.key)
         keys.addRow("Confirm Vault Master Key", self.confirm_key)
         self.confirm_label = keys.labelForField(self.confirm_key)
         form.addLayout(keys)
+        self.replace = QCheckBox("Replace the selected file with an empty vault")
+        form.addWidget(self.replace)
         self.submit_button = add_button(form, "Unlock Vault", self.submit)
         self.submit_button.setProperty("primary", True)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        form.addWidget(self.status)
+        self.banner = NotificationBanner(window.clear_clipboard)
+        layout.addWidget(self.banner)
         self.key.entry.returnPressed.connect(self.submit)
         self.confirm_key.entry.returnPressed.connect(self.submit)
         self.set_path("", creating=False)
@@ -56,10 +65,12 @@ class Gate(QWidget):
         self.path_field.setText(os.path.normpath(path) if path else "")
         self.confirm_label.setVisible(creating)
         self.confirm_key.setVisible(creating)
+        self.replace.setChecked(False)
+        self.replace.setVisible(creating and os.path.isfile(path))
         self.submit_button.setText("Create Vault" if creating else "Unlock Vault")
         self.key.reset()
         self.confirm_key.reset()
-        self.status.clear()
+        self.banner.clear()
         self.key.setFocus()
 
     def browse(self):
@@ -80,7 +91,7 @@ class Gate(QWidget):
         try:
             check_vault_path(path)
         except engine.VaultError as exc:
-            self.status.setText(str(exc))
+            self.banner.notify(str(exc), "error")
             return
         self.set_path(path, creating=True)
 
@@ -90,10 +101,10 @@ class Gate(QWidget):
         path = self.path
         key = self.key.entry.text()
         if not path or not key:
-            self.status.setText("Choose a vault file and enter the Vault Master Key (Key 1).")
+            self.banner.notify("Choose a vault file and enter the Vault Master Key (Key 1).", "warning")
             return
         if self.creating and self.confirm_key.entry.text() != key:
-            self.status.setText("The vault master keys do not match.")
+            self.banner.notify("The vault master keys do not match.", "warning")
             return
 
         creating = self.creating
@@ -102,14 +113,20 @@ class Gate(QWidget):
             try:
                 check_vault_path(path)
             except engine.VaultError as exc:
-                self.status.setText(str(exc))
+                self.banner.notify(str(exc), "error")
                 return
             replace = os.path.isfile(path)
             if not replace and os.path.lexists(path):
-                self.status.setText("Choose a regular filename.")
+                self.banner.notify("Choose a regular filename.", "warning")
                 return
+            if replace and not self.replace.isChecked():
+                self.replace.show()
+                self.banner.notify("Confirm replacement or choose a different filename.", "warning")
+                return
+
             if replace and not confirm(
-                self, "Replace existing file?", f"Replace this file with an empty vault?\n{path}",
+                self, "Confirm file replacement",
+                f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{path}",
             ):
                 return
 

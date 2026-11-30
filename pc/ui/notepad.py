@@ -2,21 +2,24 @@
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QInputDialog, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
-    QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QMenu, QPlainTextEdit, QSplitter,
+    QStyle, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .tree_move import MoveTree, configure_item
 from .widgets import add_button, confirm
 
 
 class Notepad(QSplitter):
     changed = pyqtSignal()
+    warning = pyqtSignal(str)
 
     def __init__(self, root):
         super().__init__(Qt.Orientation.Horizontal)
         self.setChildrenCollapsible(False)
         self.nodes = {}
+        self.items = {}
 
         explorer = QWidget()
         layout = QVBoxLayout(explorer)
@@ -29,7 +32,9 @@ class Notepad(QSplitter):
         toolbar.addStretch(1)
         layout.addLayout(toolbar)
 
-        self.tree = QTreeWidget()
+        self.tree = MoveTree(self.nodes)
+        self.tree.warning.connect(self.warning)
+        self.tree.moved.connect(self.after_move)
         self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName("Encrypted Notepad Explorer")
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -42,7 +47,8 @@ class Notepad(QSplitter):
         self.editor.setPlaceholderText("Select or create a note")
         self.editor.setUndoRedoEnabled(False)
         self.addWidget(self.editor)
-        self.setStretchFactor(1, 1)
+        self.setStretchFactor(0, 1)
+        self.setStretchFactor(1, 2)
         self.setSizes([300, 520])
 
         self.tree.currentItemChanged.connect(self.select_item)
@@ -53,7 +59,9 @@ class Notepad(QSplitter):
 
     def add_item(self, parent, node):
         node_id = node["id"]
-        item = QTreeWidgetItem(parent, ["Root" if node_id == "root" else node["name"]])
+        item = QTreeWidgetItem(parent, [node["name"]])
+        configure_item(item, node)
+        self.items[node_id] = item
         item.setData(0, Qt.ItemDataRole.UserRole, node_id)
         self.nodes[node_id] = node
         if node["type"] == "folder":
@@ -64,6 +72,20 @@ class Notepad(QSplitter):
             icon = QStyle.StandardPixmap.SP_FileIcon
         item.setIcon(0, self.style().standardIcon(icon))
         return item
+
+    def after_move(self, node_id):
+        root = self.nodes["root"]
+        expanded = [key for key, item in self.items.items() if item.isExpanded()]
+        with QSignalBlocker(self.tree):
+            self.tree.clear()
+            self.root_item = self.add_item(self.tree, root)
+            for key in expanded:
+                self.items[key].setExpanded(True)
+            item = self.items[node_id]
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
+        self.select_item(item, None)
+        self.changed.emit()
 
     def node_for(self, item):
         return self.nodes[item.data(0, Qt.ItemDataRole.UserRole)]
@@ -93,7 +115,7 @@ class Notepad(QSplitter):
             name = name.strip()
             if name:
                 return name
-            QMessageBox.warning(self, title, "Enter a name.")
+            self.warning.emit("Enter a name.")
         return None
 
     def create_item(self, kind):
@@ -107,8 +129,7 @@ class Notepad(QSplitter):
                 depth += 1
                 ancestor = ancestor.parent()
             if depth >= engine.MAX_TREE_DEPTH:
-                QMessageBox.warning(self, "New folder",
-                                    f"Folders can be nested up to {engine.MAX_TREE_DEPTH} levels.")
+                self.warning.emit(f"Folder nesting limit reached ({engine.MAX_TREE_DEPTH} levels).")
                 return
         name = self.prompt_name(f"New {kind}")
         if name is None:
@@ -158,13 +179,14 @@ class Notepad(QSplitter):
         while pending:
             removed = pending.pop()
             del self.nodes[removed["id"]]
+            del self.items[removed["id"]]
             pending.extend(removed.get("children", ()))
         self.changed.emit()
 
     def show_menu(self, point):
         item = self.tree.itemAt(point) or self.root_item
         self.tree.setCurrentItem(item)
-        menu = QMenu()
+        menu = QMenu(self)
         menu.addAction("+ Folder", lambda: self.create_item("folder"))
         menu.addAction("+ Note", lambda: self.create_item("note"))
         menu.addSeparator()
@@ -178,4 +200,5 @@ class Notepad(QSplitter):
             self.editor.clear()
             self.tree.clear()
         self.nodes.clear()
+        self.items.clear()
         self.root_item = None

@@ -2,12 +2,16 @@
 
 import os
 
-from PyQt6.QtCore import QThread, QTimer, Qt, pyqtSlot
-from PyQt6.QtWidgets import QApplication, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSlot
+from PyQt6.QtGui import QDrag
+from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QVBoxLayout, QWidget
 
 from .gate import Gate
 from .system import VaultWorker, windows_clipboard
-from .widgets import APP_NAME, STYLESHEET
+from .theme import apply_theme
+from .widgets import (
+    APP_NAME, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS, FadeStack,
+)
 from .workspace import Workspace
 
 
@@ -15,9 +19,11 @@ class VaultWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setStyleSheet(STYLESHEET)
-        self.resize(940, 610)
-        self.setMinimumSize(840, 550)
+        self.setObjectName("vaultWindow")
+        self.dark = True
+        apply_theme(self.dark)
+        self.resize(840, 540)
+        self.setMinimumSize(700, 480)
         self.appkey = bytearray()
         self.thread = None
         self.worker = None
@@ -26,17 +32,23 @@ class VaultWindow(QWidget):
 
         self.clipboard_sequence = None
         self.clipboard_text = None
-        self.clipboard_remaining = 0
+        self.clipboard_elapsed = QElapsedTimer()
         self.clipboard_timer = QTimer(self)
-        self.clipboard_timer.setInterval(1000)
+        self.clipboard_timer.setInterval(CLIPBOARD_TICK_MS)
         self.clipboard_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.clipboard_timer.timeout.connect(self.tick_clipboard)
         self.clipboard_retry = QTimer(self)
         self.clipboard_retry.setSingleShot(True)
-        self.clipboard_retry.setInterval(200)
+        self.clipboard_retry.setInterval(CLIPBOARD_RETRY_MS)
         self.clipboard_retry.timeout.connect(self.retry_clipboard_clear)
 
-        self.stack = QStackedWidget()
+        self.idle_timer = QTimer(self)
+        self.idle_timer.setSingleShot(True)
+        self.idle_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.idle_timer.setInterval(IDLE_LOCK_MS)
+        self.idle_timer.timeout.connect(self.auto_lock)
+        self.pending_key = None
+        self.stack = FadeStack()
         self.gate = Gate(self)
         self.workspace = None
         self.stack.addWidget(self.gate)
@@ -44,13 +56,31 @@ class VaultWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.stack)
 
-    def run(self, screen, message, task, done):
+        QApplication.instance().installEventFilter(self)
+
+    def toggle_theme(self):
+        self.dark = not self.dark
+        apply_theme(self.dark)
+
+    def eventFilter(self, watched, event):
+        if self.workspace is not None and event.type() in (
+            QEvent.Type.KeyPress, QEvent.Type.KeyRelease, QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+            QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.TouchBegin,
+            QEvent.Type.TouchUpdate,
+        ):
+            self.idle_timer.start()
+        return super().eventFilter(watched, event)
+
+    def run(self, screen, message, task, done, *, new_key=None):
         if self.thread is not None:
             return
+        self.pending_key = new_key
+        self.rotating = new_key is not None
         self.work_screen = screen
         self.work_done = done
         self.work_result = None
-        screen.status.setText(message)
+        screen.banner.notify(message)
         screen.setEnabled(False)
 
         self.thread = thread = QThread(self)
@@ -80,14 +110,28 @@ class VaultWindow(QWidget):
         screen, done = self.work_screen, self.work_done
         success, result = self.work_result
         self.work_screen = self.work_done = self.work_result = None
-        screen.setEnabled(True)
-        screen.status.clear()
-        if success:
-            done(result)
+        if screen is None:
+            # The idle timer locked the session while its worker was running.
+            self.gate.setEnabled(True)
+            if self.rotating:
+                message = "Master key changed. Unlock with the new key." if success else "Master key change failed. Use the previous key."
+                self.gate.banner.notify("Locked after inactivity. " + message, "info" if success else "error")
+            elif not success:
+                self.gate.banner.notify(f"Locked after inactivity. {result}", "error")
         else:
-            if screen is self.gate:
-                self.wipe_key()
-            screen.status.setText(result)
+            screen.setEnabled(True)
+            screen.banner.clear()
+            if success:
+                if self.pending_key is not None:
+                    self.wipe_key()
+                    self.appkey = self.pending_key
+                    self.pending_key = None
+                done(result)
+            else:
+                if screen is self.gate:
+                    self.wipe_key()
+                screen.banner.notify(result, "error")
+        self.wipe_pending_key()
         if self.close_pending:
             self.close_pending = False
             self.close()
@@ -98,12 +142,40 @@ class VaultWindow(QWidget):
         self.stack.setCurrentWidget(self.workspace)
         self.setWindowTitle(f"{APP_NAME} — {os.path.basename(path)}")
         self.gate.reset()
-        self.workspace.key2.setFocus()
+        self.gate.banner.countdown(None)
+        if self.clipboard_timer.isActive():
+            self.tick_clipboard()
+        self.workspace.explorer.search.setFocus()
+        self.idle_timer.start()
 
     def wipe_key(self):
         self.appkey[:] = bytes(len(self.appkey))
 
+    def wipe_pending_key(self):
+        if self.pending_key is not None:
+            self.pending_key[:] = bytes(len(self.pending_key))
+            self.pending_key = None
+
+    def auto_lock(self):
+        if self.workspace is None:
+            return
+        path = self.workspace.path
+        QDrag.cancel()
+        for popup in self.workspace.findChildren(QMenu):
+            popup.close()
+        for dialog in self.workspace.findChildren(QDialog):
+            dialog.reject()
+        if self.thread is not None:
+            self.work_screen = self.work_done = None
+            self.gate.setEnabled(False)
+        self.clear_clipboard()
+        self.reset()
+        self.gate.set_path(path, creating=False)
+        self.gate.banner.notify("Vault locked after 5 minutes of inactivity.")
+
     def reset(self):
+        self.idle_timer.stop()
+        self.wipe_pending_key()
         self.wipe_key()
         self.gate.reset()
         self.stack.setCurrentWidget(self.gate)
@@ -119,6 +191,10 @@ class VaultWindow(QWidget):
             self.clear_clipboard()
             self.reset()
 
+    @property
+    def active_banner(self):
+        return self.stack.currentWidget().banner
+
     def copy_password(self, password):
         try:
             if os.name == "nt":
@@ -127,28 +203,25 @@ class VaultWindow(QWidget):
                 QApplication.clipboard().setText(password)
                 self.clipboard_text = password
         except OSError:
-            self.workspace.clipboard_status.setText("Clipboard unavailable.")
-            return
+            self.active_banner.notify("Clipboard unavailable.", "error")
+            return False
         self.clipboard_retry.stop()
-        self.clipboard_remaining = 20
-        self.show_clipboard_countdown()
+        self.clipboard_elapsed.start()
+        self.active_banner.notify("Copied to clipboard.", "success")
+        self.active_banner.countdown(CLIPBOARD_TIMEOUT_MS)
         self.clipboard_timer.start()
-
-    def show_clipboard_countdown(self):
-        self.workspace.clipboard_status.setText(
-            f"Password copied — clearing in {self.clipboard_remaining}s..."
-        )
+        return True
 
     def tick_clipboard(self):
-        self.clipboard_remaining -= 1
-        if self.clipboard_remaining > 0:
-            self.show_clipboard_countdown()
-        else:
-            self.clear_clipboard()
+        remaining = max(0, CLIPBOARD_TIMEOUT_MS - self.clipboard_elapsed.elapsed())
+        if remaining or self.clear_clipboard():
+            self.active_banner.countdown(remaining)
 
     def clear_clipboard(self):
         self.clipboard_timer.stop()
-        self.clipboard_remaining = 0
+        report = self.workspace is not None or self.gate.banner.clip.isVisible()
+        self.active_banner.countdown(None)
+        self.gate.banner.countdown(None)
         if self.clipboard_sequence is None and self.clipboard_text is None:
             return True
         try:
@@ -160,15 +233,15 @@ class VaultWindow(QWidget):
                 if cleared:
                     clipboard.clear()
         except OSError:
-            if self.workspace is not None:
-                self.workspace.clipboard_status.setText("Clipboard busy. Retrying...")
+            if report:
+                self.active_banner.notify("Clipboard busy. Retrying...", "warning")
             self.clipboard_retry.start()
             return False
         self.clipboard_retry.stop()
         self.clipboard_sequence = self.clipboard_text = None
-        if self.workspace is not None:
-            message = "Clipboard cleared." if cleared else "Clipboard changed externally; left untouched."
-            self.workspace.clipboard_status.setText(message)
+        if report:
+            message = "Clipboard cleared." if cleared else "Clipboard now contains a different item."
+            self.active_banner.notify(message)
         return True
 
     def retry_clipboard_clear(self):

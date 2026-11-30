@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from pc import engine
+from pc import engine, generator, vault_crypto, vault_schema
 from pc.wordlist import WORDS
 
 
@@ -20,6 +20,18 @@ def generate(mode, config):
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_engine_reexports(self):
+        for module, names in (
+            (generator, ("UPPER", "LOWER", "DIGITS", "SYMBOLS", "WORDS", "POOLS", "TOKENS",
+                         "DEFAULTS", "LIMITS", "estimate_entropy", "fingerprint",
+                         "generate_secret", "generate_password")),
+            (vault_crypto, ("VaultError", "load_vault", "save_vault")),
+            (vault_schema, ("MAX_TREE_DEPTH", "empty_vault", "new_id", "validate_vault")),
+        ):
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIs(getattr(engine, name), getattr(module, name))
+
     def test_wordlist(self):
         self.assertEqual(len(WORDS), 256)
         self.assertEqual(len(set(WORDS)), 256)
@@ -85,6 +97,49 @@ class GeneratorTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_previous_tree_vault_gets_defaults_on_unlock(self):
+        vault = engine.empty_vault()
+        del vault["saved_key2"]
+        entry = {"type": "account", "id": engine.new_id(), "label": "fb",
+                 "identifier": "a@gmail.com", "version": 1, "mode": "pin", "config": {},
+                 "password": "123456", "custom_fields": []}
+        folder = {"type": "folder", "name": "Gaming", "id": engine.new_id(), "children": [entry]}
+        hint = "café 🔑\nRecovery email"
+        folder["children"].extend([
+            entry | {"id": engine.new_id(), "key2_hint": hint},
+            entry | {"id": engine.new_id(), "key2_hint": "old", "note": "preferred"},
+        ])
+        vault["accounts"]["children"].append(folder)
+        salt, iv = bytes(range(16)), bytes(range(12))
+        key = hashlib.pbkdf2_hmac("sha256", b"old key", salt, 600_000, 32)
+        data = AESGCM(key).encrypt(iv, json.dumps(vault).encode(), None)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault")
+            path.write_text(json.dumps({k: base64.b64encode(v).decode()
+                            for k, v in (("salt", salt), ("iv", iv), ("data", data))}))
+            original = path.read_bytes()
+            migrated = engine.load_vault(path, b"old key")
+            self.assertEqual(original, path.read_bytes())
+            self.assertEqual(migrated["saved_key2"], "")
+            accounts = migrated["accounts"]["children"][0]["children"]
+            self.assertEqual([a["note"] for a in accounts], ["", hint, "preferred"])
+            self.assertTrue(all("key2_hint" not in a for a in accounts))
+            account = accounts[0]
+            account["key2_hint"] = "obsolete"
+            with self.assertRaises(engine.VaultError):
+                vault_schema.validate_vault(migrated)
+            del account["key2_hint"]
+            for field, obj in (("saved_key2", migrated), ("note", account)):
+                for invalid in (None, 5, "\ud800"):
+                    with self.subTest(field=field, invalid=repr(invalid)):
+                        obj[field] = invalid
+                        with self.assertRaises(engine.VaultError):
+                            engine.validate_vault(migrated)
+                obj[field] = "café 🔑"
+            engine.save_vault(path, b"old key", migrated)
+            self.assertEqual(set(json.loads(path.read_bytes())), {"salt", "iv", "data"})
+            self.assertEqual(engine.load_vault(path, b"old key"), migrated)
+
     def test_encrypted_legacy_vault(self):
         # Construct the old envelope independently of the current writer.
         legacy_id = engine.new_id()
@@ -112,6 +167,8 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(vault["identifiers"], legacy["emails"])
             self.assertEqual(vault["notes"]["children"][0]["content"], legacy["notes"])
             self.assertEqual(entry["custom_fields"], [])
+            self.assertEqual(entry["note"], "")
+            self.assertEqual(vault["saved_key2"], "")
             self.assertEqual(entry["config"], engine.DEFAULTS["password"])
             vault["accounts"]["children"].append({
                 "type": "folder", "name": "Work", "id": engine.new_id(), "children": [entry],
