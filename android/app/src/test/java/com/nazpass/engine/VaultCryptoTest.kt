@@ -1,0 +1,203 @@
+package com.nazpass.engine
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.math.BigInteger
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VaultCryptoTest {
+    @get:Rule
+    val directory = TemporaryFolder()
+
+    private val fixture = vectors["vault_round_trip"].jsonObject()
+    private val key = fixture["key1"] as String
+    private val envelope = fixture["envelope"].jsonObject()
+    private val expected = fixture["decrypted_vault"].jsonObject()
+    private val encoder = Base64.getEncoder()
+    private val decoder = Base64.getDecoder()
+
+    @Test
+    fun decryptsTheDesktopVaultAndWritesCompactUtf8() {
+        val vault = VaultCrypto.loadVault(jsonBytes(envelope), key)
+        assertEquals(expected, vault.toJsonObject())
+        val encoded = VaultCrypto.saveVault(key.toCharArray(), vault)
+        val text = encoded.toString(Charsets.UTF_8)
+        val fields = VaultJson.parse(encoded).jsonObject()
+        assertEquals(setOf("salt", "iv", "data"), fields.keys)
+        assertEquals("""{"salt":"${fields["salt"]}","iv":"${fields["iv"]}","data":"${fields["data"]}"}""", text)
+        val plaintext = decryptIndependently(fields, key).toString(Charsets.UTF_8)
+        assertTrue(plaintext.startsWith("""{"identifiers":["dev@example.test","用户-💌@example.test","café-login"]"""))
+        assertTrue(plaintext.contains("À vérifier ✅\\nAndroid / Windows\\n確認済み 🔒"))
+        assertEquals(expected, VaultJson.parse(plaintext))
+        assertEquals(vault, VaultCrypto.loadVault(encoded, key))
+    }
+
+    @Test
+    fun rejectsWrongKeysAndTamperedCiphertextOrTag() {
+        val incorrect = "Incorrect vault key or damaged vault."
+        assertVaultError(incorrect) { VaultCrypto.loadVault(jsonBytes(envelope), "wrong key") }
+        val data = decoder.decode(envelope["data"] as String)
+        for (index in listOf(0, data.lastIndex)) {
+            val tampered = data.copyOf()
+            tampered[index] = (tampered[index].toInt() xor 1).toByte()
+            val changed = envelope + ("data" to encoder.encodeToString(tampered))
+            assertVaultError(incorrect) { VaultCrypto.loadVault(jsonBytes(changed), key) }
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateFieldsBeforeAndAfterDecryption() {
+        val duplicate = "Duplicate JSON field in vault."
+        val text = jsonBytes(envelope).toString(Charsets.UTF_8)
+        val outer = text.replaceFirst("{", """{"sa\u006ct":"unused",""")
+        assertVaultError(duplicate) { VaultCrypto.loadVault(outer.toByteArray(), key) }
+        val inner = """{"identifiers":[],"accounts":{"id":"root","\u0069d":"root"}}"""
+        val encrypted = encryptIndependently(inner.toByteArray(), key)
+        assertVaultError(duplicate) { VaultCrypto.loadVault(encrypted, key) }
+    }
+
+    @Test
+    fun rejectsMalformedEnvelopeFieldsBase64LengthsAndJson() {
+        val invalidFile = "Invalid or damaged vault file."
+        val invalidLength = "Invalid vault salt, IV or ciphertext length."
+        val wrongFields = "Expected a vault with salt, iv and data fields."
+        assertVaultError(wrongFields) { VaultCrypto.loadVault(jsonBytes(envelope - "iv"), key) }
+        assertVaultError(wrongFields) { VaultCrypto.loadVault(jsonBytes(envelope + ("extra" to "")), key) }
+        assertVaultError(wrongFields) { VaultCrypto.loadVault("[]".toByteArray(), key) }
+        for (invalid in listOf("!!!!", "AA", "AAAA====", "AA= ", "AA-_", "0é==", null, 1)) {
+            assertVaultError(invalidFile) { VaultCrypto.loadVault(jsonBytes(envelope + ("salt" to invalid)), key) }
+        }
+        for ((field, size) in listOf("salt" to 15, "salt" to 17, "iv" to 11, "iv" to 13, "data" to 15)) {
+            val changed = envelope + (field to encoder.encodeToString(ByteArray(size)))
+            assertVaultError(invalidLength) { VaultCrypto.loadVault(jsonBytes(changed), key) }
+        }
+        for (badJson in listOf("{", """{"salt":NaN}""", """{"salt":""} {}""", """{"salt":"",}""")) {
+            assertVaultError(invalidFile) { VaultCrypto.loadVault(badJson.toByteArray(), key) }
+        }
+        assertVaultError(invalidFile) { VaultCrypto.loadVault(byteArrayOf(0xc3.toByte()), key) }
+        val invalidUtf8 = encryptIndependently(byteArrayOf(0xff.toByte()), key)
+        assertVaultError(invalidFile) { VaultCrypto.loadVault(invalidUtf8, key) }
+    }
+
+    @Test
+    fun supportsKeysThatContainArbitraryDesktopBytes() {
+        val rawKey = byteArrayOf(0, -1, -2, -128, 114, 97, 119)
+        val desktopEnvelope = """
+            {"salt":"AAECAwQFBgcICQoLDA0ODw==","iv":"AAECAwQFBgcICQoL","data":"VJe99Uv1UpKVqOzByql0Uzu3tPqvI72n4adMWDl/ECJiiDZ/se9p2rjC+0+4wWR1bnSsG4Y/YQk2VgAi/7Uxu/KfaRUiDkZzheGBg+V9dEr6znbYVwIEW96Z7epFCF2OxovFtxGdh1GBThj8ttS/ouEC4PEOeUaHNEeBKqRL4G6Q3Gn/P19UMzn3SE5YhHeKv2FISa2ziNF30QpLSzmFN2L/xePXeC1K10fh0pzKhsl7ETIw9NT896lYL4k9pQ4Q+iIyxKDiIn/ucgs="}
+        """.trimIndent()
+        assertEquals(emptyVault(), VaultCrypto.loadVault(desktopEnvelope.toByteArray(), rawKey))
+        val received = VaultCrypto.saveVault(key.encodeToByteArray(), emptyVault())
+        assertEquals(emptyVault(), VaultCrypto.loadVault(received, key))
+    }
+
+    @Test
+    fun rejectsEmptyAndMalformedVaultKeys() {
+        val message = "Enter a vault key."
+        assertVaultError(message) { VaultCrypto.loadVault(jsonBytes(envelope), "") }
+        assertVaultError(message) { VaultCrypto.saveVault(ByteArray(0), emptyVault()) }
+        assertVaultError("Invalid UTF-8 text in vault.") { VaultCrypto.saveVault(charArrayOf('\uD800'), emptyVault()) }
+    }
+
+    @Test
+    fun supportsCallerOwnedStreamsAndReportsStreamErrors() {
+        var outputClosed = false
+        val output = object : ByteArrayOutputStream() {
+            override fun close() {
+                outputClosed = true
+                super.close()
+            }
+        }
+        VaultCrypto.saveVault(output, key, emptyVault())
+        assertFalse(outputClosed)
+        var inputClosed = false
+        val input = object : ByteArrayInputStream(output.toByteArray()) {
+            override fun close() {
+                inputClosed = true
+                super.close()
+            }
+        }
+        assertEquals(emptyVault(), VaultCrypto.loadVault(input, key))
+        assertFalse(inputClosed)
+        val brokenInput = object : InputStream() {
+            override fun read(): Int = throw IOException("private input path")
+        }
+        val brokenOutput = object : OutputStream() {
+            override fun write(b: Int) = throw IOException("private output path")
+        }
+        assertVaultError("Could not read the selected file.") { VaultCrypto.loadVault(brokenInput, key) }
+        assertVaultError(SAVE_ERROR) { VaultCrypto.saveVault(brokenOutput, key, emptyVault()) }
+    }
+
+    @Test
+    fun replacesFilesAtomicallyAndCleansUpFailedRenames() {
+        val target = directory.newFile("vault.json")
+        val original = jsonBytes(envelope)
+        target.writeBytes(original)
+        val invalid = emptyVault().copy(savedKey2 = "\uD800")
+        assertVaultError("Invalid UTF-8 text in vault.") { VaultCrypto.saveVault(target, key, invalid) }
+        val oversizedVersion = AccountNode(
+            newId(), "Example", "", BigInteger.TEN.pow(4_300), "pin", emptyMap(), "123456",
+        )
+        val empty = emptyVault()
+        val oversizedVault = empty.copy(accounts = empty.accounts.copy(children = listOf(oversizedVersion)))
+        assertVaultError(SAVE_ERROR) { VaultCrypto.saveVault(target, key, oversizedVault) }
+        assertArrayEquals(original, target.readBytes())
+        VaultCrypto.saveVault(target, key, emptyVault())
+        assertEquals(emptyVault(), VaultCrypto.loadVault(target, key))
+        val blockedTarget = directory.newFolder("blocked")
+        File(blockedTarget, "child").writeText("unchanged")
+        assertVaultError(SAVE_ERROR) { VaultCrypto.saveVault(blockedTarget, key, emptyVault()) }
+        assertEquals("unchanged", File(blockedTarget, "child").readText())
+        assertEquals(setOf("vault.json", "blocked"), directory.root.list()!!.toSet())
+        assertVaultError("Could not read the selected file.") {
+            VaultCrypto.loadVault(File(directory.root, "missing"), key)
+        }
+        assertVaultError(SAVE_ERROR) {
+            VaultCrypto.saveVault(File(directory.root, "private\u0000path"), key, emptyVault())
+        }
+    }
+
+    private fun decryptIndependently(fields: JsonObject, password: String): ByteArray {
+        val salt = decoder.decode(fields["salt"] as String)
+        val iv = decoder.decode(fields["iv"] as String)
+        val data = decoder.decode(fields["data"] as String)
+        return cipher(Cipher.DECRYPT_MODE, password, salt, iv).doFinal(data)
+    }
+
+    private fun encryptIndependently(plaintext: ByteArray, password: String): ByteArray {
+        val salt = ByteArray(16) { it.toByte() }
+        val iv = ByteArray(12) { it.toByte() }
+        val data = cipher(Cipher.ENCRYPT_MODE, password, salt, iv).doFinal(plaintext)
+        return jsonBytes(mapOf("salt" to salt, "iv" to iv, "data" to data).mapValues {
+            encoder.encodeToString(it.value)
+        })
+    }
+
+    private fun cipher(mode: Int, password: String, salt: ByteArray, iv: ByteArray): Cipher {
+        val spec = PBEKeySpec(password.toCharArray(), salt, 600_000, 256)
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        }
+    }
+
+    private companion object {
+        const val SAVE_ERROR = "Could not save the vault. Check the file and directory permissions."
+    }
+}
