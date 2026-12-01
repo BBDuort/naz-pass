@@ -13,6 +13,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -70,9 +73,7 @@ private val light = lightColorScheme(
     surfaceContainerLowest = Color(0xFFC8D4DD), onPrimaryContainer = lightOnSurface,
     outline = lightOutline, error = lightError,
 )
-private val darkBackdrop = Brush.linearGradient(listOf(darkBackground, darkBackgroundEnd))
-private val lightBackdrop = Brush.linearGradient(listOf(lightBackground, lightBackgroundEnd))
-private val darkAction = Brush.linearGradient(listOf(darkActionStart, darkActionEnd))
+private const val themeDurationMillis = 280
 private val lightAction = Brush.linearGradient(listOf(lightPrimary, lightActionEnd))
 
 internal val tight = 4.dp
@@ -94,9 +95,37 @@ internal val LocalPrimaryGradient = staticCompositionLocalOf { lightAction }
 
 @Composable
 internal fun VaultTheme(darkMode: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val scheme = if (darkMode) dark else light
-    val backdrop = if (darkMode) darkBackdrop else lightBackdrop
-    val action = if (darkMode) darkAction else lightAction
+    val progress = animateFloatAsState(if (darkMode) 1f else 0f, tween(themeDurationMillis), label = "theme").value
+    fun blend(day: Color, night: Color) = lerp(day, night, progress)
+    val base = if (darkMode) dark else light
+    val scheme = base.copy(
+        primary = blend(light.primary, dark.primary),
+        onPrimary = blend(light.onPrimary, dark.onPrimary),
+        primaryContainer = blend(light.primaryContainer, dark.primaryContainer),
+        onPrimaryContainer = blend(light.onPrimaryContainer, dark.onPrimaryContainer),
+        background = blend(light.background, dark.background),
+        onBackground = blend(light.onBackground, dark.onBackground),
+        surface = blend(light.surface, dark.surface),
+        onSurface = blend(light.onSurface, dark.onSurface),
+        surfaceVariant = blend(light.surfaceVariant, dark.surfaceVariant),
+        onSurfaceVariant = blend(light.onSurfaceVariant, dark.onSurfaceVariant),
+        surfaceContainer = blend(light.surfaceContainer, dark.surfaceContainer),
+        surfaceContainerHigh = blend(light.surfaceContainerHigh, dark.surfaceContainerHigh),
+        surfaceContainerHighest = blend(light.surfaceContainerHighest, dark.surfaceContainerHighest),
+        surfaceContainerLow = blend(light.surfaceContainerLow, dark.surfaceContainerLow),
+        surfaceContainerLowest = blend(light.surfaceContainerLowest, dark.surfaceContainerLowest),
+        outline = blend(light.outline, dark.outline),
+        outlineVariant = blend(light.outlineVariant, dark.outlineVariant),
+        tertiary = blend(light.tertiary, dark.tertiary),
+        tertiaryContainer = blend(light.tertiaryContainer, dark.tertiaryContainer),
+        onTertiaryContainer = blend(light.onTertiaryContainer, dark.onTertiaryContainer),
+        error = blend(light.error, dark.error),
+        secondary = blend(light.secondary, dark.secondary),
+        secondaryContainer = blend(light.secondaryContainer, dark.secondaryContainer),
+        onSecondaryContainer = blend(light.onSecondaryContainer, dark.onSecondaryContainer),
+    )
+    val backdrop = Brush.linearGradient(listOf(scheme.background, blend(lightBackgroundEnd, darkBackgroundEnd)))
+    val action = Brush.linearGradient(listOf(blend(lightPrimary, darkActionStart), blend(lightActionEnd, darkActionEnd)))
     MaterialTheme(colorScheme = scheme, shapes = vaultShapes) {
         Box(Modifier.fillMaxSize().background(backdrop).safeDrawingPadding().imePadding()) {
             CompositionLocalProvider(

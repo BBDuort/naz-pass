@@ -5,6 +5,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import com.nazpass.engine.FolderNode
@@ -39,6 +41,10 @@ class FolderBrowserTest {
         ui.onNodeWithText(note.name).assertDoesNotExist()
         ui.runOnIdle { assertEquals(data.notes.id, session.navigation.notes.folder) }
         ui.onNodeWithContentDescription(Ui.folderDisclosure(folder.name, false)).performClick()
+        ui.onNodeWithText(note.name).performTouchInput { longClick() }
+        ui.onNodeWithText(Ui.rename).performClick()
+        ui.onNodeWithContentDescription(Ui.name).assertExists()
+        ui.onNodeWithText(Ui.cancel).performClick()
         ui.onNodeWithText(note.name).performClick()
         ui.runOnIdle {
             assertEquals(folder.id, session.navigation.notes.folder)

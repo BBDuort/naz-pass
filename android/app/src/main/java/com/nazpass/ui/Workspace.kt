@@ -8,6 +8,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -82,6 +88,8 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     val selected = byId[browser.selected]
     val draft = nav.entry.takeUnless { notes }
     var op by remember { mutableStateOf<Operation?>(null) }
+    var menuId by remember { mutableStateOf<String?>(null) }
+    var operationId by remember { mutableStateOf<String?>(null) }
     var discard by remember { mutableStateOf(false) }
     fun update(change: (FolderNode) -> FolderNode) = session.edit {
         if (notes) it.copy(notes = change(it.notes)) else it.copy(accounts = change(it.accounts))
@@ -95,6 +103,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     fun operate(operation: Operation, fromFolder: Boolean = false) {
         if (session.commitNote()) {
             if (fromFolder) browser.selected = null
+            operationId = null
             op = operation
         }
     }
@@ -121,20 +130,28 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
         val wide = LocalConfiguration.current.screenWidthDp.dp >= tabletWidth
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             if (wide || selected == null) Pane(if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()) {
-                Heading(folder.name)
+                if (notes && here.parents.isNotEmpty()) {
+                    ActionHeading(folder.name) { menuId = folder.id }
+                } else Heading(folder.name)
                 if (here.parents.isNotEmpty()) {
                     Text(here.path, style = MaterialTheme.typography.labelMedium)
                     Action(Ui.up) { navigate(here.parents.last().id) }
                 }
                 if (!notes) Field(Ui.search, browser.query, { browser.query = it })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    Action(if (notes) Ui.newNote else Ui.newEntry) {
-                        if (notes) operate(Operation.Note) else nav.entry = EntryDraft(null, folder.id)
-                    }
+                    if (notes) {
+                        FilledTonalButton({ if (touch()) operate(Operation.Note) }, shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.width(gap))
+                            Text(Ui.newNote)
+                        }
+                    } else Action(Ui.newEntry) { nav.entry = EntryDraft(null, folder.id) }
                     Action(Ui.newFolder, here.parents.size < MAX_TREE_DEPTH) { operate(Operation.Folder) }
                 }
                 if (here.parents.size == MAX_TREE_DEPTH) Text(Ui.depth)
-                if (here.parents.isNotEmpty()) ItemActions { operate(it, fromFolder = true) }
+                if (!notes && here.parents.isNotEmpty()) ItemActions { operate(it, fromFolder = true) }
                 val searching = browser.query.isNotBlank()
                 if (searching) {
                     val results = locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
@@ -146,7 +163,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                     }
                 } else {
                     if (folder.children.isEmpty()) EmptyState(Ui.empty)
-                    FolderChildren(folder, browser, session::copy) { parent, node ->
+                    FolderChildren(folder, browser, session::copy, if (notes) ({ menuId = it.id }) else null) { parent, node ->
                         if (node is FolderNode) navigate(node.id) else navigate(parent.id, node.id)
                     }
                 }
@@ -156,7 +173,8 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                     if (selected == null) EmptyState(Ui.selectItem) else {
                         Action(Ui.back) { navigate() }
                         Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
-                        Heading(selected.node.title)
+                        if (notes && !wide) ActionHeading(selected.node.title) { menuId = selected.node.id }
+                        else Heading(selected.node.title)
                         when (val item = selected.node) {
                             is NoteNode -> NoteEditor(nav, item)
                             is AccountNode -> {
@@ -165,13 +183,23 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                             }
                             is FolderNode -> Unit
                         }
-                        ItemActions(rename = selected.node !is AccountNode) { operate(it) }
+                        if (!notes || wide) ItemActions(rename = selected.node !is AccountNode) { operate(it) }
                     }
                 }
             }
         }
     }
-    val target = selected ?: here
+    val menuItem = byId[menuId]
+    if (menuItem != null) Sheet(menuItem.node.title, { menuId = null }) {
+        NoteActionList { operation ->
+            if (session.commitNote()) {
+                operationId = menuItem.node.id
+                menuId = null
+                op = operation
+            }
+        }
+    }
+    val target = byId[operationId] ?: selected ?: here
     when (op) {
         Operation.Folder, Operation.Note -> {
             val addFolder = op == Operation.Folder
@@ -219,6 +247,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             destinations.forEach { destination ->
                 Action(destination.path) {
                     update { it.remove(target.node.id).put(destination.node.id, target.node) }
+                    browser.selected = target.node.id.takeUnless { target.node is FolderNode }
                     browser.folder = if (target.node is FolderNode) target.node.id else destination.node.id
                     op = null
                 }
@@ -243,6 +272,39 @@ private fun NoteEditor(nav: WorkspaceState, note: NoteNode) {
 }
 
 @Composable
+private fun NoteActionList(choose: (Operation) -> Unit) {
+    val touch = LocalTouch.current
+    listOf(
+        Triple(Operation.Rename, Ui.rename, Icons.Outlined.Edit),
+        Triple(Operation.Move, Ui.move, Icons.Outlined.DriveFileMove),
+        Triple(Operation.Delete, Ui.delete, Icons.Outlined.DeleteOutline),
+    ).forEach { (operation, label, icon) ->
+        Surface(onClick = { if (touch()) choose(operation) }, modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = if (operation == Operation.Delete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) {
+            Row(Modifier.heightIn(min = touchTarget).padding(horizontal = inset),
+                horizontalArrangement = Arrangement.spacedBy(inset), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null)
+                Text(label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionHeading(title: String, actions: () -> Unit) {
+    val touch = LocalTouch.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { Heading(title) }
+        IconButton({ if (touch()) actions() }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
+    }
+}
+
+private fun Modifier.itemGestures(hold: (() -> Unit)?, open: () -> Unit): Modifier =
+    if (hold == null) clickable(onClick = open)
+    else combinedClickable(onLongClickLabel = Ui.itemActions, onLongClick = hold, onClick = open)
+
+@Composable
 private fun ItemActions(rename: Boolean = true, action: (Operation) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         if (rename) Action(Ui.rename) { action(Operation.Rename) }
@@ -262,7 +324,7 @@ private fun EmptyState(label: String) {
 
 @Composable
 private fun FolderChildren(folder: FolderNode, browser: Browser, copy: (String) -> Unit,
-                           open: (FolderNode, TreeNode) -> Unit) {
+                           hold: ((TreeNode) -> Unit)?, open: (FolderNode, TreeNode) -> Unit) {
     folder.children.forEach { node ->
         key(node.id) {
             if (node is FolderNode) {
@@ -271,7 +333,7 @@ private fun FolderChildren(folder: FolderNode, browser: Browser, copy: (String) 
                 val colors = MaterialTheme.colorScheme
                 Column {
                     Surface(shape = MaterialTheme.shapes.small, color = colors.surfaceContainerHigh, border = panelBorder()) {
-                        Row(Modifier.fillMaxWidth().clickable { if (touch()) open(folder, node) }
+                        Row(Modifier.fillMaxWidth().itemGestures(hold?.let { { if (touch()) it(node) } }) { if (touch()) open(folder, node) }
                             .heightIn(min = touchTarget).padding(start = inset, end = tight),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
                             Icon(if (expanded) Icons.Outlined.FolderOpen else Icons.Outlined.Folder, null, tint = colors.primary)
@@ -295,24 +357,24 @@ private fun FolderChildren(folder: FolderNode, browser: Browser, copy: (String) 
                     }
                     AnimatedVisibility(expanded && node.children.isNotEmpty(), enter = expandVertically(), exit = shrinkVertically()) {
                         Column(Modifier.fillMaxWidth().padding(start = gap, top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-                            FolderChildren(node, browser, copy, open)
+                            FolderChildren(node, browser, copy, hold, open)
                         }
                     }
                 }
             } else {
-                TreeRow(node, browser.selected == node.id, null, copy) { open(folder, node) }
+                TreeRow(node, browser.selected == node.id, null, copy, hold) { open(folder, node) }
             }
         }
     }
 }
 
 @Composable
-private fun TreeRow(node: TreeNode, selected: Boolean, path: String?, copy: (String) -> Unit, go: () -> Unit) {
+private fun TreeRow(node: TreeNode, selected: Boolean, path: String?, copy: (String) -> Unit, hold: ((TreeNode) -> Unit)? = null, go: () -> Unit) {
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     Row(Modifier.fillMaxWidth().clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceContainer)
-        .border(panelBorder(), shape).clickable { if (touch()) go() }
+        .border(panelBorder(), shape).itemGestures(hold?.let { { if (touch()) it(node) } }) { if (touch()) go() }
         .heightIn(min = touchTarget).padding(horizontal = inset, vertical = gap),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Icon(when (node) {
