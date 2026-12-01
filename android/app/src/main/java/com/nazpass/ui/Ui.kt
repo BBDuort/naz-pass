@@ -1,7 +1,26 @@
 package com.nazpass.ui
 
-import com.nazpass.engine.ACCOUNTS_ROOT_NAME
-import com.nazpass.engine.TREE_DEPTH_ERROR
+import com.nazpass.engine.*
+
+internal val modes = mapOf(PASSWORD to "Password", PATTERN to "Pattern", PHRASE to "Passphrase", PIN to "PIN")
+internal val builtins = listOf(
+    PresetItem("Standard ($STANDARD_PASSWORD_LENGTH)", PASSWORD, emptyMap()),
+    PresetItem("Max Entropy ($DEFAULT_PASSWORD_LENGTH)", PASSWORD, mapOf(LENGTH_KEY to DEFAULT_PASSWORD_LENGTH)),
+    PresetItem("No Look-Alikes ($STANDARD_PASSWORD_LENGTH)", PASSWORD, mapOf(EXCLUDE_LOOKALIKES_KEY to true)),
+    PresetItem("Alphanumeric ($STANDARD_PASSWORD_LENGTH)", PASSWORD, mapOf(SYMBOLS_KEY to false)),
+    PresetItem("Memorable Passphrase", PHRASE, emptyMap()),
+    PresetItem("$DEFAULT_PIN_LENGTH-Digit PIN", PIN, emptyMap()),
+)
+internal val settingLabels = mapOf(
+    LENGTH_KEY to "Length", UPPER_KEY to "Uppercase", LOWER_KEY to "Lowercase",
+    DIGITS_KEY to "Digits", SYMBOLS_KEY to "Symbols", CUSTOM_SYMBOLS_KEY to "Custom symbols",
+    EXCLUDE_CHARS_KEY to "Exclude characters", EXCLUDE_LOOKALIKES_KEY to "Exclude look-alikes",
+    START_WITH_LETTER_KEY to "Start with letter", minimumKey(UPPER_KEY) to "Minimum uppercase",
+    minimumKey(LOWER_KEY) to "Minimum lowercase", minimumKey(DIGITS_KEY) to "Minimum digits",
+    minimumKey(SYMBOLS_KEY) to "Minimum symbols",
+    PATTERN_KEY to "Pattern blueprint", WORD_COUNT_KEY to WORD_COUNT_LABEL, SEPARATOR_KEY to "Separator",
+    CAPITALIZE_KEY to "Capitalize", APPEND_NUMBER_KEY to "Append number", NO_REPEATS_KEY to "No adjacent repeats",
+)
 
 internal object Ui {
     const val app = "NazPass"
@@ -97,4 +116,13 @@ internal object Ui {
     fun fingerprint(value: String) = "Fingerprint  $value"
     const val depth = TREE_DEPTH_ERROR
     fun entropy(bits: Double, summary: String) = "%.1f bits · %s".format(bits, summary)
+    private val poolLabels = mapOf(UPPER_KEY to "A–Z", LOWER_KEY to "a–z", DIGITS_KEY to "0–9", SYMBOLS_KEY to "#")
+    const val wordPool = "Words"
+    const val noEntropy = "Entropy unavailable"
+    fun versionBadge(version: Number) = "v$version"
+    fun characters(count: Any) = "$count characters"
+    fun words(count: Any) = "$count words"
+    fun estimatedBits(bits: Double) = "≈ %.1f bits".format(bits)
+    fun poolSummary(pools: List<String>) = pools.joinToString(" · ") { poolLabels[it] ?: it }.ifEmpty { "No character pools" }
+    fun invalidNumericInput(label: String) = "Enter a valid integer for $label."
 }

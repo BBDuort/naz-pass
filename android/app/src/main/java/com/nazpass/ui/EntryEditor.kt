@@ -3,6 +3,7 @@ package com.nazpass.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.nazpass.engine.CustomField
 import com.nazpass.engine.DEFAULTS
@@ -15,20 +16,30 @@ import com.nazpass.engine.estimateEntropy
 @Composable
 internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
     val numericInputs = remember(draft, draft.settingsRevision) { mutableStateMapOf<String, String>() }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
+        Row(Modifier.widthIn(max = formWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
             Action(Ui.back, act = back)
-            Tab(!draft.rules, { draft.rules = false }, Modifier.weight(1f), text = { Text(Ui.details) })
-            Tab(draft.rules, { draft.rules = true }, Modifier.weight(1f), text = { Text(Ui.rules) })
+            SectionTab(Ui.details, !draft.rules, Modifier.weight(1f)) { draft.rules = false }
+            SectionTab(Ui.rules, draft.rules, Modifier.weight(1f)) { draft.rules = true }
         }
         key(draft.rules) {
-            Pane(Modifier.weight(1f).fillMaxWidth()) {
+            Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth()) {
                 if (draft.rules) Generator(session, data, draft, numericInputs) else Details(session, data, draft)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
+        Surface(Modifier.widthIn(max = formWidth), shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+            Box(Modifier.fillMaxWidth().padding(gap)) {
+                Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
+            }
         }
+    }
+}
+
+@Composable
+private fun EditorGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, border = panelBorder(),
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(inset), verticalArrangement = Arrangement.spacedBy(gap), content = content)
     }
 }
 
@@ -41,7 +52,7 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
     if (data.identifiers.isNotEmpty()) Choice(Ui.logins, Ui.logins, data.identifiers) {
         draft.recipe = recipe.copy(login = data.identifiers[it])
     }
-    FlowRow {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         Action(Ui.addLogin, recipe.login.isNotEmpty() && recipe.login !in data.identifiers) {
             session.edit { it.copy(identifiers = it.identifiers + recipe.login) }
         }
@@ -49,6 +60,7 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
             session.edit { it.copy(identifiers = it.identifiers - recipe.login) }
         }
     }
+    HorizontalDivider()
     if (draft.keepLegacy) {
         Text(Ui.version + " " + draft.versionText)
         Action(Ui.changeVersion) { draft.keepLegacy = false; draft.version(versionRange.last.toString()) }
@@ -58,10 +70,11 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
         fun change(value: CustomField) {
             draft.fields = draft.fields.toMutableList().apply { set(index, value) }
         }
-        HorizontalDivider()
-        Field(Ui.fieldName, field.key, { change(field.copy(key = it)) })
-        Field(Ui.fieldValue, field.value, { change(field.copy(value = it)) })
-        Action(Ui.removeField) { draft.fields = draft.fields.filterIndexed { position, _ -> position != index } }
+        EditorGroup {
+            Field(Ui.fieldName, field.key, { change(field.copy(key = it)) })
+            Field(Ui.fieldValue, field.value, { change(field.copy(value = it)) })
+            Action(Ui.removeField) { draft.fields = draft.fields.filterIndexed { position, _ -> position != index } }
+        }
     }
     Action(Ui.addField) { draft.fields = draft.fields + CustomField("", "") }
 }
@@ -83,10 +96,12 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
             false to error.message.orEmpty()
         }
     }
-    Field(Ui.key2, session.generatorText(), { session.changeGeneratorKey(it); draft.keyChanged() }, secret = true)
-    Text(Ui.fingerprint(session.keyFingerprint()), style = MaterialTheme.typography.labelMedium)
-    Toggle(Ui.remember, session.rememberKey, session::rememberGeneratorKey)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(gutter)) {
+    EditorGroup {
+        Field(Ui.key2, session.generatorText(), { session.changeGeneratorKey(it); draft.keyChanged() }, secret = true)
+        Pill(Ui.fingerprint(session.keyFingerprint()))
+        Toggle(Ui.remember, session.rememberKey, session::rememberGeneratorKey)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(inset), verticalArrangement = Arrangement.spacedBy(gap)) {
         Choice(Ui.mode, modes.getValue(recipe.mode), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
         Choice(Ui.preset, selected?.name ?: Ui.custom, presets.map { it.name }) { index ->
             val preset = presets[index]
@@ -118,10 +133,10 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
     }
     val validSettings = estimate.first && invalidNumber == null
     if (invalidNumber == null || !expanded) {
-        val feedback = invalidNumber?.let { invalidNumericInput(settingLabels.getValue(it)) } ?: estimate.second
+        val feedback = invalidNumber?.let { Ui.invalidNumericInput(settingLabels.getValue(it)) } ?: estimate.second
         Text(feedback, color = if (validSettings) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     }
-    FlowRow {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         Action(Ui.savePreset, validSettings) { savingPreset = true }
         Action(Ui.deletePreset, selected != null && selected in data.presets) { deletingPreset = true }
     }
@@ -156,7 +171,5 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
 @Composable
 private fun NumericSetting(label: String, input: String, change: (String) -> Unit) {
     Field(label, input, change, number = true)
-    if (input.toIntOrNull() == null) Text(invalidNumericInput(label), color = MaterialTheme.colorScheme.error)
+    if (input.toIntOrNull() == null) Text(Ui.invalidNumericInput(label), color = MaterialTheme.colorScheme.error)
 }
-
-private fun invalidNumericInput(label: String) = "Enter a valid integer for $label."

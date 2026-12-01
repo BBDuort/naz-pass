@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,7 +30,7 @@ internal fun NazPass(session: VaultSession) {
     VaultTheme(dark) {
         PrivateContent(session) {
             key(session.generation) {
-                Column(Modifier.fillMaxSize().padding(horizontal = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                Column(Modifier.fillMaxSize().padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                     val data = session.vault
                     if (data == null) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ThemeSwitch { dark = !dark } }
@@ -40,14 +43,14 @@ internal fun NazPass(session: VaultSession) {
                     }
                     if (session.notice.isNotEmpty()) Text(session.notice, Modifier.padding(horizontal = gap))
                     if (session.clipboard.seconds > 0) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = gap), verticalAlignment = Alignment.CenterVertically) {
-                                Text(Ui.expires(session.clipboard.seconds), Modifier.weight(1f))
+                        Surface(shape = MaterialTheme.shapes.small, border = panelBorder(), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = tight), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Timer, null)
+                                Text(Ui.expires(session.clipboard.seconds), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                                 Action(Ui.clear, act = session.clipboard::clear)
                             }
                         }
                     }
-                    Spacer(Modifier.height(gap))
                 }
                 if (session.busy) Dialog({}, properties = DialogProperties(dismissOnBackPress = false,
                     dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn)) {
@@ -62,7 +65,8 @@ private const val ALL_FILES = "*/*"
 
 @Composable
 private fun ThemeSwitch(toggle: () -> Unit) {
-    IconButton(toggle) { Icon(Icons.Outlined.Contrast, Ui.theme) }
+    val touch = LocalTouch.current
+    IconButton({ if (touch()) toggle() }) { Icon(Icons.Outlined.Contrast, Ui.theme) }
 }
 
 @Composable
@@ -70,12 +74,17 @@ private fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit) 
     var master by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
-        Heading(Ui.app)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(inset)) {
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(Icons.Outlined.Lock, null, Modifier.padding(inset))
+            }
+            Text(Ui.app, style = MaterialTheme.typography.headlineMedium)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
             Action(Ui.open, act = browse)
             Action(Ui.create, act = create)
         }
-        Text(session.document?.name ?: Ui.noFile, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Pill(session.document?.name ?: Ui.noFile, accent = session.document != null)
         Field(Ui.master, master, { master = it }, secret = true)
         if (session.creating) Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true)
         Primary(if (session.creating) Ui.createVault else Ui.unlock, session.document != null && master.isNotEmpty()) {
@@ -96,32 +105,35 @@ private fun WorkspaceBar(session: VaultSession, theme: () -> Unit) {
         if (unsaved || nav.entry?.changed == true) confirmLock = true else session.lock()
     }
     BackHandler { if (touch()) requestLock() }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(session.document?.name ?: Ui.app, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(when {
-                unsaved -> Ui.unsaved
-                nav.entry?.changed == true -> Ui.draft
-                else -> Ui.saved
-            }, style = MaterialTheme.typography.labelMedium)
-        }
-        Action(Ui.save, act = session::save)
-        Action(Ui.lock) { requestLock() }
-        Box {
-            IconButton({ if (touch()) options = true }) { Icon(Icons.Outlined.MoreVert, Ui.options) }
-            DropdownMenu(options, { if (touch()) options = false }, Modifier.trackTouch(touch)) {
-                DropdownMenuItem({ Text(Ui.rotate) }, {
-                    if (touch()) {
-                        options = false
-                        rotating = true
-                    }
-                })
-                DropdownMenuItem({ Text(Ui.theme) }, {
-                    if (touch()) {
-                        options = false
-                        theme()
-                    }
-                })
+    Surface(shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+        Row(Modifier.fillMaxWidth().padding(start = inset, end = tight, top = tight, bottom = tight),
+            horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
+                Text(session.document?.name ?: Ui.app, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Pill(when {
+                    unsaved -> Ui.unsaved
+                    nav.entry?.changed == true -> Ui.draft
+                    else -> Ui.saved
+                }, accent = unsaved || nav.entry?.changed == true)
+            }
+            Action(Ui.save, act = session::save)
+            Action(Ui.lock) { requestLock() }
+            Box {
+                IconButton({ if (touch()) options = true }) { Icon(Icons.Outlined.MoreVert, Ui.options) }
+                DropdownMenu(options, { if (touch()) options = false }, Modifier.trackTouch(touch)) {
+                    DropdownMenuItem({ Text(Ui.rotate) }, {
+                        if (touch()) {
+                            options = false
+                            rotating = true
+                        }
+                    })
+                    DropdownMenuItem({ Text(Ui.theme) }, {
+                        if (touch()) {
+                            options = false
+                            theme()
+                        }
+                    })
+                }
             }
         }
     }

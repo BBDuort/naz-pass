@@ -1,5 +1,8 @@
 package com.nazpass.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -52,6 +55,9 @@ private val dark = darkColorScheme(
     background = darkBackground, surface = darkSurface, surfaceContainer = darkSurfaceContainer,
     surfaceContainerHigh = darkSurfaceContainerHigh, surfaceVariant = darkSurfaceVariant,
     onBackground = darkOnSurface, onSurface = darkOnSurface, onSurfaceVariant = darkOnSurfaceVariant,
+    outlineVariant = Color(0xFF5C4563), tertiaryContainer = Color(0xFF493053),
+    onTertiaryContainer = Color(0xFFF4DCFF), tertiary = Color(0xFFA877B6),
+    surfaceContainerLowest = Color(0xFF1C1427), onPrimaryContainer = darkOnSurface,
     outline = darkOutline, error = darkError,
 )
 private val light = lightColorScheme(
@@ -59,12 +65,30 @@ private val light = lightColorScheme(
     background = lightBackground, surface = lightSurface, surfaceContainer = lightSurfaceContainer,
     surfaceContainerHigh = lightSurfaceContainerHigh, surfaceVariant = lightSurfaceVariant,
     onBackground = lightOnSurface, onSurface = lightOnSurface, onSurfaceVariant = lightOnSurfaceVariant,
+    outlineVariant = Color(0xFF93A3AE), tertiaryContainer = Color(0xFFE7D7B8),
+    onTertiaryContainer = Color(0xFF533A22), tertiary = Color(0xFF986F3C),
+    surfaceContainerLowest = Color(0xFFC8D4DD), onPrimaryContainer = lightOnSurface,
     outline = lightOutline, error = lightError,
 )
 private val darkBackdrop = Brush.linearGradient(listOf(darkBackground, darkBackgroundEnd))
 private val lightBackdrop = Brush.linearGradient(listOf(lightBackground, lightBackgroundEnd))
 private val darkAction = Brush.linearGradient(listOf(darkActionStart, darkActionEnd))
 private val lightAction = Brush.linearGradient(listOf(lightPrimary, lightActionEnd))
+
+internal val tight = 4.dp
+internal val gap = 8.dp
+internal val inset = 12.dp
+internal val gutter = 16.dp
+internal val edgeWidth = 1.dp
+internal val paneElevation = 2.dp
+internal val touchTarget = 48.dp
+internal val formWidth = 520.dp
+private val vaultShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+)
 
 internal val LocalPrimaryGradient = staticCompositionLocalOf { lightAction }
 
@@ -73,7 +97,7 @@ internal fun VaultTheme(darkMode: Boolean = isSystemInDarkTheme(), content: @Com
     val scheme = if (darkMode) dark else light
     val backdrop = if (darkMode) darkBackdrop else lightBackdrop
     val action = if (darkMode) darkAction else lightAction
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(colorScheme = scheme, shapes = vaultShapes) {
         Box(Modifier.fillMaxSize().background(backdrop).safeDrawingPadding().imePadding()) {
             CompositionLocalProvider(
                 LocalContentColor provides scheme.onBackground,

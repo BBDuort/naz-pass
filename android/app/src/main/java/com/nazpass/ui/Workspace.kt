@@ -11,6 +11,11 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.nazpass.engine.*
@@ -18,7 +23,6 @@ import com.nazpass.engine.*
 private const val TAB_ACCOUNTS = 0
 private val paneWidth = 320.dp
 private val tabletWidth = 720.dp
-private val poolLabels = mapOf(UPPER_KEY to "A–Z", LOWER_KEY to "a–z", DIGITS_KEY to "0–9", SYMBOLS_KEY to "#")
 
 internal class Browser {
     var folder by mutableStateOf(ROOT_FOLDER_ID)
@@ -45,12 +49,12 @@ private enum class Operation { Folder, Note, Rename, Move, Delete }
 internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier) {
     val nav = session.navigation
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight)) {
             listOf(Ui.accounts, Ui.notes).forEachIndexed { index, title ->
                 val notes = index != TAB_ACCOUNTS
-                Tab(nav.notepad == notes, {
+                SectionTab(title, nav.notepad == notes, Modifier.weight(1f)) {
                     if (nav.notepad != notes && session.commitNote()) nav.notepad = notes
-                }, Modifier.weight(1f), text = { Text(title) })
+                }
             }
         }
         key(nav.notepad) { Explorer(session, data, nav) }
@@ -59,6 +63,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
 
 @Composable
 private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState) {
+    val touch = LocalTouch.current
     val notes = nav.notepad
     val browser = if (notes) nav.notes else nav.accounts
     val root = if (notes) data.notes else data.accounts
@@ -94,7 +99,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             here.parents.isNotEmpty() -> navigate(here.parents.last().id)
         }
     }
-    BackHandler(draft != null || selected != null || here.parents.isNotEmpty() || browser.query.isNotEmpty()) { back() }
+    BackHandler(draft != null || selected != null || here.parents.isNotEmpty() || browser.query.isNotEmpty()) { if (touch()) back() }
     if (draft != null) {
         Editor(session, data, draft, ::back) {
             val entry = draft.entry()
@@ -104,8 +109,8 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             browser.query = ""
             nav.entry = null
         }
-    } else BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= tabletWidth
+    } else Box(Modifier.fillMaxSize()) {
+        val wide = LocalConfiguration.current.screenWidthDp.dp >= tabletWidth
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             if (wide || selected == null) Pane(if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()) {
                 Heading(folder.name)
@@ -125,9 +130,9 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                 val searching = browser.query.isNotBlank()
                 val rows = if (searching) locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
                     else folder.children.map { byId.getValue(it.id) }
-                if (rows.isEmpty()) Text(if (searching) Ui.noResults else Ui.empty)
+                if (rows.isEmpty()) EmptyState(if (searching) Ui.noResults else Ui.empty)
                 rows.forEach { item ->
-                    TreeRow(item.node, if (searching) item.path else null, session::copy) {
+                    TreeRow(item.node, selected?.node?.id == item.node.id, if (searching) item.path else null, session::copy) {
                         if (item.node is FolderNode) {
                             navigate(item.node.id)
                         } else {
@@ -138,7 +143,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             }
             if (wide || selected != null) key(selected?.node?.id) {
                 Pane(Modifier.weight(1f).fillMaxHeight()) {
-                    if (selected == null) Text(Ui.selectItem) else {
+                    if (selected == null) EmptyState(Ui.selectItem) else {
                         Action(Ui.back) { navigate() }
                         Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
                         Heading(selected.node.title)
@@ -229,7 +234,7 @@ private fun NoteEditor(nav: WorkspaceState, note: NoteNode) {
 
 @Composable
 private fun ItemActions(rename: Boolean = true, action: (Operation) -> Unit) {
-    FlowRow {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         if (rename) Action(Ui.rename) { action(Operation.Rename) }
         Action(Ui.move) { action(Operation.Move) }
         Action(Ui.delete) { action(Operation.Delete) }
@@ -237,8 +242,22 @@ private fun ItemActions(rename: Boolean = true, action: (Operation) -> Unit) {
 }
 
 @Composable
-private fun TreeRow(node: TreeNode, path: String?, copy: (String) -> Unit, go: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = go).padding(vertical = gap),
+private fun EmptyState(label: String) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer, border = panelBorder()) {
+        Text(label, Modifier.padding(gutter), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun TreeRow(node: TreeNode, selected: Boolean, path: String?, copy: (String) -> Unit, go: () -> Unit) {
+    val touch = LocalTouch.current
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    Row(Modifier.fillMaxWidth().clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceContainer)
+        .border(panelBorder(), shape).clickable { if (touch()) go() }
+        .heightIn(min = touchTarget).padding(horizontal = inset, vertical = gap),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Icon(when (node) {
             is FolderNode -> Icons.Outlined.Folder
@@ -246,13 +265,13 @@ private fun TreeRow(node: TreeNode, path: String?, copy: (String) -> Unit, go: (
             is AccountNode -> Icons.Outlined.Key
         }, null, tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f)) {
-            Text(node.title)
+            Text(node.title, style = MaterialTheme.typography.titleSmall)
             val subtitle = path ?: (node as? AccountNode)?.identifier
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (node is AccountNode) IconButton({ copy(node.password) }) { Icon(Icons.Outlined.ContentCopy, Ui.copy) }
+        if (node is AccountNode) IconButton({ if (touch()) copy(node.password) }) { Icon(Icons.Outlined.ContentCopy, Ui.copy) }
     }
-    HorizontalDivider()
 }
 
 @Composable
@@ -264,29 +283,27 @@ private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (S
         when (recipe.mode) {
             PATTERN -> {
                 val pattern = codePoints(config.getValue(PATTERN_KEY) as String)
-                "${pattern.size} characters" to pattern.asSequence().mapNotNull(TOKENS::get).distinct().toList()
+                Ui.characters(pattern.size) to pattern.asSequence().mapNotNull(TOKENS::get).distinct().toList()
             }
-            PHRASE -> "${config.getValue(WORD_COUNT_KEY)} words" to
-                listOfNotNull("Words", DIGITS_KEY.takeIf { config[APPEND_NUMBER_KEY] == true })
-            PIN -> "${config.getValue(LENGTH_KEY)} characters" to listOf(DIGITS_KEY)
-            else -> "${config.getValue(LENGTH_KEY)} characters" to POOLS.keys.filter { config[it] == true }
+            PHRASE -> Ui.words(config.getValue(WORD_COUNT_KEY)) to
+                listOfNotNull(Ui.wordPool, DIGITS_KEY.takeIf { config[APPEND_NUMBER_KEY] == true })
+            PIN -> Ui.characters(config.getValue(LENGTH_KEY)) to listOf(DIGITS_KEY)
+            else -> Ui.characters(config.getValue(LENGTH_KEY)) to POOLS.keys.filter { config[it] == true }
         }
     }
-    val poolSummary = pools.joinToString(" · ") { poolLabels[it] ?: it }.ifEmpty { "No character pools" }
+    val poolSummary = Ui.poolSummary(pools)
     val (entropy, summary) = remember(recipe.mode, config) {
         try {
             val estimate = estimateEntropy(recipe.mode, config)
-            "≈ %.1f bits".format(estimate.bits) to estimate.summary
+            Ui.estimatedBits(estimate.bits) to estimate.summary
         } catch (error: VaultError) {
-            "Entropy unavailable" to error.message.orEmpty()
+            Ui.noEntropy to error.message.orEmpty()
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-        listOf("v${recipe.version}", modes.getValue(recipe.mode), preset, length, poolSummary, entropy).forEach { label ->
-            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
-                Text(label, Modifier.padding(gap), style = MaterialTheme.typography.labelLarge)
-            }
-        }
+        Pill(Ui.versionBadge(recipe.version))
+        Pill(modes.getValue(recipe.mode))
+        listOf(preset, length, poolSummary, entropy).forEach { Pill(it, accent = false) }
     }
     if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall)
     if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
@@ -298,9 +315,12 @@ private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (S
 
 @Composable
 private fun DetailValue(label: String, value: String, copy: (String) -> Unit) {
-    Text(label, style = MaterialTheme.typography.labelMedium)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(value, Modifier.weight(1f))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            Text(value, style = MaterialTheme.typography.bodyLarge)
+        }
         Action(Ui.copy) { copy(value) }
     }
 }

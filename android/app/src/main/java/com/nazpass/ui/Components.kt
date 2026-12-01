@@ -2,6 +2,11 @@
 
 package com.nazpass.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,15 +31,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.nazpass.engine.nameHasText
 
-internal val gap = 8.dp
-internal val gutter = 16.dp
-internal val formWidth = 520.dp
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val MULTILINE_ROWS = 4
 
@@ -90,6 +91,11 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, secre
     var visible by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
     OutlinedTextField(value, { if (touch()) change(it) }, Modifier.fillMaxWidth().semantics { contentDescription = label }, label = { Text(label) },
+        shape = MaterialTheme.shapes.small,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
         readOnly = readOnly, singleLine = !multiline, minLines = if (multiline) MULTILINE_ROWS else 1,
         visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
         trailingIcon = if (secret) ({ Action(if (visible) Ui.hide else Ui.show) { visible = !visible } }) else null,
@@ -103,22 +109,26 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, secre
 @Composable
 internal fun Action(label: String, enabled: Boolean = true, act: () -> Unit) {
     val touch = LocalTouch.current
-    TextButton({ if (touch()) act() }, enabled = enabled) { Text(label) }
+    OutlinedButton({ if (touch()) act() }, enabled = enabled, shape = MaterialTheme.shapes.small,
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = panelBorder(), contentPadding = PaddingValues(horizontal = inset, vertical = gap)) { Text(label) }
 }
 
 @Composable
 internal fun Primary(label: String, enabled: Boolean = true, act: () -> Unit) {
     val touch = LocalTouch.current
     val gradient = LocalPrimaryGradient.current
-    val modifier = if (enabled) Modifier.background(gradient, ButtonDefaults.shape) else Modifier
-    Button({ if (touch()) act() }, modifier, enabled, colors = ButtonDefaults.buttonColors(
+    val shape = MaterialTheme.shapes.small
+    val modifier = Modifier.fillMaxWidth().then(if (enabled) Modifier.background(gradient, shape) else Modifier)
+    Button({ if (touch()) act() }, modifier, enabled, shape = shape, colors = ButtonDefaults.buttonColors(
         containerColor = Color.Transparent, contentColor = Color.White)) { Text(label) }
 }
 
 @Composable
 internal fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
     val touch = LocalTouch.current
-    Row(Modifier.fillMaxWidth().toggleable(value, role = Role.Checkbox) { if (touch()) change(it) },
+    Row(Modifier.fillMaxWidth().heightIn(min = touchTarget).clip(MaterialTheme.shapes.small)
+        .background(MaterialTheme.colorScheme.surfaceContainer).toggleable(value, role = Role.Checkbox) { if (touch()) change(it) }.padding(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Checkbox(value, null)
         Text(label, modifier = Modifier.padding(vertical = gap))
@@ -126,24 +136,54 @@ internal fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun Pane(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier, shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(gutter),
-            verticalArrangement = Arrangement.spacedBy(gap), content = content)
+internal fun panelBorder() = BorderStroke(edgeWidth, MaterialTheme.colorScheme.outlineVariant)
+
+@Composable
+internal fun Pill(label: String, accent: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.extraSmall,
+        color = if (accent) colors.tertiaryContainer else colors.surfaceContainerHigh,
+        contentColor = if (accent) colors.onTertiaryContainer else colors.onSurfaceVariant,
+        border = if (accent) BorderStroke(edgeWidth, colors.tertiary) else panelBorder()) {
+        Text(label, Modifier.padding(horizontal = gap, vertical = tight), style = MaterialTheme.typography.labelMedium)
     }
 }
 
 @Composable
-internal fun Heading(title: String) = Text(title, style = MaterialTheme.typography.titleLarge)
+internal fun Pane(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(gutter),
+            verticalArrangement = Arrangement.spacedBy(inset), content = content)
+    }
+}
+
+@Composable
+internal fun Heading(title: String) = Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+@Composable
+internal fun SectionTab(label: String, selected: Boolean, modifier: Modifier, select: () -> Unit) {
+    val touch = LocalTouch.current
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier, shape = MaterialTheme.shapes.small, border = panelBorder(),
+        color = if (selected) colors.primaryContainer else colors.surfaceContainer) {
+        Tab(selected, { if (touch()) select() }, text = { Text(label) },
+            selectedContentColor = colors.onPrimaryContainer, unselectedContentColor = colors.onSurfaceVariant)
+    }
+}
 
 @Composable
 internal fun Choice(label: String, value: String, options: List<String>, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(tight)) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
-            OutlinedButton({ if (touch()) expanded = true }, enabled = options.isNotEmpty()) { Text(value) }
+            OutlinedButton({ if (touch()) expanded = true }, enabled = options.isNotEmpty(),
+                shape = MaterialTheme.shapes.small, border = panelBorder(),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Text(value, Modifier.weight(1f, fill = false))
+                Icon(Icons.Outlined.ArrowDropDown, null)
+            }
             DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
                 options.forEachIndexed { index, item ->
                     DropdownMenuItem({ Text(item) }, {
@@ -169,6 +209,7 @@ internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable Colum
                 Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
                 Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
                     Heading(title)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     content()
                     Action(Ui.cancel, act = cancel)
                 }
