@@ -14,6 +14,7 @@ import com.nazpass.engine.estimateEntropy
 
 @Composable
 internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
+    val numericInputs = remember(draft, draft.settingsRevision) { mutableStateMapOf<String, String>() }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
         Row {
             Action(Ui.back, act = back)
@@ -22,11 +23,11 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
         }
         key(draft.rules) {
             Pane(Modifier.weight(1f).fillMaxWidth()) {
-                if (draft.rules) Generator(session, data, draft) else Details(session, data, draft)
+                if (draft.rules) Generator(session, data, draft, numericInputs) else Details(session, data, draft)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Primary(Ui.saveEntry, draft.canSave, save)
+            Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
         }
     }
 }
@@ -66,7 +67,7 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
 }
 
 @Composable
-private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft) {
+private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft, numericInputs: MutableMap<String, String>) {
     val recipe = draft.recipe
     var expanded by remember { mutableStateOf(false) }
     var savingPreset by remember { mutableStateOf(false) }
@@ -74,6 +75,7 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
     val presets = builtins + data.presets
     val selected = presets.firstOrNull { it.name == draft.presetChoice && it.matches(recipe) }
         ?: presets.firstOrNull { it.matches(recipe) }
+    val invalidNumber = numericInputs.entries.firstOrNull { it.value.toIntOrNull() == null }?.key
     val estimate = remember(recipe.mode, recipe.config) {
         try {
             estimateEntropy(recipe.mode, recipe.config).let { true to Ui.entropy(it.bits, it.summary) }
@@ -105,19 +107,26 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
                 }
                 when (default) {
                     is Boolean -> Toggle(label, value as Boolean, ::set)
-                    is Number -> NumericSetting(label, value as Int, ::set)
+                    is Number -> NumericSetting(label, numericInputs[name] ?: value.toString()) { input ->
+                        numericInputs[name] = input
+                        input.toIntOrNull()?.let(::set)
+                    }
                     else -> Field(label, value.toString(), ::set)
                 }
             }
         }
     }
-    Text(estimate.second, color = if (estimate.first) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+    val validSettings = estimate.first && invalidNumber == null
+    if (invalidNumber == null || !expanded) {
+        val feedback = invalidNumber?.let { invalidNumericInput(settingLabels.getValue(it)) } ?: estimate.second
+        Text(feedback, color = if (validSettings) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+    }
     FlowRow {
-        Action(Ui.savePreset, estimate.first) { savingPreset = true }
+        Action(Ui.savePreset, validSettings) { savingPreset = true }
         Action(Ui.deletePreset, selected != null && selected in data.presets) { deletingPreset = true }
     }
     HorizontalDivider()
-    Primary(Ui.generate, estimate.first && draft.versionValid && session.generatorText().isNotEmpty()) {
+    Primary(Ui.generate, validSettings && draft.versionValid && session.generatorText().isNotEmpty()) {
         val revision = session.keyRevision
         session.generate(recipe) { secret ->
             if (draft.recipe == recipe && session.keyRevision == revision) draft.generated(secret)
@@ -145,10 +154,9 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
 }
 
 @Composable
-private fun NumericSetting(label: String, value: Int, change: (Int) -> Unit) {
-    var text by remember { mutableStateOf(value.toString()) }
-    Field(label, text, { input ->
-        text = input
-        input.toIntOrNull()?.let(change)
-    }, number = true)
+private fun NumericSetting(label: String, input: String, change: (String) -> Unit) {
+    Field(label, input, change, number = true)
+    if (input.toIntOrNull() == null) Text(invalidNumericInput(label), color = MaterialTheme.colorScheme.error)
 }
+
+private fun invalidNumericInput(label: String) = "Enter a valid integer for $label."

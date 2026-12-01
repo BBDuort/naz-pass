@@ -18,6 +18,7 @@ import com.nazpass.engine.*
 private const val TAB_ACCOUNTS = 0
 private val paneWidth = 320.dp
 private val tabletWidth = 720.dp
+private val poolLabels = mapOf(UPPER_KEY to "A–Z", LOWER_KEY to "a–z", DIGITS_KEY to "0–9", SYMBOLS_KEY to "#")
 
 internal class Browser {
     var folder by mutableStateOf(ROOT_FOLDER_ID)
@@ -258,15 +259,36 @@ private fun TreeRow(node: TreeNode, path: String?, copy: (String) -> Unit, go: (
 private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (String) -> Unit) {
     val recipe = remember(item) { item.toRecipe() }
     val preset = (builtins + presets).firstOrNull { it.matches(recipe) }?.name ?: Ui.custom
-    val estimate = remember(recipe) { estimateEntropy(recipe.mode, recipe.config) }
+    val config = recipe.config
+    val (length, pools) = remember(recipe.mode, config) {
+        when (recipe.mode) {
+            PATTERN -> {
+                val pattern = codePoints(config.getValue(PATTERN_KEY) as String)
+                "${pattern.size} characters" to pattern.asSequence().mapNotNull(TOKENS::get).distinct().toList()
+            }
+            PHRASE -> "${config.getValue(WORD_COUNT_KEY)} words" to
+                listOfNotNull("Words", DIGITS_KEY.takeIf { config[APPEND_NUMBER_KEY] == true })
+            PIN -> "${config.getValue(LENGTH_KEY)} characters" to listOf(DIGITS_KEY)
+            else -> "${config.getValue(LENGTH_KEY)} characters" to POOLS.keys.filter { config[it] == true }
+        }
+    }
+    val poolSummary = pools.joinToString(" · ") { poolLabels[it] ?: it }.ifEmpty { "No character pools" }
+    val (entropy, summary) = remember(recipe.mode, config) {
+        try {
+            val estimate = estimateEntropy(recipe.mode, config)
+            "≈ %.1f bits".format(estimate.bits) to estimate.summary
+        } catch (error: VaultError) {
+            "Entropy unavailable" to error.message.orEmpty()
+        }
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-        listOf(modes.getValue(item.mode), preset, Ui.version + " " + item.version).forEach { label ->
+        listOf("v${recipe.version}", modes.getValue(recipe.mode), preset, length, poolSummary, entropy).forEach { label ->
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text(label, Modifier.padding(gap), style = MaterialTheme.typography.labelLarge)
             }
         }
     }
-    Text(Ui.entropy(estimate.bits, estimate.summary), style = MaterialTheme.typography.bodySmall)
+    if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall)
     if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
     Field(Ui.password, item.password, {}, secret = true, readOnly = true)
     Action(Ui.copy) { copy(item.password) }

@@ -281,8 +281,8 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     fun lock() = lock(timedOut = false)
 
     private fun lock(timedOut: Boolean) {
-        val finishingRotation = timedOut && rotating
-        timedOutRotation = generation.takeIf { finishingRotation }
+        if (timedOut && rotating && timedOutRotation == null) timedOutRotation = generation
+        val finishingRotation = timedOutRotation != null
         generation++
         handler.removeCallbacks(timeout)
         deadline = null
@@ -310,7 +310,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     override fun onCleared() {
         lock()
-        scope.cancel()
+        val pendingRotation = job
+        if (pendingRotation == null) scope.cancel()
+        else pendingRotation.invokeOnCompletion { scope.cancel() }
     }
 
     private companion object {

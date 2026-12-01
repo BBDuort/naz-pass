@@ -11,6 +11,8 @@ import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -247,6 +249,9 @@ class NazPassUiTest {
             assertNull(session.vault)
             assertTrue(session.busy)
             ui.onNodeWithText(Ui.timedOutRotating).assertExists()
+            ui.runOnIdle { session.lock() }
+            assertTrue(session.busy)
+            ui.onNodeWithText(Ui.timedOutRotating).assertExists()
         } finally {
             finish.countDown()
         }
@@ -324,23 +329,85 @@ class NazPassUiTest {
         assertTrue(session.vault!!.accounts.children.isEmpty())
     }
 
-    @Test fun clearingNumericSettingsPreservesTheLastIntegerAndPresetSelectionResetsTheField() {
+    @Test fun invalidNumericSettingsBlockGenerationUntilCorrectedOrResetByAPreset() {
         open()
         click(Ui.newEntry)
         click(Ui.rules)
+        type(Ui.key2, GENERATOR_KEY)
         click(Ui.settings)
         val label = settingLabels.getValue(LENGTH_KEY)
         val field = ui.onNode(hasSetTextAction() and hasContentDescription(label))
+        val error = ui.onNodeWithText("Enter a valid integer for $label.")
         val draft = session.navigation.entry!!
+        button(Ui.generate).assertIsEnabled()
         type(label, "")
-        assertEquals(DEFAULT_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        error.assertExists()
+        button(Ui.generate).assertIsNotEnabled()
+        click(Ui.details)
+        click(Ui.rules)
+        error.assertExists()
+        button(Ui.generate).assertIsNotEnabled()
+        click(Ui.settings)
         type(label, INTEGER_OVERFLOW)
-        assertEquals(DEFAULT_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
-        click(maxEntropyPresetName)
-        click(maxEntropyPresetName)
-        field.assertTextContains(DEFAULT_PASSWORD_LENGTH.toString())
+        field.assertTextContains(INTEGER_OVERFLOW)
+        error.assertExists()
+        button(Ui.generate).assertIsNotEnabled()
         type(label, CUSTOM_PASSWORD_LENGTH.toString())
         assertEquals(CUSTOM_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
+        error.assertDoesNotExist()
+        button(Ui.generate).assertIsEnabled()
+        type(label, "")
+        click(Ui.custom)
+        click(maxEntropyPresetName)
+        field.assertTextContains(DEFAULT_PASSWORD_LENGTH.toString())
+        button(Ui.generate).assertIsEnabled()
+    }
+
+    @Test fun accountDetailsShowSixRecipePillsForEachMode() {
+        val examples = listOf(
+            Triple(PASSWORD, "Standard ($STANDARD_PASSWORD_LENGTH)", "A–Z · a–z · 0–9 · #"),
+            Triple(PATTERN, Ui.custom, "A–Z · a–z · 0–9 · #"),
+            Triple(PHRASE, "Memorable Passphrase", "Words · 0–9"),
+            Triple(PIN, "$DEFAULT_PIN_LENGTH-Digit PIN", "0–9"),
+        )
+        val accounts = examples.map { (mode, _, _) ->
+            val config = DEFAULTS.getValue(mode)
+            val version = versionRange.first
+            val label = "Example $mode"
+            AccountNode(newId(), label, LOGIN, version, mode, config,
+                generateSecret(GENERATOR_KEY, label, LOGIN, version, mode, config))
+        }
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = accounts)))
+        accounts.zip(examples).forEach { (account, example) ->
+            val (mode, preset, pools) = example
+            val config = account.config
+            val length = when (mode) {
+                PATTERN -> "${(config.getValue(PATTERN_KEY) as String).length} characters"
+                PHRASE -> "${config.getValue(WORD_COUNT_KEY)} words"
+                else -> "${config.getValue(LENGTH_KEY)} characters"
+            }
+            val entropy = "≈ %.1f bits".format(estimateEntropy(mode, config).bits)
+            click(account.label)
+            listOf("v${account.version}", modes.getValue(mode), preset, length, pools, entropy).forEach { pill ->
+                ui.onNodeWithText(pill).assertExists()
+            }
+            click(Ui.back)
+        }
+    }
+
+    @Test fun invalidAccountRecipeStillShowsTheStoredPassword() {
+        open()
+        val account = AccountNode(newId(), EXAMPLE_ENTRY, LOGIN, versionRange.first, PIN,
+            mapOf(LENGTH_KEY to Int.MAX_VALUE), PIN_SECRET)
+        ui.runOnIdle { session.edit { it.copy(accounts = it.accounts.copy(children = listOf(account))) } }
+
+        click(EXAMPLE_ENTRY)
+
+        ui.onNodeWithText("Entropy unavailable").assertExists()
+        click(Ui.show)
+        ui.onNode(hasContentDescription(Ui.password)).assertTextContains(PIN_SECRET)
     }
 
     @Test fun foldersCannotExceedDepthLimitAndMovesCheckSubtreeHeight() {
