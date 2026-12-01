@@ -1,6 +1,13 @@
 package com.nazpass.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -25,6 +32,7 @@ private val paneWidth = 320.dp
 private val tabletWidth = 720.dp
 
 internal class Browser {
+    val expandedFolders = mutableStateMapOf<String, Boolean>()
     var folder by mutableStateOf(ROOT_FOLDER_ID)
     var selected by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
@@ -128,16 +136,18 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                 if (here.parents.size == MAX_TREE_DEPTH) Text(Ui.depth)
                 if (here.parents.isNotEmpty()) ItemActions { operate(it, fromFolder = true) }
                 val searching = browser.query.isNotBlank()
-                val rows = if (searching) locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
-                    else folder.children.map { byId.getValue(it.id) }
-                if (rows.isEmpty()) EmptyState(if (searching) Ui.noResults else Ui.empty)
-                rows.forEach { item ->
-                    TreeRow(item.node, selected?.node?.id == item.node.id, if (searching) item.path else null, session::copy) {
-                        if (item.node is FolderNode) {
-                            navigate(item.node.id)
-                        } else {
+                if (searching) {
+                    val results = locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
+                    if (results.isEmpty()) EmptyState(Ui.noResults)
+                    results.forEach { item ->
+                        TreeRow(item.node, selected?.node?.id == item.node.id, item.path, session::copy) {
                             navigate(item.parents.last().id, item.node.id)
                         }
+                    }
+                } else {
+                    if (folder.children.isEmpty()) EmptyState(Ui.empty)
+                    FolderChildren(folder, browser, session::copy) { parent, node ->
+                        if (node is FolderNode) navigate(node.id) else navigate(parent.id, node.id)
                     }
                 }
             }
@@ -247,6 +257,52 @@ private fun EmptyState(label: String) {
         color = MaterialTheme.colorScheme.surfaceContainer, border = panelBorder()) {
         Text(label, Modifier.padding(gutter), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun FolderChildren(folder: FolderNode, browser: Browser, copy: (String) -> Unit,
+                           open: (FolderNode, TreeNode) -> Unit) {
+    folder.children.forEach { node ->
+        key(node.id) {
+            if (node is FolderNode) {
+                val expanded = browser.expandedFolders[node.id] == true
+                val touch = LocalTouch.current
+                val colors = MaterialTheme.colorScheme
+                Column {
+                    Surface(shape = MaterialTheme.shapes.small, color = colors.surfaceContainerHigh, border = panelBorder()) {
+                        Row(Modifier.fillMaxWidth().clickable { if (touch()) open(folder, node) }
+                            .heightIn(min = touchTarget).padding(start = inset, end = tight),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            Icon(if (expanded) Icons.Outlined.FolderOpen else Icons.Outlined.Folder, null, tint = colors.primary)
+                            Column(Modifier.weight(1f).padding(vertical = gap)) {
+                                Text(node.name, style = MaterialTheme.typography.titleSmall)
+                                Text(Ui.itemCount(node.children.size), style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant)
+                            }
+                            if (node.children.isNotEmpty()) {
+                                val angle by animateFloatAsState(if (expanded) 180f else 0f, label = "folderChevron")
+                                IconButton({
+                                    if (touch()) {
+                                        if (expanded) browser.expandedFolders.remove(node.id)
+                                        else browser.expandedFolders[node.id] = true
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.ExpandMore, Ui.folderDisclosure(node.name, expanded), Modifier.rotate(angle))
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(expanded && node.children.isNotEmpty(), enter = expandVertically(), exit = shrinkVertically()) {
+                        Column(Modifier.fillMaxWidth().padding(start = gap, top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                            FolderChildren(node, browser, copy, open)
+                        }
+                    }
+                }
+            } else {
+                TreeRow(node, browser.selected == node.id, null, copy) { open(folder, node) }
+            }
+        }
     }
 }
 

@@ -23,6 +23,8 @@ internal val settingLabels = mapOf(
 )
 
 internal object Ui {
+    fun itemCount(count: Int) = if (count == 1) "1 item" else "$count items"
+    fun folderDisclosure(name: String, expanded: Boolean) = if (expanded) "Collapse $name" else "Expand $name"
     const val app = "NazPass"
     const val open = "Open existing vault"
     const val create = "Create new vault"
