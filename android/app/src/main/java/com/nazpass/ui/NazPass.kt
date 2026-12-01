@@ -89,12 +89,13 @@ private fun WorkspaceBar(session: VaultSession, theme: () -> Unit) {
     var options by remember { mutableStateOf(false) }
     var rotating by remember { mutableStateOf(false) }
     var confirmLock by remember { mutableStateOf(false) }
+    val touch = LocalTouch.current
     val nav = session.navigation
     val unsaved = session.dirty || nav.noteDraft?.changed == true
     fun requestLock() {
         if (unsaved || nav.entry?.changed == true) confirmLock = true else session.lock()
     }
-    BackHandler { requestLock() }
+    BackHandler { if (touch()) requestLock() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(session.document?.name ?: Ui.app, style = MaterialTheme.typography.titleMedium, maxLines = 1)
@@ -107,10 +108,20 @@ private fun WorkspaceBar(session: VaultSession, theme: () -> Unit) {
         Action(Ui.save, act = session::save)
         Action(Ui.lock) { requestLock() }
         Box {
-            IconButton({ options = true }) { Icon(Icons.Outlined.MoreVert, Ui.options) }
-            DropdownMenu(options, { options = false }) {
-                DropdownMenuItem({ Text(Ui.rotate) }, { options = false; rotating = true })
-                DropdownMenuItem({ Text(Ui.theme) }, { options = false; theme() })
+            IconButton({ if (touch()) options = true }) { Icon(Icons.Outlined.MoreVert, Ui.options) }
+            DropdownMenu(options, { if (touch()) options = false }, Modifier.trackTouch(touch)) {
+                DropdownMenuItem({ Text(Ui.rotate) }, {
+                    if (touch()) {
+                        options = false
+                        rotating = true
+                    }
+                })
+                DropdownMenuItem({ Text(Ui.theme) }, {
+                    if (touch()) {
+                        options = false
+                        theme()
+                    }
+                })
             }
         }
     }
@@ -132,7 +143,8 @@ private fun Rotation(session: VaultSession, close: () -> Unit) {
         Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true)
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         Primary(Ui.rotate) {
-            if (session.rotate(current, replacement, confirmation)) close() else error = session.notice
+            val validationError = session.rotate(current, replacement, confirmation)
+            if (validationError == null) close() else error = validationError
         }
     }
 }

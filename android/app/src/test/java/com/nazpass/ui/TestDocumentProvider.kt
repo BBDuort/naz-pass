@@ -13,6 +13,8 @@ import java.io.File
 
 internal class TestDocumentProvider(val file: File) : ContentProvider() {
     var truncateRejection: RuntimeException? = null
+    var ignoreTruncation = false
+    var beforeWrite: (() -> Unit)? = null
     val writeModes = mutableListOf<String>()
 
     override fun onCreate() = true
@@ -23,9 +25,13 @@ internal class TestDocumentProvider(val file: File) : ContentProvider() {
         }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != READ_MODE) writeModes += mode
+        if (mode != READ_MODE) {
+            writeModes += mode
+            beforeWrite?.invoke()
+        }
         if (mode == TRUNCATE_WRITE_MODE) truncateRejection?.let { throw it }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        val actualMode = if (mode == TRUNCATE_WRITE_MODE && ignoreTruncation) WRITE_MODE else mode
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(actualMode))
     }
 
     override fun getType(uri: Uri) = VaultDocuments.JSON

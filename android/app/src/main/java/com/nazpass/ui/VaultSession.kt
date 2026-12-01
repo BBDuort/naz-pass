@@ -17,7 +17,9 @@ import com.nazpass.engine.fingerprint
 import com.nazpass.engine.generateSecret
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -26,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 private const val IDLE_MINUTES = 5L
 private const val SECONDS_PER_MINUTE = 60L
@@ -39,10 +40,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { checkDeadline() }
-    private var deadline = 0L
+    private var deadline: Long? = null
     private var job: Job? = null
+    private var rotating = false
+    private var timedOutRotation: Int? = null
     private var master = charArrayOf()
-    private var workingKey: CharArray? = null
     private var generatorKey = charArrayOf()
     var navigation = WorkspaceState()
         private set
@@ -66,6 +68,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
 
     fun touch(): Boolean {
+        if (vault == null) return true
         if (checkDeadline()) return false
         deadline = SystemClock.elapsedRealtime() + IDLE_TIMEOUT
         handler.removeCallbacks(timeout)
@@ -74,9 +77,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     }
 
     fun checkDeadline(): Boolean {
-        if (deadline == 0L || SystemClock.elapsedRealtime() < deadline) return false
-        lock()
-        notice = Ui.timedOut
+        val expires = deadline ?: return false
+        if (vault == null || SystemClock.elapsedRealtime() < expires) return false
+        lock(timedOut = true)
         return true
     }
 
@@ -87,7 +90,6 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             creating = create
             generation++
             notice = ""
-            touch()
         } catch (_: Exception) {
             notice = Ui.fileError
         }
@@ -150,17 +152,17 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             notice = Ui.mismatch
             return
         }
-        run(password.toCharArray(), { key, active ->
+        run(password.toCharArray(), adoptKey = true, work = { key, active ->
             if (create) emptyVault().also { documents.write(target, key, it, true, active) }
-            else documents.read(target, key)
-        }) { data, key ->
-            master = key.copyOf()
+            else documents.read(target, key, active)
+        }) { data ->
             generatorKey.fill(ERASED)
             generatorKey = data.savedKey2.toCharArray()
             keyRevision++
             rememberKey = data.savedKey2.isNotEmpty()
             vault = data
             creating = false
+            touch()
             documents.remember(target)
         }
     }
@@ -171,87 +173,124 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (vault != null && touch()) clipboard.copy(value)
     }
 
-    fun rotate(current: String, replacement: String, confirm: String): Boolean {
+    fun rotate(current: String, replacement: String, confirm: String): String? {
+        if (vault == null || busy || checkDeadline()) return null
         val typed = current.toCharArray()
         val correct = try { typed.contentEquals(master) } finally { typed.fill(ERASED) }
-        notice = when {
-            !correct -> Ui.wrongKey
-            replacement.isEmpty() -> Ui.enterKey
-            replacement != confirm -> Ui.mismatch
-            else -> ""
-        }
-        if (notice.isNotEmpty()) return false
+        if (!correct) return Ui.wrongKey
+        if (replacement.isEmpty()) return Ui.enterKey
+        if (replacement != confirm) return Ui.mismatch
         write(replacement)
-        return true
+        return null
     }
 
     private fun write(replacement: String?) {
         val target = document ?: return
         if (!commitNote()) return
         val snapshot = vault ?: return
-        val rotating = replacement != null
-        run(replacement?.toCharArray() ?: master.copyOf(), { key, active ->
+        val replacingKey = replacement != null
+        run(replacement?.toCharArray() ?: master.copyOf(), adoptKey = replacingKey, work = { key, active ->
             documents.write(target, key, snapshot, false, active)
-        }) { _, key ->
-            if (rotating) {
-                master.fill(ERASED)
-                master = key.copyOf()
-            }
+        }) {
             dirty = false
-            notice = if (rotating) Ui.rotated else Ui.vaultSaved
+            notice = if (replacingKey) Ui.rotated else Ui.vaultSaved
         }
     }
 
     fun generate(recipe: Recipe, accept: (String) -> Unit) {
         if (vault == null) return
-        run(generatorKey.copyOf(), { key, _ ->
+        run(generatorKey.copyOf(), work = { key, _ ->
             generateSecret(key, recipe.label, recipe.login, recipe.version, recipe.mode, recipe.config)
-        }) { password, _ -> accept(password) }
+        }, done = accept)
     }
 
-    private fun <T> run(key: CharArray, work: (CharArray, () -> Unit) -> T, done: (T, CharArray) -> Unit) {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> run(
+        key: CharArray,
+        adoptKey: Boolean = false,
+        work: (CharArray, () -> Unit) -> T,
+        done: (T) -> Unit,
+    ) {
         if (busy || !touch()) {
             key.fill(ERASED)
             return
         }
         busy = true
         notice = ""
-        workingKey = key
+        rotating = adoptKey && vault != null
         val started = generation
-        job = scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val context = coroutineContext
-                    io.withLock { work(key) { context.ensureActive() } }
+        job = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
+            var nextMaster: CharArray? = null
+            val context = coroutineContext
+            val active = { context.ensureActive() }
+            val result = try {
+                val value = io.withLock {
+                    active()
+                    work(key, active)
                 }
-                if (started == generation && !checkDeadline()) done(result, key)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
+                active()
+                if (adoptKey) nextMaster = key.copyOf()
+                Result.success(value)
             } catch (failure: Exception) {
-                if (started == generation) notice = when (failure) {
-                    is VaultError -> failure.message ?: Ui.fileError
-                    is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
-                    else -> Ui.fileError
-                }
+                Result.failure(failure)
             } finally {
                 key.fill(ERASED)
-                if (started == generation) {
-                    workingKey = null
-                    busy = false
-                    job = null
+            }
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    if (started == generation) checkDeadline()
+                    if (started != generation && started != timedOutRotation) return@withContext
+                    try {
+                        if (started == timedOutRotation) {
+                            val failure = result.exceptionOrNull()
+                            notice = when {
+                                failure == null -> Ui.timedOutRotated
+                                failure is VaultError && failure.message == Ui.documentRestoreFailed -> Ui.timedOutRotationUnverified
+                                else -> Ui.timedOutRotationFailed
+                            }
+                        } else {
+                            val value = result.getOrThrow()
+                            nextMaster?.let {
+                                master.fill(ERASED)
+                                master = it
+                                nextMaster = null
+                            }
+                            done(value)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        notice = when (failure) {
+                            is VaultError -> failure.message ?: Ui.fileError
+                            is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
+                            else -> Ui.fileError
+                        }
+                    } finally {
+                        busy = false
+                        job = null
+                        rotating = false
+                        timedOutRotation = null
+                    }
                 }
+            } finally {
+                nextMaster?.fill(ERASED)
             }
         }
     }
 
-    fun lock() {
+    fun lock() = lock(timedOut = false)
+
+    private fun lock(timedOut: Boolean) {
+        val finishingRotation = timedOut && rotating
+        timedOutRotation = generation.takeIf { finishingRotation }
         generation++
         handler.removeCallbacks(timeout)
-        deadline = 0L
-        job?.cancel()
-        job = null
-        workingKey?.fill(ERASED)
-        workingKey = null
+        deadline = null
+        if (!finishingRotation) {
+            job?.cancel()
+            job = null
+            rotating = false
+        }
         master.fill(ERASED)
         generatorKey.fill(ERASED)
         generatorKey = charArrayOf()
@@ -259,10 +298,13 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         rememberKey = false
         vault = null
         navigation = WorkspaceState()
-        creating = false
         dirty = false
-        busy = false
-        notice = ""
+        busy = finishingRotation
+        notice = when {
+            finishingRotation -> Ui.timedOutRotating
+            timedOut -> Ui.timedOut
+            else -> ""
+        }
         clipboard.clear()
     }
 

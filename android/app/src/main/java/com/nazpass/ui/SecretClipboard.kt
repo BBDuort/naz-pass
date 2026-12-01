@@ -20,6 +20,7 @@ internal const val SECOND = 1_000L
 internal const val CLIP_SECONDS = 20
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val HASH_ALGORITHM = SHA_256
+private const val ERASED_BYTE: Byte = 0
 
 internal class SecretClipboard(context: Context) {
     val manager = context.getSystemService(ClipboardManager::class.java)
@@ -40,7 +41,7 @@ internal class SecretClipboard(context: Context) {
             putString(OWNER, marker)
         }
         manager.setPrimaryClip(clip)
-        digest?.fill(0)
+        digest?.fill(ERASED_BYTE)
         digest = digestOf(value)
         token = marker
         expires = SystemClock.elapsedRealtime() + CLIP_SECONDS * SECOND
@@ -62,25 +63,31 @@ internal class SecretClipboard(context: Context) {
         seconds = 0
         val owned = token ?: return
         expires = 0L
-        val description = manager.primaryClipDescription ?: return
-        if (description.extras?.getString(OWNER) == owned) {
-            val clipData = manager.primaryClip ?: return
-            if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX && clipData.description.extras?.getString(OWNER) == owned) {
-                val text = clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text
-                if (text != null && MessageDigest.isEqual(digest, digestOf(text.toString()))) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
-                    else manager.setPrimaryClip(ClipData.newPlainText("", ""))
+        try {
+            val description = manager.primaryClipDescription
+            if (description == null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) manager.clearPrimaryClip()
+            } else if (description.extras?.getString(OWNER) == owned) {
+                val clipData = manager.primaryClip ?: return
+                if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX && clipData.description.extras?.getString(OWNER) == owned) {
+                    val text = clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text
+                    if (text != null && MessageDigest.isEqual(digest, digestOf(text.toString()))) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
+                        else manager.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
                 }
             }
+        } catch (_: SecurityException) {
+        } finally {
+            token = null
+            digest?.fill(ERASED_BYTE)
+            digest = null
         }
-        token = null
-        digest?.fill(0)
-        digest = null
     }
 
     private fun digestOf(text: String): ByteArray {
         val bytes = text.toByteArray()
-        return try { MessageDigest.getInstance(HASH_ALGORITHM).digest(bytes) } finally { bytes.fill(0) }
+        return try { MessageDigest.getInstance(HASH_ALGORITHM).digest(bytes) } finally { bytes.fill(ERASED_BYTE) }
     }
 
     companion object {

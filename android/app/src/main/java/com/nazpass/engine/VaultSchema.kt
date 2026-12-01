@@ -114,7 +114,7 @@ private fun validateId(id: String, seen: MutableSet<String>) {
     if (!seen.add(id)) throw VaultError(DUPLICATE_ITEM_ID)
 }
 
-private fun nameHasText(name: String): Boolean = name.codePoints().anyMatch {
+internal fun nameHasText(name: String): Boolean = name.codePoints().anyMatch {
     !Character.isWhitespace(it) && !Character.isSpaceChar(it) && it != NEXT_LINE_CODE_POINT
 }
 

@@ -3,9 +3,7 @@ package com.nazpass.ui
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
@@ -27,12 +25,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowClipboardManager
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -130,6 +126,131 @@ class NazPassUiTest {
         assertNull(session.vault)
         unlock(REPLACEMENT)
         button(Ui.save).assertExists()
+    }
+
+    @Test fun gateKeepsThePendingCreationAndEnteredKeysAfterTheIdleInterval() {
+        pick(true)
+        type(Ui.master, MASTER)
+        type(Ui.confirmKey, MASTER)
+        advance(IDLE_TIMEOUT + SECOND)
+
+        assertTrue(session.creating)
+        ui.onNodeWithText(Ui.timedOut).assertDoesNotExist()
+        button(Ui.createVault).assertIsEnabled()
+        click(Ui.createVault)
+        finishWork()
+        assertEquals(emptyVault(), VaultCrypto.loadVault(file, MASTER))
+    }
+
+    @Test fun nameSheetRejectsNamesMadeOfUnicodeWhitespace() {
+        open()
+        click(Ui.newFolder)
+        for (value in listOf("\u00A0", "\u0085\u00A0\u202F", "\u2007")) {
+            type(Ui.name, value)
+            button(Ui.newFolder).assertIsNotEnabled()
+        }
+        type(Ui.name, "\u00A0$WORK_FOLDER\u00A0")
+        button(Ui.newFolder).assertIsEnabled()
+        click(Ui.newFolder)
+        assertEquals(WORK_FOLDER, session.vault!!.accounts.children.single().title)
+    }
+
+    @Test fun pointerInputInsideANameSheetExtendsTheIdleDeadline() {
+        open()
+        click(Ui.newFolder)
+        advance(IDLE_TIMEOUT - SECOND)
+
+        button(Ui.newFolder).performTouchInput {
+            down(center)
+            cancel()
+        }
+        advance(SECOND)
+
+        button(Ui.newFolder).assertIsNotEnabled()
+        assertNotNull(session.vault)
+        advance(IDLE_TIMEOUT)
+        ui.onNodeWithText(Ui.timedOut).assertExists()
+    }
+
+    @Test fun dropdownActionExtendsTheIdleDeadline() {
+        open()
+        ui.onNodeWithContentDescription(Ui.options).performClick()
+        advance(IDLE_TIMEOUT - SECOND)
+
+        click(Ui.theme)
+        advance(SECOND)
+
+        button(Ui.save).assertExists()
+        advance(IDLE_TIMEOUT)
+        ui.onNodeWithText(Ui.timedOut).assertExists()
+    }
+
+    @Test fun rotationValidationStaysInTheSheetAndPreservesTheBanner() {
+        open()
+        click(Ui.save)
+        finishWork()
+        ui.onNodeWithContentDescription(Ui.options).performClick()
+        click(Ui.rotate)
+
+        click(Ui.rotate)
+        ui.onAllNodesWithText(Ui.wrongKey).assertCountEquals(SINGLE_ITEM)
+        assertEquals(Ui.vaultSaved, session.notice)
+        type(Ui.currentKey, MASTER)
+        click(Ui.rotate)
+        ui.onAllNodesWithText(Ui.enterKey).assertCountEquals(SINGLE_ITEM)
+        type(Ui.newKey, REPLACEMENT)
+        click(Ui.rotate)
+        ui.onAllNodesWithText(Ui.mismatch).assertCountEquals(SINGLE_ITEM)
+        click(Ui.cancel)
+
+        ui.onNodeWithText(Ui.mismatch).assertDoesNotExist()
+        ui.onNodeWithText(Ui.vaultSaved).assertExists()
+        ui.onNodeWithContentDescription(Ui.options).performClick()
+        click(Ui.rotate)
+        ui.onNodeWithText(Ui.wrongKey).assertDoesNotExist()
+        ui.onNodeWithText(Ui.enterKey).assertDoesNotExist()
+        ui.onNodeWithText(Ui.mismatch).assertDoesNotExist()
+    }
+
+    @Test fun rotationThatFinishesAfterAutoLockReportsTheNewKey() {
+        open()
+        timeOutRotation()
+        ui.onNodeWithText(Ui.timedOutRotated).assertExists()
+        unlock(REPLACEMENT)
+        assertNotNull(session.vault)
+    }
+
+    @Test fun rotationThatFailsAfterAutoLockReportsThePreviousKey() {
+        val original = emptyVault().copy(identifiers = listOf(LOGIN))
+        open(original)
+        ui.runOnIdle { session.edit { emptyVault() } }
+        provider.ignoreTruncation = true
+
+        timeOutRotation()
+
+        ui.onNodeWithText(Ui.timedOutRotationFailed).assertExists()
+        unlock(MASTER)
+        assertEquals(original, session.vault)
+    }
+
+    private fun timeOutRotation() {
+        val writing = CountDownLatch(SINGLE_ITEM)
+        val finish = CountDownLatch(SINGLE_ITEM)
+        provider.beforeWrite = {
+            writing.countDown()
+            check(finish.await(WAIT_MS, TimeUnit.MILLISECONDS))
+        }
+        try {
+            ui.runOnIdle { assertNull(session.rotate(MASTER, REPLACEMENT, REPLACEMENT)) }
+            assertTrue(writing.await(WAIT_MS, TimeUnit.MILLISECONDS))
+            advance(IDLE_TIMEOUT + SECOND)
+            assertNull(session.vault)
+            assertTrue(session.busy)
+            ui.onNodeWithText(Ui.timedOutRotating).assertExists()
+        } finally {
+            finish.countDown()
+        }
+        finishWork()
     }
 
     @Test fun generatorModesPresetsEntryGatingAndAccountCrud() {
@@ -360,6 +481,20 @@ class NazPassUiTest {
         }
     }
 
+    @Test fun failedWriteVerificationKeepsTheVaultDirty() {
+        val original = emptyVault().copy(identifiers = listOf(LOGIN))
+        open(original)
+        ui.runOnIdle { session.edit { emptyVault() } }
+        provider.ignoreTruncation = true
+
+        click(Ui.save)
+        finishWork()
+
+        assertTrue(session.dirty)
+        ui.onNodeWithText(Ui.documentSizeMismatch).assertExists()
+        assertEquals(original, VaultCrypto.loadVault(file, MASTER))
+    }
+
     @Test fun sensitiveClipboardCountsDownAndRespectsReplacement() {
         val empty = emptyVault()
         val account = AccountNode(newId(), "Card", "", 1, PIN, emptyMap(), PIN_SECRET)
@@ -382,29 +517,6 @@ class NazPassUiTest {
         copy()
         ui.activity.finish()
         assertFalse(clipboard.hasPrimaryClip())
-    }
-
-    @Test
-    @Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
-    fun backgroundClipboardExpiryDefersUntilWindowFocusReturns() {
-        val clipboard = session.clipboard.manager
-        val shadow = Shadow.extract<BackgroundClipboardShadow>(clipboard)
-        ui.runOnIdle {
-            session.clipboard.copy(PIN_SECRET)
-            assertNotNull(clipboard.primaryClipDescription)
-            ui.activity.onWindowFocusChanged(false)
-            shadow.descriptionVisible = false
-        }
-        advance(CLIP_SECONDS * SECOND + SECOND)
-        ui.runOnIdle {
-            assertNull(clipboard.primaryClipDescription)
-            assertEquals(0, session.clipboard.seconds)
-            assertTrue(clipboard.hasPrimaryClip())
-            shadow.descriptionVisible = true
-            assertNotNull(clipboard.primaryClipDescription)
-            ui.activity.onWindowFocusChanged(true)
-            assertFalse(clipboard.hasPrimaryClip())
-        }
     }
 
     @Test fun copyingSelectedNoteTextUsesTheSensitiveClipboard() {
@@ -514,6 +626,7 @@ class NazPassUiTest {
         private const val METADATA_NOTE = "Metadata only"
         private const val OTHER_CLIP_OWNER = "another app"
         private const val WAIT_MS = 45_000L
+        private const val SINGLE_ITEM = 1
         private const val MASTER = "test vault key"
         private const val REPLACEMENT = "rotated key"
         private const val GENERATOR_KEY = "test generator key"
@@ -527,13 +640,4 @@ class NazPassUiTest {
         private const val PRIMARY_CLIP_ITEM_INDEX = 0
         private val maxEntropyPresetName = builtins.single { it.config[LENGTH_KEY] == DEFAULT_PASSWORD_LENGTH }.name
     }
-}
-
-@Implements(ClipboardManager::class)
-class BackgroundClipboardShadow : ShadowClipboardManager() {
-    var descriptionVisible = true
-
-    @Implementation
-    override fun getPrimaryClipDescription(): ClipDescription? =
-        if (descriptionVisible) super.getPrimaryClipDescription() else null
 }

@@ -16,6 +16,8 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -28,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.nazpass.engine.nameHasText
 
 internal val gap = 8.dp
 internal val gutter = 16.dp
@@ -70,7 +73,16 @@ internal fun PrivateContent(session: VaultSession, content: @Composable () -> Un
         LocalClipboardManager provides legacy, LocalTouch provides active, content = content)
 }
 
-private val LocalTouch = staticCompositionLocalOf<() -> Boolean> { { true } }
+internal val LocalTouch = staticCompositionLocalOf<() -> Boolean> { { true } }
+
+internal fun Modifier.trackTouch(touch: () -> Boolean) = pointerInput(touch) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial)
+            touch()
+        }
+    }
+}
 
 @Composable
 internal fun Field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false,
@@ -127,13 +139,19 @@ internal fun Heading(title: String) = Text(title, style = MaterialTheme.typograp
 @Composable
 internal fun Choice(label: String, value: String, options: List<String>, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val touch = LocalTouch.current
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
-            OutlinedButton({ expanded = true }, enabled = options.isNotEmpty()) { Text(value) }
-            DropdownMenu(expanded, { expanded = false }) {
+            OutlinedButton({ if (touch()) expanded = true }, enabled = options.isNotEmpty()) { Text(value) }
+            DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
                 options.forEachIndexed { index, item ->
-                    DropdownMenuItem({ Text(item) }, { expanded = false; choose(index) })
+                    DropdownMenuItem({ Text(item) }, {
+                        if (touch()) {
+                            expanded = false
+                            choose(index)
+                        }
+                    })
                 }
             }
         }
@@ -142,10 +160,13 @@ internal fun Choice(label: String, value: String, options: List<String>, choose:
 
 @Composable
 internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(cancel, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+    val touch = LocalTouch.current
+    val dismiss = { if (touch()) cancel() }
+    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(gutter), contentAlignment = Alignment.Center) {
-                Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = cancel))
+            Box(Modifier.fillMaxSize().trackTouch(touch).safeDrawingPadding().imePadding().padding(gutter),
+                contentAlignment = Alignment.Center) {
+                Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
                 Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
                     Heading(title)
                     content()
@@ -160,8 +181,9 @@ internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable Colum
 internal fun NameSheet(title: String, initial: String = "", valid: (String) -> Boolean = { true },
                        cancel: () -> Unit, accept: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
+    val name = value.trim()
     Sheet(title, cancel) {
         Field(Ui.name, value, { value = it })
-        Primary(title, value.isNotBlank() && valid(value.trim())) { accept(value.trim()) }
+        Primary(title, nameHasText(name) && valid(name)) { accept(name) }
     }
 }

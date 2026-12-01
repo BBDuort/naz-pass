@@ -1,0 +1,60 @@
+package com.nazpass.ui
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.Looper
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowClipboardManager
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
+class SecretClipboardTest {
+    @Test fun expiryClearsTheClipAndForgetsOwnershipWhenTheDescriptionIsHidden() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val manager = clipboard.manager
+        val shadow = Shadow.extract<BackgroundClipboardShadow>(manager)
+        clipboard.copy(TEST_SECRET)
+        assertNotNull(manager.primaryClipDescription)
+        shadow.descriptionVisible = false
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CLIP_SECONDS * SECOND))
+
+        assertNull(manager.primaryClipDescription)
+        assertEquals(EXPIRED, clipboard.seconds)
+        assertFalse(manager.hasPrimaryClip())
+        manager.setPrimaryClip(ClipData.newPlainText(OTHER_CLIP_OWNER, TEST_SECRET))
+        clipboard.clear()
+        shadow.descriptionVisible = true
+        assertEquals(OTHER_CLIP_OWNER, manager.primaryClipDescription!!.label)
+    }
+
+    private companion object {
+        const val EXPIRED = 0
+        const val TEST_SECRET = "test clipboard secret"
+        const val OTHER_CLIP_OWNER = "another app"
+    }
+}
+
+@Implements(ClipboardManager::class)
+class BackgroundClipboardShadow : ShadowClipboardManager() {
+    var descriptionVisible = true
+
+    @Implementation
+    override fun getPrimaryClipDescription(): ClipDescription? =
+        if (descriptionVisible) super.getPrimaryClipDescription() else null
+}
