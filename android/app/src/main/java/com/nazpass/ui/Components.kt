@@ -1,0 +1,167 @@
+@file:Suppress("DEPRECATION")
+
+package com.nazpass.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+
+internal val gap = 8.dp
+internal val gutter = 16.dp
+internal val formWidth = 520.dp
+private const val PRIMARY_CLIP_ITEM_INDEX = 0
+private const val MULTILINE_ROWS = 4
+
+private fun ClipEntry?.primaryText(): String? {
+    val clipData = this?.clipData ?: return null
+    return if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
+        clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text?.toString()
+    } else null
+}
+
+@Composable
+internal fun PrivateContent(session: VaultSession, content: @Composable () -> Unit) {
+    val old = LocalClipboardManager.current
+    val modern = LocalClipboard.current
+    val secure = session.clipboard
+    val epoch = session.generation
+    val active = remember(session, epoch) { { session.generation == epoch && session.touch() } }
+    val clipboard = remember(modern, active) {
+        object : Clipboard by modern {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                if (active()) clipEntry.primaryText()?.let(secure::copy)
+            }
+        }
+    }
+    val legacy = remember(old, active) {
+        object : androidx.compose.ui.platform.ClipboardManager by old {
+            override fun setText(annotatedString: AnnotatedString) {
+                if (active()) secure.copy(annotatedString.text)
+            }
+            override fun setClip(clipEntry: ClipEntry?) {
+                if (active()) clipEntry.primaryText()?.let(secure::copy)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null, LocalClipboard provides clipboard,
+        LocalClipboardManager provides legacy, LocalTouch provides active, content = content)
+}
+
+private val LocalTouch = staticCompositionLocalOf<() -> Boolean> { { true } }
+
+@Composable
+internal fun Field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false,
+                   multiline: Boolean = false, number: Boolean = false, readOnly: Boolean = false) {
+    var visible by remember { mutableStateOf(false) }
+    val touch = LocalTouch.current
+    OutlinedTextField(value, { if (touch()) change(it) }, Modifier.fillMaxWidth().semantics { contentDescription = label }, label = { Text(label) },
+        readOnly = readOnly, singleLine = !multiline, minLines = if (multiline) MULTILINE_ROWS else 1,
+        visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
+        trailingIcon = if (secret) ({ Action(if (visible) Ui.hide else Ui.show) { visible = !visible } }) else null,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
+            secret -> KeyboardType.Password
+            number -> KeyboardType.Number
+            else -> KeyboardType.Text
+        }))
+}
+
+@Composable
+internal fun Action(label: String, enabled: Boolean = true, act: () -> Unit) {
+    val touch = LocalTouch.current
+    TextButton({ if (touch()) act() }, enabled = enabled) { Text(label) }
+}
+
+@Composable
+internal fun Primary(label: String, enabled: Boolean = true, act: () -> Unit) {
+    val touch = LocalTouch.current
+    val gradient = LocalPrimaryGradient.current
+    val modifier = if (enabled) Modifier.background(gradient, ButtonDefaults.shape) else Modifier
+    Button({ if (touch()) act() }, modifier, enabled, colors = ButtonDefaults.buttonColors(
+        containerColor = Color.Transparent, contentColor = Color.White)) { Text(label) }
+}
+
+@Composable
+internal fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
+    val touch = LocalTouch.current
+    Row(Modifier.fillMaxWidth().toggleable(value, role = Role.Checkbox) { if (touch()) change(it) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Checkbox(value, null)
+        Text(label, modifier = Modifier.padding(vertical = gap))
+    }
+}
+
+@Composable
+internal fun Pane(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(gutter),
+            verticalArrangement = Arrangement.spacedBy(gap), content = content)
+    }
+}
+
+@Composable
+internal fun Heading(title: String) = Text(title, style = MaterialTheme.typography.titleLarge)
+
+@Composable
+internal fun Choice(label: String, value: String, options: List<String>, choose: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        Box {
+            OutlinedButton({ expanded = true }, enabled = options.isNotEmpty()) { Text(value) }
+            DropdownMenu(expanded, { expanded = false }) {
+                options.forEachIndexed { index, item ->
+                    DropdownMenuItem({ Text(item) }, { expanded = false; choose(index) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Dialog(cancel, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(gutter), contentAlignment = Alignment.Center) {
+                Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = cancel))
+                Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
+                    Heading(title)
+                    content()
+                    Action(Ui.cancel, act = cancel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NameSheet(title: String, initial: String = "", valid: (String) -> Boolean = { true },
+                       cancel: () -> Unit, accept: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    Sheet(title, cancel) {
+        Field(Ui.name, value, { value = it })
+        Primary(title, value.isNotBlank() && valid(value.trim())) { accept(value.trim()) }
+    }
+}

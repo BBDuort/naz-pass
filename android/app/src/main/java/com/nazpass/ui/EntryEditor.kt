@@ -1,0 +1,154 @@
+package com.nazpass.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import com.nazpass.engine.CustomField
+import com.nazpass.engine.DEFAULTS
+import com.nazpass.engine.PATTERN
+import com.nazpass.engine.PresetItem
+import com.nazpass.engine.VaultData
+import com.nazpass.engine.VaultError
+import com.nazpass.engine.estimateEntropy
+
+@Composable
+internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+        Row {
+            Action(Ui.back, act = back)
+            Tab(!draft.rules, { draft.rules = false }, Modifier.weight(1f), text = { Text(Ui.details) })
+            Tab(draft.rules, { draft.rules = true }, Modifier.weight(1f), text = { Text(Ui.rules) })
+        }
+        key(draft.rules) {
+            Pane(Modifier.weight(1f).fillMaxWidth()) {
+                if (draft.rules) Generator(session, data, draft) else Details(session, data, draft)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Primary(Ui.saveEntry, draft.canSave, save)
+        }
+    }
+}
+
+@Composable
+private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
+    val recipe = draft.recipe
+    Heading(if (draft.original == null) Ui.newEntry else Ui.edit)
+    Field(Ui.label, recipe.label, { draft.recipe = recipe.copy(label = it) })
+    Field(Ui.login, recipe.login, { draft.recipe = recipe.copy(login = it) })
+    if (data.identifiers.isNotEmpty()) Choice(Ui.logins, Ui.logins, data.identifiers) {
+        draft.recipe = recipe.copy(login = data.identifiers[it])
+    }
+    FlowRow {
+        Action(Ui.addLogin, recipe.login.isNotEmpty() && recipe.login !in data.identifiers) {
+            session.edit { it.copy(identifiers = it.identifiers + recipe.login) }
+        }
+        Action(Ui.removeLogin, recipe.login in data.identifiers) {
+            session.edit { it.copy(identifiers = it.identifiers - recipe.login) }
+        }
+    }
+    if (draft.keepLegacy) {
+        Text(Ui.version + " " + draft.versionText)
+        Action(Ui.changeVersion) { draft.keepLegacy = false; draft.version(versionRange.last.toString()) }
+    } else Field(Ui.version, draft.versionText, draft::version, number = true)
+    Field(Ui.accountNote, draft.note, { draft.note = it }, multiline = true)
+    draft.fields.forEachIndexed { index, field ->
+        fun change(value: CustomField) {
+            draft.fields = draft.fields.toMutableList().apply { set(index, value) }
+        }
+        HorizontalDivider()
+        Field(Ui.fieldName, field.key, { change(field.copy(key = it)) })
+        Field(Ui.fieldValue, field.value, { change(field.copy(value = it)) })
+        Action(Ui.removeField) { draft.fields = draft.fields.filterIndexed { position, _ -> position != index } }
+    }
+    Action(Ui.addField) { draft.fields = draft.fields + CustomField("", "") }
+}
+
+@Composable
+private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft) {
+    val recipe = draft.recipe
+    var expanded by remember { mutableStateOf(false) }
+    var savingPreset by remember { mutableStateOf(false) }
+    var deletingPreset by remember { mutableStateOf(false) }
+    val presets = builtins + data.presets
+    val selected = presets.firstOrNull { it.name == draft.presetChoice && it.matches(recipe) }
+        ?: presets.firstOrNull { it.matches(recipe) }
+    val estimate = remember(recipe.mode, recipe.config) {
+        try {
+            estimateEntropy(recipe.mode, recipe.config).let { true to Ui.entropy(it.bits, it.summary) }
+        } catch (error: VaultError) {
+            false to error.message.orEmpty()
+        }
+    }
+    Field(Ui.key2, session.generatorText(), { session.changeGeneratorKey(it); draft.keyChanged() }, secret = true)
+    Text(Ui.fingerprint(session.keyFingerprint()), style = MaterialTheme.typography.labelMedium)
+    Toggle(Ui.remember, session.rememberKey, session::rememberGeneratorKey)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(gutter)) {
+        Choice(Ui.mode, modes.getValue(recipe.mode), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
+        Choice(Ui.preset, selected?.name ?: Ui.custom, presets.map { it.name }) { index ->
+            val preset = presets[index]
+            draft.use(preset.mode, preset.config)
+            draft.presetChoice = preset.name
+        }
+    }
+    Action(Ui.settings) { expanded = !expanded }
+    if (expanded) {
+        if (recipe.mode == PATTERN) Text(Ui.patternHint)
+        DEFAULTS.getValue(recipe.mode).forEach { (name, default) ->
+            key(draft, draft.settingsRevision, name) {
+                val value = recipe.config.getValue(name)
+                val label = settingLabels.getValue(name)
+                fun set(updated: Any) {
+                    val current = draft.recipe
+                    draft.recipe = current.copy(config = current.config + (name to updated))
+                }
+                when (default) {
+                    is Boolean -> Toggle(label, value as Boolean, ::set)
+                    is Number -> NumericSetting(label, value as Int, ::set)
+                    else -> Field(label, value.toString(), ::set)
+                }
+            }
+        }
+    }
+    Text(estimate.second, color = if (estimate.first) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+    FlowRow {
+        Action(Ui.savePreset, estimate.first) { savingPreset = true }
+        Action(Ui.deletePreset, selected != null && selected in data.presets) { deletingPreset = true }
+    }
+    HorizontalDivider()
+    Primary(Ui.generate, estimate.first && draft.versionValid && session.generatorText().isNotEmpty()) {
+        val revision = session.keyRevision
+        session.generate(recipe) { secret ->
+            if (draft.recipe == recipe && session.keyRevision == revision) draft.generated(secret)
+        }
+    }
+    if (draft.password.isNotEmpty()) {
+        Field(Ui.password, draft.password, {}, secret = true, readOnly = true)
+        Action(Ui.copy, draft.canSave) { session.copy(draft.password) }
+    }
+    if (savingPreset) NameSheet(Ui.savePreset, valid = { name ->
+        !name.equals(Ui.custom, true) && presets.none { it.name.equals(name, true) }
+    }, cancel = { savingPreset = false }) { name ->
+        session.edit { it.copy(presets = it.presets + PresetItem(name, recipe.mode, recipe.config)) }
+        draft.presetChoice = name
+        savingPreset = false
+    }
+    if (deletingPreset && selected != null) Sheet(Ui.deletePreset, { deletingPreset = false }) {
+        Text(selected.name)
+        Primary(Ui.delete) {
+            session.edit { it.copy(presets = it.presets - selected) }
+            draft.presetChoice = null
+            deletingPreset = false
+        }
+    }
+}
+
+@Composable
+private fun NumericSetting(label: String, value: Int, change: (Int) -> Unit) {
+    var text by remember { mutableStateOf(value.toString()) }
+    Field(label, text, { input ->
+        text = input
+        input.toIntOrNull()?.let(change)
+    }, number = true)
+}

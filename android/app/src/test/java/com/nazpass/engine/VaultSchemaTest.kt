@@ -5,26 +5,49 @@ import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+internal const val VALID_TEST_PIN = "123456"
+private const val NOTE_NAME = "Note"
+private const val NOTE_CONTENT = "Sample content"
+private const val FOLDER_NAME = "Folder"
+private const val TEST_ACCOUNT_LABEL = "Sample account"
+private const val OVERLAPPING_SEPARATOR = "r"
+private const val PHRASE_WORDS = 3
+private const val PHRASE_SUFFIX = "04"
+private const val PASSWORD_WITHOUT_LOWERCASE = "AB1!"
+private const val SHORT_PASSWORD_LENGTH = 4
+private const val WRAPPING_PASSWORD_LENGTH = 4_294_967_300L
+private const val UUID_RANDOM_VERSION = 4
+private const val UUID_RFC_VARIANT = 2
+private const val EXPECTED_MAX_DEPTH = 20
+private const val CURRENT_NOTE = "Keep current note"
+private const val LEGACY_NOTE_HINT = "Recovery email 🔑"
+private const val FLAT_NOTE = "original note"
+private const val LEGACY_VERSION = 1_001
+private const val INVALID_LEGACY_HINT = 4
+
 class VaultSchemaTest {
     @Test
     fun putsNotesInsideDepthTwentyFoldersAndRejectsDepthTwentyOne() {
         fun atDepth(depth: Int): VaultData {
             val vault = emptyVault()
-            var node: TreeNode = NoteNode(newId(), "Note", "content")
-            repeat(depth) { node = FolderNode(newId(), "Folder", listOf(node)) }
+            var node: TreeNode = NoteNode(newId(), NOTE_NAME, NOTE_CONTENT)
+            repeat(depth) { node = FolderNode(newId(), FOLDER_NAME, listOf(node)) }
             return vault.copy(notes = vault.notes.copy(children = listOf(node)))
         }
-        val allowed = atDepth(20)
+        val allowed = atDepth(EXPECTED_MAX_DEPTH)
         validateVault(allowed)
         assertEquals(allowed, migrateVault(jsonBytes(allowed.toJsonObject()).decodeToString()))
-        val tooDeep = atDepth(21)
-        assertVaultError("Folders can be nested up to 20 levels.") { validateVault(tooDeep) }
+        val rejectedDepth = EXPECTED_MAX_DEPTH + 1
+        val tooDeep = atDepth(rejectedDepth)
+        assertVaultError(TREE_DEPTH_ERROR) { validateVault(tooDeep) }
 
-        var node: JsonObject = mapOf("id" to newId(), "type" to "note", "name" to "Note", "content" to "content")
-        repeat(21) { node = mapOf("id" to newId(), "type" to "folder", "name" to "Folder", "children" to listOf(node)) }
-        val root = emptyVault().toJsonObject().getValue("notes").jsonObject() + ("children" to listOf(node))
-        val raw = emptyVault().toJsonObject() + ("notes" to root)
-        assertVaultError("Folders can be nested up to 20 levels.") { migrateVault(jsonBytes(raw).decodeToString()) }
+        var node: JsonObject = mapOf(ID_FIELD to newId(), TYPE_FIELD to NOTE_TYPE, NAME_FIELD to NOTE_NAME, CONTENT_FIELD to NOTE_CONTENT)
+        repeat(rejectedDepth) {
+            node = mapOf(ID_FIELD to newId(), TYPE_FIELD to FOLDER_TYPE, NAME_FIELD to FOLDER_NAME, CHILDREN_FIELD to listOf(node))
+        }
+        val root = emptyVault().toJsonObject().getValue(NOTES_FIELD).jsonObject() + (CHILDREN_FIELD to listOf(node))
+        val raw = emptyVault().toJsonObject() + (NOTES_FIELD to root)
+        assertVaultError(TREE_DEPTH_ERROR) { migrateVault(jsonBytes(raw).decodeToString()) }
     }
 
     @Test
@@ -32,94 +55,94 @@ class VaultSchemaTest {
         val shortest = WORDS.minBy(String::length).replaceFirstChar(Char::uppercaseChar)
         val longest = WORDS.maxBy(String::length).replaceFirstChar(Char::uppercaseChar)
         val noSeparator = account(
-            "passphrase", mapOf("word_count" to 3, "separator" to ""), "$shortest$longest${shortest}04",
+            PHRASE, mapOf(WORD_COUNT_KEY to PHRASE_WORDS, SEPARATOR_KEY to ""), "$shortest$longest$shortest$PHRASE_SUFFIX",
         )
         validateVault(vaultWith(noSeparator))
         val overlapping = account(
-            "passphrase",
-            mapOf("word_count" to 3, "separator" to "r", "capitalize" to false, "append_number" to false),
-            listOf("clover", "reed", "dove").joinToString("r"),
+            PHRASE,
+            mapOf(WORD_COUNT_KEY to PHRASE_WORDS, SEPARATOR_KEY to OVERLAPPING_SEPARATOR, CAPITALIZE_KEY to false, APPEND_NUMBER_KEY to false),
+            listOf("clover", "reed", "dove").joinToString(OVERLAPPING_SEPARATOR),
         )
         validateVault(vaultWith(overlapping))
         val emojiSeparator = overlapping.copy(
-            config = overlapping.config + ("separator" to "🔑"), password = "clover🔑reed🔑dove",
+            config = overlapping.config + (SEPARATOR_KEY to "🔑"), password = "clover🔑reed🔑dove",
         )
         validateVault(vaultWith(emojiSeparator))
-        assertVaultError(PASSWORD_ERROR) { validateVault(vaultWith(noSeparator.copy(password = "${shortest}04"))) }
-        assertVaultError(PASSWORD_ERROR) { validateVault(vaultWith(overlapping.copy(password = "cloverrreedrdovex"))) }
+        assertVaultError(STORED_PASSWORD_ERROR) { validateVault(vaultWith(noSeparator.copy(password = shortest + PHRASE_SUFFIX))) }
+        assertVaultError(STORED_PASSWORD_ERROR) { validateVault(vaultWith(overlapping.copy(password = "cloverrreedrdovex"))) }
     }
 
     @Test
     fun validatesAccountRecipesWithUnicodeAndLargeVersions() {
         val version = BigInteger("100000000000000000000000001")
-        val pattern = account("pattern", mapOf("pattern" to "🔑S", "custom_symbols" to "🧪"), "🔑🧪").copy(version = version)
+        val pattern = account(PATTERN, mapOf(PATTERN_KEY to "🔑S", CUSTOM_SYMBOLS_KEY to TEST_TUBE), "🔑🧪").copy(version = version)
         val vault = vaultWith(pattern)
         validateVault(vault)
         assertEquals(vault, migrateVault(jsonBytes(vault.toJsonObject()).decodeToString()))
-        assertVaultError(PASSWORD_ERROR) { validateVault(vaultWith(pattern.copy(password = "🔑☕"))) }
-        assertVaultError(PASSWORD_ERROR) {
-            validateVault(vaultWith(account("pin", mapOf("no_repeats" to true), "113456")))
+        assertVaultError(STORED_PASSWORD_ERROR) { validateVault(vaultWith(pattern.copy(password = "🔑☕"))) }
+        assertVaultError(STORED_PASSWORD_ERROR) {
+            validateVault(vaultWith(account(PIN, mapOf(NO_REPEATS_KEY to true), "113456")))
         }
-        assertVaultError(PASSWORD_ERROR) {
-            validateVault(vaultWith(account("password", mapOf("length" to 4), "AB1!")))
+        assertVaultError(STORED_PASSWORD_ERROR) {
+            validateVault(vaultWith(account(PASSWORD, mapOf(LENGTH_KEY to SHORT_PASSWORD_LENGTH), PASSWORD_WITHOUT_LOWERCASE)))
         }
-        assertVaultError(PASSWORD_ERROR) {
-            validateVault(vaultWith(account("password", mapOf("length" to 4_294_967_300L), "AB1!")))
+        assertVaultError(STORED_PASSWORD_ERROR) {
+            validateVault(vaultWith(account(PASSWORD, mapOf(LENGTH_KEY to WRAPPING_PASSWORD_LENGTH), PASSWORD_WITHOUT_LOWERCASE)))
         }
     }
 
     @Test
     fun enforcesTreeRootsNamesAndLowercaseRfcVersionFourIdentifiers() {
         val id = "abcdef00-0000-4000-8000-000000000001"
-        val valid = account("pin", emptyMap(), "123456").copy(id = id)
+        val valid = account(PIN, emptyMap(), VALID_TEST_PIN).copy(id = id)
         val vault = vaultWith(valid)
         val generatedId = UUID.fromString(newId())
-        assertEquals(4, generatedId.version())
-        assertEquals(2, generatedId.variant())
+        assertEquals(UUID_RANDOM_VERSION, generatedId.version())
+        assertEquals(UUID_RFC_VARIANT, generatedId.variant())
         assertEquals(generatedId.toString().lowercase(), generatedId.toString())
         assertVaultError("Invalid Accounts root.") {
-            validateVault(vault.copy(accounts = vault.accounts.copy(name = "accounts")))
+            validateVault(vault.copy(accounts = vault.accounts.copy(name = ACCOUNTS_FIELD)))
         }
         assertVaultError("Invalid Notes root.") {
             validateVault(vault.copy(notes = vault.notes.copy(id = id)))
         }
         for (invalid in listOf(id.uppercase(), id.replace("-4", "-5"), id.replace("-8", "-c"), id.dropLast(1))) {
-            assertVaultError("Invalid item UUID.") { validateVault(vaultWith(valid.copy(id = invalid))) }
+            assertVaultError(INVALID_ITEM_ID) { validateVault(vaultWith(valid.copy(id = invalid))) }
         }
-        assertVaultError("Duplicate item UUID.") {
+        assertVaultError(DUPLICATE_ITEM_ID) {
             validateVault(vaultWith(valid, FolderNode(id, "Duplicate")))
         }
-        val sameIdOtherTree = vault.copy(notes = vault.notes.copy(children = listOf(NoteNode(id, "Note", ""))))
+        val sameIdOtherTree = vault.copy(notes = vault.notes.copy(children = listOf(NoteNode(id, NOTE_NAME, ""))))
         validateVault(sameIdOtherTree)
-        assertVaultError("Folder and note names must contain text.") {
+        assertVaultError(TREE_NAME_REQUIRED) {
             validateVault(vault.copy(notes = vault.notes.copy(children = listOf(NoteNode(id, " \u0085\u00a0", "")))))
         }
-        assertVaultError("Preset names must contain text.") {
-            validateVault(vault.copy(presets = listOf(PresetItem("\u2007", "pin", emptyMap()))))
+        assertVaultError(PRESET_NAME_REQUIRED) {
+            validateVault(vault.copy(presets = listOf(PresetItem("\u2007", PIN, emptyMap()))))
         }
-        assertVaultError("Invalid tree item type.") {
+        assertVaultError(INVALID_TREE_ITEM_TYPE) {
             validateVault(vault.copy(notes = vault.notes.copy(children = listOf(valid))))
         }
     }
 
     @Test
     fun rejectsUnknownFieldsAndMalformedVaultText() {
-        val vault = vaultWith(account("pin", emptyMap(), "123456"))
+        val vault = vaultWith(account(PIN, emptyMap(), VALID_TEST_PIN))
         val raw = vault.toJsonObject()
-        assertVaultError("Invalid vault structure.") { validateVault(raw + ("extra" to "")) }
-        assertVaultError("Invalid text field in vault.") { validateVault(raw + ("saved_key2" to null)) }
-        assertVaultError("Invalid UTF-8 text in vault.") { validateVault(vault.copy(identifiers = listOf("\uD800"))) }
-        val accounts = raw["accounts"].jsonObject()
-        val entry = (accounts["children"] as List<*>).single().jsonObject()
+        assertVaultError(INVALID_VAULT_STRUCTURE) { validateVault(raw + ("unrecognized" to "")) }
+        assertVaultError(INVALID_TEXT_FIELD) { validateVault(raw + (SAVED_KEY2_FIELD to null)) }
+        assertVaultError(INVALID_UTF8_TEXT) { validateVault(vault.copy(identifiers = listOf(UNPAIRED_SURROGATE))) }
+        val accounts = raw[ACCOUNTS_FIELD].jsonObject()
+        val entry = (accounts[CHILDREN_FIELD] as List<*>).single().jsonObject()
         fun validateEntry(fields: JsonObject) {
-            validateVault(raw + ("accounts" to (accounts + ("children" to listOf(fields)))))
+            validateVault(raw + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(fields)))))
         }
-        assertVaultError("Invalid account fields.") { validateEntry(entry + ("other" to "")) }
-        assertVaultError("Invalid custom field list.") { validateEntry(entry + ("custom_fields" to "bad")) }
-        assertVaultError("Invalid custom field.") {
-            validateEntry(entry + ("custom_fields" to listOf(mapOf("key" to ""))))
+        assertVaultError(INVALID_ACCOUNT_FIELDS) { validateEntry(entry + ("other" to "")) }
+        assertVaultError(INVALID_CUSTOM_FIELD_LIST) { validateEntry(entry + (CUSTOM_FIELDS_FIELD to "bad")) }
+        assertVaultError(INVALID_CUSTOM_FIELD) {
+            validateEntry(entry + (CUSTOM_FIELDS_FIELD to listOf(mapOf(KEY_FIELD to ""))))
         }
-        assertVaultError("Invalid UTF-8 text in vault.") {
+        assertVaultError(INVALID_UTF8_TEXT) {
             migrateVault(
                 """{"identifiers":[],"accounts":{"id":"root","name":"Accounts","type":"folder","children":[]},"notes":{"id":"root","name":"Notes","type":"folder","children":[]},"presets":[],"saved_key2":"\ud800"}""",
             )
@@ -128,73 +151,71 @@ class VaultSchemaTest {
 
     @Test
     fun migratesPreviousTreeAccountsAndPrefersExistingNotes() {
-        val vault = vaultWith(account("pin", emptyMap(), "123456"))
+        val vault = vaultWith(account(PIN, emptyMap(), VALID_TEST_PIN))
         val raw = vault.toJsonObject()
-        val accounts = raw["accounts"].jsonObject()
-        val base = (accounts["children"] as List<*>).single().jsonObject() - "note"
+        val accounts = raw[ACCOUNTS_FIELD].jsonObject()
+        val base = (accounts[CHILDREN_FIELD] as List<*>).single().jsonObject() - NOTE_FIELD
         val folder = mapOf(
-            "id" to newId(), "type" to "folder", "name" to "Older accounts",
-            "children" to listOf(
+            ID_FIELD to newId(), TYPE_FIELD to FOLDER_TYPE, NAME_FIELD to "Older accounts",
+            CHILDREN_FIELD to listOf(
                 base,
-                base + mapOf("id" to newId(), "key2_hint" to "Recovery email 🔑"),
-                base + mapOf("id" to newId(), "key2_hint" to 4, "note" to "Keep current note"),
+                base + mapOf(ID_FIELD to newId(), LEGACY_HINT_FIELD to LEGACY_NOTE_HINT),
+                base + mapOf(ID_FIELD to newId(), LEGACY_HINT_FIELD to INVALID_LEGACY_HINT, NOTE_FIELD to CURRENT_NOTE),
             ),
         )
-        val previous = (raw - "saved_key2") + ("accounts" to (accounts + ("children" to listOf(folder))))
-        assertVaultError("Invalid account fields.") { validateVault(previous) }
+        val previous = (raw - SAVED_KEY2_FIELD) + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(folder))))
+        assertVaultError(INVALID_ACCOUNT_FIELDS) { validateVault(previous) }
         val migrated = migrateVault(jsonBytes(previous).decodeToString())
         assertEquals("", migrated.savedKey2)
         val children = (migrated.accounts.children.single() as FolderNode).children
-        assertEquals(listOf("", "Recovery email 🔑", "Keep current note"), children.map { (it as AccountNode).note })
+        assertEquals(listOf("", LEGACY_NOTE_HINT, CURRENT_NOTE), children.map { (it as AccountNode).note })
         validateVault(migrated)
     }
 
     @Test
     fun migratesLegacyFlatVaultsAndRetainsExistingRecipeVersions() {
         val oldAccount = mapOf(
-            "id" to newId(), "label" to "fb", "email" to "a@gmail.com", "version" to 1001, "length" to 16,
-            "rules" to POOLS.keys.associateWith { true }, "password" to "LIr!LjptMS+ENK0H",
+            ID_FIELD to newId(), LABEL_FIELD to SAMPLE_LABEL, LEGACY_EMAIL_FIELD to SAMPLE_IDENTIFIER,
+            VERSION_KEY to LEGACY_VERSION, LENGTH_KEY to STANDARD_PASSWORD_LENGTH,
+            LEGACY_RULES_FIELD to POOLS.keys.associateWith { true }, PASSWORD_FIELD to "LIr!LjptMS+ENK0H",
         )
-        val legacy = mapOf("emails" to listOf("a@gmail.com"), "notes" to "original note", "accounts" to listOf(oldAccount))
+        val legacy = mapOf(LEGACY_EMAILS_FIELD to listOf(SAMPLE_IDENTIFIER), NOTES_FIELD to FLAT_NOTE, ACCOUNTS_FIELD to listOf(oldAccount))
         val migrated = migrateVault(jsonBytes(legacy).decodeToString())
-        assertEquals(listOf("a@gmail.com"), migrated.identifiers)
+        assertEquals(listOf(SAMPLE_IDENTIFIER), migrated.identifiers)
         assertEquals("", migrated.savedKey2)
         val note = migrated.notes.children.single() as NoteNode
-        assertEquals("Imported Note", note.name)
-        assertEquals("original note", note.content)
+        assertEquals(IMPORTED_NOTE_NAME, note.name)
+        assertEquals(FLAT_NOTE, note.content)
         val account = migrated.accounts.children.single() as AccountNode
-        assertEquals(oldAccount["id"], account.id)
-        assertEquals(oldAccount["email"], account.identifier)
-        assertEquals(1001, account.version)
-        assertEquals(DEFAULTS["password"], account.config)
-        assertEquals(oldAccount["password"], account.password)
+        assertEquals(oldAccount[ID_FIELD], account.id)
+        assertEquals(oldAccount[LEGACY_EMAIL_FIELD], account.identifier)
+        assertEquals(LEGACY_VERSION, account.version)
+        assertEquals(DEFAULTS[PASSWORD], account.config)
+        assertEquals(oldAccount[PASSWORD_FIELD], account.password)
         assertEquals("", account.note)
         assertEquals(emptyList<CustomField>(), account.customFields)
-        assertEquals(account.password, generateSecret("sample key 2", account.label, account.identifier, account.version, account.mode, account.config))
+        assertEquals(account.password, generateSecret(SAMPLE_GENERATOR_KEY, account.label, account.identifier, account.version, account.mode, account.config))
         validateVault(migrated)
 
-        val existingNoteTree = migrated.toJsonObject()["notes"]
+        val existingNoteTree = migrated.toJsonObject()[NOTES_FIELD]
         assertEquals(
-            migrated, migrateVault(jsonBytes(legacy + ("notes" to existingNoteTree)).decodeToString()),
+            migrated, migrateVault(jsonBytes(legacy + (NOTES_FIELD to existingNoteTree)).decodeToString()),
         )
-        assertVaultError("Invalid legacy account list.") { migrateVault(jsonBytes(legacy + ("accounts" to 0)).decodeToString()) }
-        assertVaultError("Invalid legacy account fields.") {
-            migrateVault(jsonBytes(legacy + ("accounts" to listOf(oldAccount - "email"))).decodeToString())
+        assertVaultError(INVALID_LEGACY_ACCOUNT_LIST) { migrateVault(jsonBytes(legacy + (ACCOUNTS_FIELD to 0)).decodeToString()) }
+        assertVaultError(INVALID_LEGACY_ACCOUNT_FIELDS) {
+            migrateVault(jsonBytes(legacy + (ACCOUNTS_FIELD to listOf(oldAccount - LEGACY_EMAIL_FIELD))).decodeToString())
         }
-        assertVaultError("Invalid legacy character rules.") {
-            migrateVault(jsonBytes(legacy + ("accounts" to listOf(oldAccount + ("rules" to emptyMap<String, Boolean>())))).decodeToString())
+        assertVaultError(INVALID_LEGACY_RULES) {
+            migrateVault(jsonBytes(legacy + (ACCOUNTS_FIELD to listOf(oldAccount + (LEGACY_RULES_FIELD to emptyMap<String, Boolean>())))).decodeToString())
         }
     }
 
     private fun account(mode: String, config: Map<String, Any>, password: String): AccountNode =
-        AccountNode(newId(), "Example", "", 1, mode, config, password)
+        AccountNode(newId(), TEST_ACCOUNT_LABEL, "", INITIAL_VERSION, mode, config, password)
 
     private fun vaultWith(vararg children: TreeNode): VaultData {
         val vault = emptyVault()
         return vault.copy(accounts = vault.accounts.copy(children = children.toList()))
     }
 
-    private companion object {
-        const val PASSWORD_ERROR = "Stored password does not match its generator settings."
-    }
 }

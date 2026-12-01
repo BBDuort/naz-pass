@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -19,6 +20,21 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+internal const val AES_ALGORITHM = "AES"
+internal const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+internal const val SALT_FIELD = "salt"
+internal const val IV_FIELD = "iv"
+internal const val DATA_FIELD = "data"
+internal const val VAULT_READ_ERROR = "Could not read the selected file."
+internal const val VAULT_SAVE_ERROR = "Could not save the vault. Check the file and directory permissions."
+internal const val INVALID_ENVELOPE_FIELDS = "Expected a vault with salt, iv and data fields."
+internal const val INVALID_ENVELOPE_LENGTH = "Invalid vault salt, IV or ciphertext length."
+internal const val INCORRECT_VAULT_KEY = "Incorrect vault key or damaged vault."
+internal const val MISSING_VAULT_KEY = "Enter a vault key."
+private const val HMAC_ALGORITHM = "HmacSHA256"
+private const val FIRST_PBKDF2_BLOCK = 1
+private const val BASE64_GROUP_LENGTH = 4
+
 object VaultCrypto {
     const val PBKDF2_ITERATIONS = 600_000
     const val AES_KEY_BYTES = 32
@@ -26,14 +42,12 @@ object VaultCrypto {
     const val IV_BYTES = 12
     const val AUTH_TAG_BYTES = 16
 
-    private const val INVALID_FILE = "Invalid or damaged vault file."
-    private const val READ_ERROR = "Could not read the selected file."
-    private const val SAVE_ERROR = "Could not save the vault. Check the file and directory permissions."
-    private val envelopeFields = setOf("salt", "iv", "data")
+    private val envelopeFields = setOf(SALT_FIELD, IV_FIELD, DATA_FIELD)
+    private val firstBlockIndex = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(FIRST_PBKDF2_BLOCK).array()
     private val random = SecureRandom()
 
     fun loadVault(envelope: ByteArray, key: String): VaultData = withPassword(key) { loadVault(envelope, it) }
-    fun loadVault(envelope: ByteArray, key: CharArray): VaultData = decrypt(envelope, textKey(key, INVALID_FILE))
+    fun loadVault(envelope: ByteArray, key: CharArray): VaultData = decrypt(envelope, textKey(key, INVALID_VAULT_FILE))
     fun loadVault(envelope: ByteArray, key: ByteArray): VaultData = decrypt(envelope, rawKey(key))
 
     /** The caller owns the stream and closes it. */
@@ -46,7 +60,7 @@ object VaultCrypto {
     fun loadVault(file: File, key: ByteArray): VaultData = loadVault(read(file), key)
 
     fun saveVault(key: String, vault: VaultData): ByteArray = withPassword(key) { saveVault(it, vault) }
-    fun saveVault(key: CharArray, vault: VaultData): ByteArray = encrypt(vault, textKey(key, SAVE_ERROR))
+    fun saveVault(key: CharArray, vault: VaultData): ByteArray = encrypt(vault, textKey(key, VAULT_SAVE_ERROR))
     fun saveVault(key: ByteArray, vault: VaultData): ByteArray = encrypt(vault, rawKey(key))
 
     /** The caller owns the stream and closes it. */
@@ -66,22 +80,22 @@ object VaultCrypto {
     private fun decrypt(envelope: ByteArray, deriveKey: (ByteArray) -> ByteArray): VaultData {
         val fields = VaultJson.parse(envelope)
         if (fields !is Map<*, *> || fields.keys != envelopeFields) {
-            throw VaultError("Expected a vault with salt, iv and data fields.")
+            throw VaultError(INVALID_ENVELOPE_FIELDS)
         }
-        val salt = decodeBase64(fields["salt"])
-        val iv = decodeBase64(fields["iv"])
-        val data = decodeBase64(fields["data"])
+        val salt = decodeBase64(fields[SALT_FIELD])
+        val iv = decodeBase64(fields[IV_FIELD])
+        val data = decodeBase64(fields[DATA_FIELD])
         if (salt.size != SALT_BYTES || iv.size != IV_BYTES || data.size < AUTH_TAG_BYTES) {
-            throw VaultError("Invalid vault salt, IV or ciphertext length.")
+            throw VaultError(INVALID_ENVELOPE_LENGTH)
         }
         val plaintext = try {
             crypt(Cipher.DECRYPT_MODE, iv, data, salt, deriveKey)
         } catch (_: AEADBadTagException) {
-            throw VaultError("Incorrect vault key or damaged vault.")
+            throw VaultError(INCORRECT_VAULT_KEY)
         } catch (_: GeneralSecurityException) {
-            throw VaultError(INVALID_FILE)
+            throw VaultError(INVALID_VAULT_FILE)
         } catch (_: ProviderException) {
-            throw VaultError(INVALID_FILE)
+            throw VaultError(INVALID_VAULT_FILE)
         }
         try {
             return migrateVaultObject(VaultJson.parse(plaintext))
@@ -95,18 +109,18 @@ object VaultCrypto {
         validateVault(payload)
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val iv = ByteArray(IV_BYTES).also(random::nextBytes)
-        val plaintext = io(SAVE_ERROR) { VaultJson.encode(payload) }
+        val plaintext = io(VAULT_SAVE_ERROR) { VaultJson.encode(payload) }
         val data = try {
             crypt(Cipher.ENCRYPT_MODE, iv, plaintext, salt, deriveKey)
         } catch (_: GeneralSecurityException) {
-            throw VaultError(SAVE_ERROR)
+            throw VaultError(VAULT_SAVE_ERROR)
         } catch (_: ProviderException) {
-            throw VaultError(SAVE_ERROR)
+            throw VaultError(VAULT_SAVE_ERROR)
         } finally {
             Arrays.fill(plaintext, 0)
         }
         val encoder = Base64.getEncoder()
-        return VaultJson.encode(mapOf("salt" to salt, "iv" to iv, "data" to data).mapValues {
+        return VaultJson.encode(mapOf(SALT_FIELD to salt, IV_FIELD to iv, DATA_FIELD to data).mapValues {
             encoder.encodeToString(it.value)
         })
     }
@@ -120,8 +134,8 @@ object VaultCrypto {
     ): ByteArray {
         val key = deriveKey(salt)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(operation, SecretKeySpec(key, "AES"), GCMParameterSpec(AUTH_TAG_BYTES * BITS_PER_BYTE, iv))
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(operation, SecretKeySpec(key, AES_ALGORITHM), GCMParameterSpec(AUTH_TAG_BYTES * Byte.SIZE_BITS, iv))
             return cipher.doFinal(input)
         } finally {
             Arrays.fill(key, 0)
@@ -129,18 +143,18 @@ object VaultCrypto {
     }
 
     private fun textKey(password: CharArray, errorMessage: String): (ByteArray) -> ByteArray = { salt ->
-        if (password.isEmpty()) throw VaultError("Enter a vault key.")
+        if (password.isEmpty()) throw VaultError(MISSING_VAULT_KEY)
         deriveUtf8Key(password, salt, PBKDF2_ITERATIONS, AES_KEY_BYTES, errorMessage)
     }
 
     // PBEKeySpec takes characters. A raw desktop key can contain any byte sequence.
     // AES_KEY_BYTES is one SHA-256 block, so PBKDF2 needs only block index 1.
     private fun rawKey(password: ByteArray): (ByteArray) -> ByteArray = { salt ->
-        if (password.isEmpty()) throw VaultError("Enter a vault key.")
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(password, "HmacSHA256"))
+        if (password.isEmpty()) throw VaultError(MISSING_VAULT_KEY)
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(password, HMAC_ALGORITHM))
         mac.update(salt)
-        val current = mac.doFinal(byteArrayOf(0, 0, 0, 1))
+        val current = mac.doFinal(firstBlockIndex)
         val result = current.copyOf()
         var derived = false
         try {
@@ -167,26 +181,26 @@ object VaultCrypto {
     }
 
     private fun decodeBase64(value: Any?): ByteArray {
-        if (value !is String || value.length % 4 != 0) throw VaultError(INVALID_FILE)
+        if (value !is String || value.length % BASE64_GROUP_LENGTH != 0) throw VaultError(INVALID_VAULT_FILE)
         try {
             return Base64.getDecoder().decode(value)
         } catch (_: IllegalArgumentException) {
-            throw VaultError(INVALID_FILE)
+            throw VaultError(INVALID_VAULT_FILE)
         }
     }
 
-    private fun read(file: File): ByteArray = io(READ_ERROR) { file.inputStream().use { it.readBytes() } }
+    private fun read(file: File): ByteArray = io(VAULT_READ_ERROR) { file.inputStream().use { it.readBytes() } }
 
-    private fun read(source: InputStream): ByteArray = io(READ_ERROR) { source.readBytes() }
+    private fun read(source: InputStream): ByteArray = io(VAULT_READ_ERROR) { source.readBytes() }
 
-    private fun write(destination: OutputStream, envelope: ByteArray) = io(SAVE_ERROR) {
+    private fun write(destination: OutputStream, envelope: ByteArray) = io(VAULT_SAVE_ERROR) {
         destination.write(envelope)
         destination.flush()
     }
 
-    private fun writeAtomically(file: File, envelope: ByteArray) = io(SAVE_ERROR) {
+    private fun writeAtomically(file: File, envelope: ByteArray) = io(VAULT_SAVE_ERROR) {
         val target = file.absoluteFile.toPath()
-        val directory = target.parent ?: throw VaultError(SAVE_ERROR)
+        val directory = target.parent ?: throw VaultError(VAULT_SAVE_ERROR)
         val temp = Files.createTempFile(directory, ".nazpass-", ".tmp")
         try {
             temp.toFile().outputStream().use { output ->

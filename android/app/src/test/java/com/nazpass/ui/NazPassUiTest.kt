@@ -1,0 +1,539 @@
+package com.nazpass.ui
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
+import android.os.Parcel
+import android.view.WindowManager
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.nazpass.MainActivity
+import com.nazpass.engine.*
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowClipboardManager
+import java.io.File
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NazPassUiTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private lateinit var provider: TestDocumentProvider
+    private val file: File get() = provider.file
+    private lateinit var session: VaultSession
+
+    @Before fun setup() {
+        provider = TestDocumentProvider.install(ui.activity)
+        session = ViewModelProvider(ui.activity)[VaultSession::class.java]
+    }
+
+    private fun click(label: String) {
+        val button = ui.onAllNodes(hasText(label) and hasClickAction()).onLast()
+        button.performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun type(label: String, value: String) {
+        ui.onNode(hasSetTextAction() and hasContentDescription(label)).performTextReplacement(value)
+    }
+
+    private fun button(label: String) = ui.onAllNodes(hasText(label) and hasClickAction()).onLast()
+
+    private fun finishWork() {
+        ui.waitUntil(WAIT_MS) {
+            shadowOf(Looper.getMainLooper()).idle()
+            !session.busy
+        }
+        ui.waitForIdle()
+    }
+
+    private fun pick(create: Boolean) {
+        click(if (create) Ui.create else Ui.open)
+        ui.runOnIdle {
+            val shadow = shadowOf(ui.activity)
+            val request = shadow.nextStartedActivityForResult
+            assertEquals(if (create) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+            shadow.receiveResult(request.intent, Activity.RESULT_OK, Intent().setData(TestDocumentProvider.uri))
+        }
+        ui.onNodeWithText(file.name).assertExists()
+    }
+
+    private fun open(data: VaultData = emptyVault()) {
+        file.outputStream().use { VaultCrypto.saveVault(it, MASTER.toCharArray(), data) }
+        pick(false)
+        unlock(MASTER)
+        button(Ui.save).assertExists()
+    }
+
+    private fun unlock(key: String) {
+        type(Ui.master, key)
+        click(Ui.unlock)
+        finishWork()
+    }
+
+    private fun name(action: String, value: String) {
+        click(action)
+        type(Ui.name, value)
+        click(action)
+    }
+
+    private fun advance(millis: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        ui.waitForIdle()
+    }
+
+    @Test fun createUnlockAndRotateThroughDocumentPicker() {
+        assertTrue(ui.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        pick(true)
+        type(Ui.master, MASTER)
+        type(Ui.confirmKey, "different")
+        click(Ui.createVault)
+        ui.onNodeWithText(Ui.mismatch).assertExists()
+        assertEquals(0L, file.length())
+        type(Ui.confirmKey, MASTER)
+        click(Ui.createVault)
+        finishWork()
+        assertEquals(emptyVault(), VaultCrypto.loadVault(file, MASTER.toCharArray()))
+        ui.onNodeWithContentDescription(Ui.options).performClick()
+        click(Ui.rotate)
+        type(Ui.currentKey, "wrong")
+        type(Ui.newKey, REPLACEMENT)
+        type(Ui.confirmKey, REPLACEMENT)
+        click(Ui.rotate)
+        ui.onAllNodesWithText(Ui.wrongKey).onLast().assertExists()
+        type(Ui.currentKey, MASTER)
+        click(Ui.rotate)
+        finishWork()
+        ui.onNodeWithText(Ui.rotated).assertExists()
+        click(Ui.lock)
+        unlock(MASTER)
+        assertNull(session.vault)
+        unlock(REPLACEMENT)
+        button(Ui.save).assertExists()
+    }
+
+    @Test fun generatorModesPresetsEntryGatingAndAccountCrud() {
+        open()
+        name(Ui.newFolder, WORK_FOLDER)
+        click(Ui.newEntry)
+        type(Ui.label, MAIL)
+        type(Ui.login, LOGIN)
+        click(Ui.addLogin)
+        type(Ui.accountNote, RECOVERY_INFO)
+        click(Ui.addField)
+        type(Ui.fieldName, "Office")
+        type(Ui.fieldValue, OFFICE_VALUE)
+        button(Ui.saveEntry).assertIsNotEnabled()
+        click(Ui.rules)
+        type(Ui.key2, GENERATOR_KEY)
+        click(Ui.remember)
+        assertEquals(DEFAULT_PASSWORD_LENGTH, session.navigation.entry!!.recipe.config[LENGTH_KEY])
+        modes.keys.forEach { mode ->
+            val draft = session.navigation.entry!!
+            if (draft.recipe.mode != mode) {
+                click(modes.getValue(draft.recipe.mode))
+                click(modes.getValue(mode))
+                button(Ui.saveEntry).assertIsNotEnabled()
+            }
+            click(Ui.generate)
+            finishWork()
+            val expectedConfig = if (mode == PASSWORD) mapOf(LENGTH_KEY to DEFAULT_PASSWORD_LENGTH) else emptyMap()
+            val expected = generateSecret(GENERATOR_KEY.toCharArray(), MAIL, LOGIN, versionRange.first, mode, expectedConfig)
+            assertEquals(expected, draft.password)
+            button(Ui.saveEntry).assertIsEnabled()
+        }
+        click(builtins.single { it.mode == PIN }.name)
+        click(maxEntropyPresetName)
+        click(Ui.settings)
+        type(settingLabels.getValue(LENGTH_KEY), CUSTOM_PASSWORD_LENGTH.toString())
+        name(Ui.savePreset, WORK_PRESET)
+        assertEquals(WORK_PRESET, session.vault!!.presets.single().name)
+        click(Ui.generate)
+        finishWork()
+        type(Ui.key2, NEW_GENERATOR_KEY)
+        button(Ui.saveEntry).assertIsNotEnabled()
+        click(Ui.generate)
+        finishWork()
+        click(Ui.saveEntry)
+        ui.onNodeWithText(RECOVERY_INFO).assertExists()
+        ui.onNodeWithText(OFFICE_VALUE).assertExists()
+        click(Ui.edit)
+        type(Ui.label, WORK_MAIL)
+        button(Ui.saveEntry).assertIsNotEnabled()
+        click(Ui.rules)
+        click(Ui.deletePreset)
+        click(Ui.delete)
+        click(Ui.generate)
+        finishWork()
+        click(Ui.saveEntry)
+        click(Ui.move)
+        click(Ui.accounts)
+        click(Ui.save)
+        finishWork()
+        val stored = VaultCrypto.loadVault(file, MASTER.toCharArray())
+        assertEquals(WORK_MAIL, stored.accounts.children.filterIsInstance<AccountNode>().single().label)
+        assertTrue(stored.presets.isEmpty())
+        assertEquals(NEW_GENERATOR_KEY, stored.savedKey2)
+        click(Ui.delete)
+        click(Ui.delete)
+        click(WORK_FOLDER)
+        name(Ui.rename, "Archive")
+        click(Ui.delete)
+        click(Ui.delete)
+        assertTrue(session.vault!!.accounts.children.isEmpty())
+    }
+
+    @Test fun clearingNumericSettingsPreservesTheLastIntegerAndPresetSelectionResetsTheField() {
+        open()
+        click(Ui.newEntry)
+        click(Ui.rules)
+        click(Ui.settings)
+        val label = settingLabels.getValue(LENGTH_KEY)
+        val field = ui.onNode(hasSetTextAction() and hasContentDescription(label))
+        val draft = session.navigation.entry!!
+        type(label, "")
+        assertEquals(DEFAULT_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
+        type(label, INTEGER_OVERFLOW)
+        assertEquals(DEFAULT_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
+        click(maxEntropyPresetName)
+        click(maxEntropyPresetName)
+        field.assertTextContains(DEFAULT_PASSWORD_LENGTH.toString())
+        type(label, CUSTOM_PASSWORD_LENGTH.toString())
+        assertEquals(CUSTOM_PASSWORD_LENGTH, draft.recipe.config[LENGTH_KEY])
+    }
+
+    @Test fun foldersCannotExceedDepthLimitAndMovesCheckSubtreeHeight() {
+        var chain = FolderNode(newId(), "Level $MAX_TREE_DEPTH")
+        for (level in MAX_TREE_DEPTH - 1 downTo 1) chain = FolderNode(newId(), "Level $level", listOf(chain))
+        val branch = FolderNode(newId(), BRANCH_FOLDER, listOf(FolderNode(newId(), "Child")))
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(chain, branch))))
+        click(BRANCH_FOLDER)
+        click(Ui.move)
+        val candidates = (1 until MAX_TREE_DEPTH).map { "Level $it" }
+        val tooDeep = (listOf(Ui.accounts) + candidates).joinToString(Ui.pathSeparator)
+        ui.onNodeWithText(tooDeep).assertDoesNotExist()
+        ui.onNodeWithText(tooDeep.substringBeforeLast(Ui.pathSeparator)).assertExists()
+        ui.onNodeWithText(Ui.accounts + Ui.pathSeparator + "Level 1").assertExists()
+        click(Ui.cancel)
+        click(Ui.up)
+        for (level in 1..MAX_TREE_DEPTH) click("Level $level")
+        button(Ui.newFolder).assertIsNotEnabled()
+        button(Ui.newEntry).assertIsEnabled()
+    }
+
+    @Test fun customPatternPresetRestoresRulesAndAnExistingEntryCanKeepItsPassword() {
+        open()
+        click(Ui.newEntry)
+        type(Ui.label, EXAMPLE_ENTRY)
+        click(Ui.rules)
+        type(Ui.key2, GENERATOR_KEY)
+        click(modes.getValue(PASSWORD))
+        click(modes.getValue(PATTERN))
+        click(Ui.settings)
+        type(settingLabels.getValue(PATTERN_KEY), "---")
+        button(Ui.generate).assertIsNotEnabled()
+        button(Ui.savePreset).assertIsNotEnabled()
+        type(settingLabels.getValue(PATTERN_KEY), "UU-dd/S")
+        type(settingLabels.getValue(CUSTOM_SYMBOLS_KEY), "#")
+        name(Ui.savePreset, BADGE_PRESET)
+        click(modes.getValue(PATTERN))
+        click(modes.getValue(PHRASE))
+        type(settingLabels.getValue(WORD_COUNT_KEY), "3")
+        type(settingLabels.getValue(SEPARATOR_KEY), "/")
+        click(settingLabels.getValue(CAPITALIZE_KEY))
+        click(settingLabels.getValue(APPEND_NUMBER_KEY))
+        click(Ui.generate)
+        finishWork()
+        assertEquals(3, session.navigation.entry!!.password.split("/").size)
+        click(Ui.custom)
+        click(BADGE_PRESET)
+        click(Ui.generate)
+        finishWork()
+        val password = session.navigation.entry!!.password
+        assertTrue(Regex("[A-Z]{2}-[0-9]{2}/#").matches(password))
+        click(Ui.saveEntry)
+        click(Ui.edit)
+        type(Ui.accountNote, METADATA_NOTE)
+        button(Ui.saveEntry).assertIsEnabled()
+        click(Ui.saveEntry)
+        val account = session.vault!!.accounts.children.single() as AccountNode
+        assertEquals(password, account.password)
+        assertEquals(METADATA_NOTE, account.note)
+        click(Ui.back)
+        type(Ui.search, "unmatched")
+        ui.onNodeWithText(Ui.noResults).assertExists()
+        type(Ui.search, "example")
+        button(EXAMPLE_ENTRY).assertExists()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h900dp") fun tabletNotepadEditsMovesAndEncryptsNotes() {
+        open()
+        click(Ui.notes)
+        name(Ui.newFolder, "Journal")
+        name(Ui.newNote, "Draft")
+        val beforeTyping = session.vault
+        type(Ui.noteText, PRIVATE_NOTE)
+        assertSame(beforeTyping, session.vault)
+        name(Ui.rename, "Today")
+        click(Ui.move)
+        click(emptyVault().notes.name)
+        click(Ui.save)
+        finishWork()
+        val stored = VaultCrypto.loadVault(file, MASTER.toCharArray())
+        assertEquals(PRIVATE_NOTE, stored.notes.children.filterIsInstance<NoteNode>().single().content)
+        assertFalse(file.readText().contains(PRIVATE_NOTE))
+        click(Ui.delete)
+        click(Ui.delete)
+        assertTrue(session.vault!!.notes.children.none { it is NoteNode })
+    }
+
+    @Test fun savingAnOpenNoteCommitsItsBufferAndLeavesTheEditorOpen() {
+        val empty = emptyVault()
+        val note = NoteNode(newId(), SCRATCH_NOTE, "")
+        open(empty.copy(notes = empty.notes.copy(children = listOf(note))))
+        click(Ui.notes)
+        click(note.name)
+        val beforeTyping = session.vault
+        type(Ui.noteText, PRIVATE_NOTE)
+        assertSame(beforeTyping, session.vault)
+        ui.onNodeWithText(Ui.unsaved).assertExists()
+        click(Ui.lock)
+        ui.onNodeWithText(Ui.discardChanges).assertExists()
+        click(Ui.cancel)
+        click(Ui.save)
+        finishWork()
+        val stored = VaultCrypto.loadVault(file, MASTER.toCharArray())
+        assertEquals(note.copy(content = PRIVATE_NOTE), stored.notes.children.single())
+        ui.onNode(hasSetTextAction() and hasContentDescription(Ui.noteText)).assertTextContains(PRIVATE_NOTE)
+        assertNull(session.navigation.noteDraft)
+    }
+
+    @Test fun savingAShorterVaultTruncatesTheDocument() {
+        val documents = VaultDocuments(ui.activity)
+        val document = documents.select(TestDocumentProvider.uri)
+        assertEquals(file.name, document.name)
+        val empty = emptyVault()
+        val original = empty.copy(identifiers = listOf(LOGIN))
+        documents.write(document, MASTER.toCharArray(), original, true) {}
+        val originalSize = file.length()
+        documents.write(document, MASTER.toCharArray(), empty, false) {}
+        assertTrue(file.length() < originalSize)
+        assertEquals(empty, documents.read(document, MASTER.toCharArray()))
+        assertEquals(listOf(TRUNCATE_WRITE_MODE, TRUNCATE_WRITE_MODE), provider.writeModes)
+    }
+
+    @Test fun savingAShorterVaultFallsBackWhenTheProviderRejectsTruncateMode() {
+        val documents = VaultDocuments(ui.activity)
+        val document = documents.select(TestDocumentProvider.uri)
+        val empty = emptyVault()
+        val original = empty.copy(identifiers = listOf(LOGIN))
+        val rejections = listOf(IllegalArgumentException(), UnsupportedOperationException())
+        for (rejection in rejections) {
+            val key = MASTER.toCharArray()
+            file.outputStream().use { VaultCrypto.saveVault(it, key, original) }
+            provider.truncateRejection = rejection
+            provider.writeModes.clear()
+            documents.write(document, key, empty, false) {}
+            assertEquals(empty, documents.read(document, key))
+            assertEquals(listOf(TRUNCATE_WRITE_MODE, WRITE_MODE), provider.writeModes)
+        }
+    }
+
+    @Test fun sensitiveClipboardCountsDownAndRespectsReplacement() {
+        val empty = emptyVault()
+        val account = AccountNode(newId(), "Card", "", 1, PIN, emptyMap(), PIN_SECRET)
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
+        fun copy() = ui.onNodeWithContentDescription(Ui.copy).performClick()
+        val clipboard = session.clipboard.manager
+        copy()
+        assertTrue(clipboard.primaryClipDescription!!.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        advance(SECOND)
+        ui.onNodeWithText(Ui.expires(CLIP_SECONDS - 1)).assertExists()
+        advance(CLIP_SECONDS * SECOND)
+        assertFalse(clipboard.hasPrimaryClip())
+        copy()
+        clipboard.setPrimaryClip(ClipData.newPlainText(OTHER_CLIP_OWNER, account.password))
+        advance(CLIP_SECONDS * SECOND)
+        assertEquals(OTHER_CLIP_OWNER, clipboard.primaryClipDescription!!.label)
+        copy()
+        click(Ui.clear)
+        assertFalse(clipboard.hasPrimaryClip())
+        copy()
+        ui.activity.finish()
+        assertFalse(clipboard.hasPrimaryClip())
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
+    fun backgroundClipboardExpiryDefersUntilWindowFocusReturns() {
+        val clipboard = session.clipboard.manager
+        val shadow = Shadow.extract<BackgroundClipboardShadow>(clipboard)
+        ui.runOnIdle {
+            session.clipboard.copy(PIN_SECRET)
+            assertNotNull(clipboard.primaryClipDescription)
+            ui.activity.onWindowFocusChanged(false)
+            shadow.descriptionVisible = false
+        }
+        advance(CLIP_SECONDS * SECOND + SECOND)
+        ui.runOnIdle {
+            assertNull(clipboard.primaryClipDescription)
+            assertEquals(0, session.clipboard.seconds)
+            assertTrue(clipboard.hasPrimaryClip())
+            shadow.descriptionVisible = true
+            assertNotNull(clipboard.primaryClipDescription)
+            ui.activity.onWindowFocusChanged(true)
+            assertFalse(clipboard.hasPrimaryClip())
+        }
+    }
+
+    @Test fun copyingSelectedNoteTextUsesTheSensitiveClipboard() {
+        open()
+        click(Ui.notes)
+        name(Ui.newNote, "Private")
+        val value = "test selection"
+        type(Ui.noteText, value)
+        val field = ui.onNode(hasSetTextAction() and hasContentDescription(Ui.noteText))
+        field.performTextInputSelection(TextRange(value.indices.first, value.length))
+        field.performSemanticsAction(SemanticsActions.CopyText)
+        val clip = session.clipboard.manager.primaryClip!!
+        if (clip.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
+            assertEquals(value, clip.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text.toString())
+        } else fail("Expected copied text")
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        click(Ui.clear)
+        assertFalse(session.clipboard.manager.hasPrimaryClip())
+    }
+
+    @Test fun inactivityResetsOnInteractionAndInvalidatesRunningGenerator() {
+        open()
+        click(Ui.newEntry)
+        click(Ui.rules)
+        type(Ui.key2, GENERATOR_KEY)
+        advance(IDLE_TIMEOUT - SECOND)
+        ui.runOnIdle { ui.activity.onUserInteraction() }
+        advance(SECOND)
+        button(Ui.generate).assertExists()
+        val draft = session.navigation.entry!!
+        ui.runOnIdle {
+            session.generate(draft.recipe, draft::generated)
+            assertTrue(session.busy)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(IDLE_TIMEOUT))
+            session.checkDeadline()
+        }
+        ui.onNodeWithText(Ui.timedOut).assertExists()
+        assertNull(session.vault)
+        assertNull(session.navigation.entry)
+        assertEquals("", session.generatorText())
+        unlock(MASTER)
+        assertEquals("", draft.password)
+    }
+
+    @Test fun savedInstanceStateExcludesEditingContents() {
+        open()
+        click(Ui.notes)
+        name(Ui.newNote, SCRATCH_NOTE)
+        val marker = "transient note body"
+        type(Ui.noteText, marker)
+        ui.runOnIdle {
+            val state = Bundle()
+            InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(ui.activity, state)
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(state)
+                val bytes = parcel.marshall()
+                for (secret in listOf(marker, MASTER)) {
+                    assertFalse(bytes.toString(Charsets.UTF_16LE).contains(secret))
+                    assertFalse(bytes.toString(Charsets.UTF_8).contains(secret))
+                }
+            } finally {
+                parcel.recycle()
+            }
+        }
+    }
+
+    @Test fun inactivityDiscardsUnsavedNoteAndRelocksTheWorkspace() {
+        open()
+        click(Ui.notes)
+        name(Ui.newNote, SCRATCH_NOTE)
+        val marker = "only in memory"
+        type(Ui.noteText, marker)
+        advance(IDLE_TIMEOUT + SECOND)
+        ui.onNodeWithText(Ui.timedOut).assertExists()
+        ui.onNodeWithText(marker).assertDoesNotExist()
+        assertNull(session.vault)
+        unlock(MASTER)
+        assertTrue(session.vault!!.notes.children.isEmpty())
+    }
+
+    @Test fun lockingDuringUnlockCannotReopenTheWorkspace() {
+        file.outputStream().use { VaultCrypto.saveVault(it, MASTER.toCharArray(), emptyVault()) }
+        pick(false)
+        ui.runOnIdle {
+            session.open(MASTER, "")
+            assertTrue(session.busy)
+            session.lock()
+        }
+        unlock("wrong key")
+        assertNull(session.vault)
+        button(Ui.unlock).assertExists()
+        unlock(MASTER)
+        assertNotNull(session.vault)
+    }
+
+    companion object {
+        private const val WORK_FOLDER = "Work"
+        private const val RECOVERY_INFO = "Recovery info"
+        private const val OFFICE_VALUE = "North"
+        private const val WORK_PRESET = "Work policy"
+        private const val NEW_GENERATOR_KEY = "new generator"
+        private const val WORK_MAIL = "Work Mail"
+        private const val BRANCH_FOLDER = "Branch"
+        private const val EXAMPLE_ENTRY = "Example"
+        private const val BADGE_PRESET = "Badge"
+        private const val METADATA_NOTE = "Metadata only"
+        private const val OTHER_CLIP_OWNER = "another app"
+        private const val WAIT_MS = 45_000L
+        private const val MASTER = "test vault key"
+        private const val REPLACEMENT = "rotated key"
+        private const val GENERATOR_KEY = "test generator key"
+        private const val MAIL = "Mail"
+        private const val LOGIN = "me@example.test"
+        private const val PRIVATE_NOTE = "A private note"
+        private const val SCRATCH_NOTE = "Scratch"
+        private const val PIN_SECRET = "123456"
+        private const val CUSTOM_PASSWORD_LENGTH = 22
+        private const val INTEGER_OVERFLOW = "2147483648"
+        private const val PRIMARY_CLIP_ITEM_INDEX = 0
+        private val maxEntropyPresetName = builtins.single { it.config[LENGTH_KEY] == DEFAULT_PASSWORD_LENGTH }.name
+    }
+}
+
+@Implements(ClipboardManager::class)
+class BackgroundClipboardShadow : ShadowClipboardManager() {
+    var descriptionVisible = true
+
+    @Implementation
+    override fun getPrimaryClipDescription(): ClipDescription? =
+        if (descriptionVisible) super.getPrimaryClipDescription() else null
+}

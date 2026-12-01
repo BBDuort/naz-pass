@@ -28,6 +28,7 @@ android {
 
     val vectorsFile = rootProject.layout.projectDirectory.file("../spec/vectors.json")
     testOptions {
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.inputs.file(vectorsFile)
             it.systemProperty("nazpass.vectors", vectorsFile.asFile.absolutePath)
@@ -49,4 +50,7 @@ dependencies {
     implementation(libs.androidx.compose.icons.extended)
     implementation(libs.jackson.core)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.test)
+    debugImplementation(libs.compose.test.manifest)
 }

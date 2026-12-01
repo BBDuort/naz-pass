@@ -12,10 +12,10 @@ import java.io.StringWriter
 import java.math.BigInteger
 import java.nio.charset.CharacterCodingException
 
-internal object VaultJson {
-    // Match the desktop interpreter's default decimal integer limit when reading and writing.
-    private const val MAX_DECIMAL_DIGITS = 4_300
+internal const val DUPLICATE_JSON_FIELD = "Duplicate JSON field in vault."
+internal const val MAX_DECIMAL_DIGITS = 4_300
 
+internal object VaultJson {
     private val factory = JsonFactory.builder()
         .disable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
         .disable(JsonFactory.Feature.INTERN_FIELD_NAMES)
@@ -66,7 +66,7 @@ internal object VaultJson {
             val fields = linkedMapOf<String, Any?>()
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 val name = parser.currentName()
-                if (fields.containsKey(name)) throw VaultError("Duplicate JSON field in vault.")
+                if (fields.containsKey(name)) throw VaultError(DUPLICATE_JSON_FIELD)
                 parser.nextToken()
                 fields[name] = readValue(parser)
             }
@@ -115,5 +115,5 @@ internal object VaultJson {
         }
     }
 
-    private fun invalidJson(): Nothing = throw VaultError("Invalid or damaged vault file.")
+    private fun invalidJson(): Nothing = throw VaultError(INVALID_VAULT_FILE)
 }

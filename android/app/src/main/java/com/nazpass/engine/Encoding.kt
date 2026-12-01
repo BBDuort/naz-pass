@@ -12,6 +12,11 @@ import java.util.Arrays
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+internal const val SHA_256 = "SHA-256"
+internal const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+internal const val INVALID_UTF8_TEXT = "Invalid UTF-8 text in vault."
+internal const val INVALID_TEXT_FIELD = "Invalid text field in vault."
+
 internal fun utf8(text: CharSequence): ByteArray {
     val encoder = UTF_8.newEncoder()
         .onMalformedInput(CodingErrorAction.REPORT)
@@ -24,7 +29,7 @@ internal fun utf8(text: CharSequence): ByteArray {
         if (flushed.isError) flushed.throwException()
         return buffer.array().copyOf(buffer.position())
     } catch (_: CharacterCodingException) {
-        throw VaultError("Invalid UTF-8 text in vault.")
+        throw VaultError(INVALID_UTF8_TEXT)
     } finally {
         Arrays.fill(buffer.array(), 0)
     }
@@ -37,7 +42,7 @@ internal fun decodeUtf8(bytes: ByteArray): String = UTF_8.newDecoder()
     .toString()
 
 internal fun text(value: Any?): String {
-    if (value !is String) throw VaultError("Invalid text field in vault.")
+    if (value !is String) throw VaultError(INVALID_TEXT_FIELD)
     validateUtf8(value)
     return value
 }
@@ -66,7 +71,7 @@ internal fun deriveUtf8Key(
     validateUtf8(CharBuffer.wrap(password))
     val spec = PBEKeySpec(password, salt, iterations, length * Byte.SIZE_BITS)
     try {
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return SecretKeyFactory.getInstance(PBKDF2_ALGORITHM).generateSecret(spec).encoded
     } catch (_: GeneralSecurityException) {
         throw VaultError(errorMessage)
     } catch (_: ProviderException) {
