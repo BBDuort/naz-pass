@@ -1,5 +1,6 @@
 package com.nazpass.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +39,8 @@ private val paneWidth = 320.dp
 private val tabletWidth = 720.dp
 
 internal class Browser {
+    val scrollPositions = mutableMapOf<String, ScrollState>()
+    var returnFolder: String? = null
     val expandedFolders = mutableStateMapOf<String, Boolean>()
     var folder by mutableStateOf(ROOT_FOLDER_ID)
     var selected by mutableStateOf<String?>(null)
@@ -57,7 +60,7 @@ internal class WorkspaceState {
     var noteDraft by mutableStateOf<NoteDraft?>(null)
 }
 
-private enum class Operation { Folder, Note, Rename, Move, Delete }
+private enum class Operation { Folder, Note, Edit, Rename, Move, Delete }
 
 @Composable
 internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier) {
@@ -96,13 +99,15 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     }
     fun navigate(folderId: String = browser.folder, selection: String? = null) {
         if (session.commitNote()) {
-            browser.folder = folderId
+            val destination = if (selection == null && selected != null && folderId == browser.folder)
+                browser.returnFolder ?: folderId else folderId
+            browser.returnFolder = if (selection != null) browser.returnFolder ?: browser.folder else null
+            browser.folder = if (destination in byId) destination else ROOT_FOLDER_ID
             browser.selected = selection
         }
     }
-    fun operate(operation: Operation, fromFolder: Boolean = false) {
+    fun operate(operation: Operation) {
         if (session.commitNote()) {
-            if (fromFolder) browser.selected = null
             operationId = null
             op = operation
         }
@@ -129,61 +134,52 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     } else Box(Modifier.fillMaxSize()) {
         val wide = LocalConfiguration.current.screenWidthDp.dp >= tabletWidth
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            if (wide || selected == null) Pane(if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()) {
-                if (notes && here.parents.isNotEmpty()) {
-                    ActionHeading(folder.name) { menuId = folder.id }
-                } else Heading(folder.name)
+            if (wide || selected == null) Pane(if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize(),
+                scroll = browser.scrollPositions.getOrPut(folder.id) { ScrollState(0) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Heading(folder.name) }
+                    if (here.parents.isNotEmpty()) {
+                        IconButton({ if (touch()) menuId = folder.id }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
+                    }
+                    CreateMenu(notes, here.parents.size < MAX_TREE_DEPTH, {
+                        if (notes) operate(Operation.Note) else if (session.commitNote()) nav.entry = EntryDraft(null, folder.id)
+                    }, { operate(Operation.Folder) })
+                }
                 if (here.parents.isNotEmpty()) {
                     Text(here.path, style = MaterialTheme.typography.labelMedium)
                     Action(Ui.up) { navigate(here.parents.last().id) }
                 }
                 if (!notes) Field(Ui.search, browser.query, { browser.query = it })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    if (notes) {
-                        FilledTonalButton({ if (touch()) operate(Operation.Note) }, shape = MaterialTheme.shapes.small,
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
-                            Icon(Icons.Outlined.Add, null, Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(gap))
-                            Text(Ui.newNote)
-                        }
-                    } else Action(Ui.newEntry) { nav.entry = EntryDraft(null, folder.id) }
-                    Action(Ui.newFolder, here.parents.size < MAX_TREE_DEPTH) { operate(Operation.Folder) }
-                }
                 if (here.parents.size == MAX_TREE_DEPTH) Text(Ui.depth)
-                if (!notes && here.parents.isNotEmpty()) ItemActions { operate(it, fromFolder = true) }
                 val searching = browser.query.isNotBlank()
                 if (searching) {
                     val results = locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
                     if (results.isEmpty()) EmptyState(Ui.noResults)
                     results.forEach { item ->
-                        TreeRow(item.node, selected?.node?.id == item.node.id, item.path, session::copy) {
+                        TreeRow(item.node, selected?.node?.id == item.node.id, item.path, session::copy, { menuId = it.id }) {
                             navigate(item.parents.last().id, item.node.id)
                         }
                     }
                 } else {
-                    if (folder.children.isEmpty()) EmptyState(Ui.empty)
-                    FolderChildren(folder, browser, session::copy, if (notes) ({ menuId = it.id }) else null) { parent, node ->
+                    if (folder.children.isEmpty()) EmptyState(if (notes) Ui.emptyNotes else Ui.emptyAccounts)
+                    FolderChildren(folder, browser, session::copy, { menuId = it.id }) { parent, node ->
                         if (node is FolderNode) navigate(node.id) else navigate(parent.id, node.id)
                     }
                 }
             }
             if (wide || selected != null) key(selected?.node?.id) {
-                Pane(Modifier.weight(1f).fillMaxHeight()) {
+                Pane(Modifier.weight(1f).fillMaxHeight().destinationEntrance()) {
                     if (selected == null) EmptyState(Ui.selectItem) else {
                         Action(Ui.back) { navigate() }
                         Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
-                        if (notes && !wide) ActionHeading(selected.node.title) { menuId = selected.node.id }
-                        else Heading(selected.node.title)
+                        ActionHeading(selected.node.title) { menuId = selected.node.id }
                         when (val item = selected.node) {
                             is NoteNode -> NoteEditor(nav, item)
                             is AccountNode -> {
                                 AccountDetail(item, data.presets, session::copy)
-                                Primary(Ui.edit) { nav.entry = EntryDraft(item, folder.id) }
                             }
                             is FolderNode -> Unit
                         }
-                        if (!notes || wide) ItemActions(rename = selected.node !is AccountNode) { operate(it) }
                     }
                 }
             }
@@ -191,11 +187,13 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     }
     val menuItem = byId[menuId]
     if (menuItem != null) Sheet(menuItem.node.title, { menuId = null }) {
-        NoteActionList { operation ->
+        ItemActionList(menuItem.node is AccountNode) { operation ->
             if (session.commitNote()) {
                 operationId = menuItem.node.id
                 menuId = null
-                op = operation
+                if (operation == Operation.Edit && menuItem.node is AccountNode) {
+                    nav.entry = EntryDraft(menuItem.node, menuItem.parents.last().id)
+                } else op = operation
             }
         }
     }
@@ -253,7 +251,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                 }
             }
         }
-        null -> Unit
+        Operation.Edit, null -> Unit
     }
     if (discard) Sheet(Ui.discardChanges, { discard = false }) {
         Primary(Ui.discard) { nav.entry = null; discard = false }
@@ -263,19 +261,19 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
 @Composable
 private fun NoteEditor(nav: WorkspaceState, note: NoteNode) {
     val draft = nav.noteDraft
-    Field(Ui.noteText, draft?.text ?: note.content, { text ->
+    RevealNoteField(draft?.text ?: note.content, { text ->
         if (nav.notepad && nav.notes.selected == note.id) {
             val current = nav.noteDraft ?: NoteDraft(note).also { nav.noteDraft = it }
             current.text = text
         }
-    }, multiline = true)
+    })
 }
 
 @Composable
-private fun NoteActionList(choose: (Operation) -> Unit) {
+private fun ItemActionList(account: Boolean, choose: (Operation) -> Unit) {
     val touch = LocalTouch.current
     listOf(
-        Triple(Operation.Rename, Ui.rename, Icons.Outlined.Edit),
+        Triple(if (account) Operation.Edit else Operation.Rename, if (account) Ui.edit else Ui.rename, Icons.Outlined.Edit),
         Triple(Operation.Move, Ui.move, Icons.Outlined.DriveFileMove),
         Triple(Operation.Delete, Ui.delete, Icons.Outlined.DeleteOutline),
     ).forEach { (operation, label, icon) ->
@@ -305,11 +303,22 @@ private fun Modifier.itemGestures(hold: (() -> Unit)?, open: () -> Unit): Modifi
     else combinedClickable(onLongClickLabel = Ui.itemActions, onLongClick = hold, onClick = open)
 
 @Composable
-private fun ItemActions(rename: Boolean = true, action: (Operation) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-        if (rename) Action(Ui.rename) { action(Operation.Rename) }
-        Action(Ui.move) { action(Operation.Move) }
-        Action(Ui.delete) { action(Operation.Delete) }
+private fun CreateMenu(notes: Boolean, allowFolder: Boolean, createItem: () -> Unit, createFolder: () -> Unit) {
+    val touch = LocalTouch.current
+    var expanded by remember { mutableStateOf(false) }
+    val angle by animateFloatAsState(if (expanded) 45f else 0f, label = "createMenu")
+    Box {
+        FilledIconButton({ if (touch()) expanded = !expanded }) {
+            Icon(Icons.Outlined.Add, Ui.addItem, Modifier.rotate(angle))
+        }
+        DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
+            DropdownMenuItem({ Text(if (notes) Ui.newNote else Ui.newEntry) }, {
+                if (touch()) { expanded = false; createItem() }
+            })
+            DropdownMenuItem({ Text(Ui.newFolder) }, {
+                if (touch()) { expanded = false; createFolder() }
+            }, enabled = allowFolder)
+        }
     }
 }
 

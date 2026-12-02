@@ -2,6 +2,9 @@
 
 package com.nazpass.ui
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -98,7 +101,12 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, secre
         ),
         readOnly = readOnly, singleLine = !multiline, minLines = if (multiline) MULTILINE_ROWS else 1,
         visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (secret) ({ Action(if (visible) Ui.hide else Ui.show) { visible = !visible } }) else null,
+        trailingIcon = if (secret) ({
+            IconButton({ if (touch()) visible = !visible }, Modifier.padding(end = tight)) {
+                Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if (visible) Ui.hide else Ui.show)
+            }
+        }) else null,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
             secret -> KeyboardType.Password
             number -> KeyboardType.Number
@@ -150,9 +158,9 @@ internal fun Pill(label: String, accent: Boolean = true) {
 }
 
 @Composable
-internal fun Pane(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun Pane(modifier: Modifier = Modifier, scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier, shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(gutter),
+        Column(Modifier.verticalScroll(scroll).padding(gutter),
             verticalArrangement = Arrangement.spacedBy(inset), content = content)
     }
 }

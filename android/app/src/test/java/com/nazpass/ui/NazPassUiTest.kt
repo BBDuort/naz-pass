@@ -47,7 +47,16 @@ class NazPassUiTest {
     }
 
     private fun click(label: String) {
-        val button = ui.onAllNodes(hasText(label) and hasClickAction()).onLast()
+        val matches = ui.onAllNodes(hasText(label) and hasClickAction())
+        if (matches.fetchSemanticsNodes().isEmpty()) {
+            val menu = when (label) {
+                Ui.newFolder, Ui.newEntry, Ui.newNote -> Ui.addItem
+                Ui.rename, Ui.delete, Ui.edit, Ui.move -> Ui.itemActions
+                else -> null
+            }
+            if (menu != null) ui.onAllNodesWithContentDescription(menu).onLast().performClick()
+        }
+        val button = matches.onLast()
         button.performSemanticsAction(SemanticsActions.OnClick)
     }
 
@@ -406,7 +415,7 @@ class NazPassUiTest {
         click(EXAMPLE_ENTRY)
 
         ui.onNodeWithText("Entropy unavailable").assertExists()
-        click(Ui.show)
+        ui.onNodeWithContentDescription(Ui.show).performClick()
         ui.onNode(hasContentDescription(Ui.password)).assertTextContains(PIN_SECRET)
     }
 
@@ -426,6 +435,7 @@ class NazPassUiTest {
         click(Ui.cancel)
         click(Ui.up)
         for (level in 1..MAX_TREE_DEPTH) click("Level $level")
+        ui.onNodeWithContentDescription(Ui.addItem).performClick()
         button(Ui.newFolder).assertIsNotEnabled()
         button(Ui.newEntry).assertIsEnabled()
     }
@@ -584,6 +594,18 @@ class NazPassUiTest {
         copy()
         ui.activity.finish()
         assertFalse(clipboard.hasPrimaryClip())
+    }
+
+    @Test @Config(qualifiers = "w960dp-h900dp") fun holdingSearchResultEditsHeldAccountOnTablet() {
+        val first = AccountNode(newId(), "Card A", "", 1, PIN, emptyMap(), PIN_SECRET)
+        val held = first.copy(id = newId(), label = "Card B")
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(first, held))))
+        type(Ui.search, "Card")
+        click(first.label)
+        button(held.label).performTouchInput { longClick() }
+        click(Ui.edit)
+        assertEquals(held.id, session.navigation.entry!!.original!!.id)
     }
 
     @Test fun copyingSelectedNoteTextUsesTheSensitiveClipboard() {

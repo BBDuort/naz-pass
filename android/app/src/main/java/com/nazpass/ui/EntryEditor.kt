@@ -16,7 +16,7 @@ import com.nazpass.engine.estimateEntropy
 @Composable
 internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
     val numericInputs = remember(draft, draft.settingsRevision) { mutableStateMapOf<String, String>() }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
+    Column(Modifier.fillMaxSize().destinationEntrance(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
         Row(Modifier.widthIn(max = formWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
             Action(Ui.back, act = back)
             SectionTab(Ui.details, !draft.rules, Modifier.weight(1f)) { draft.rules = false }

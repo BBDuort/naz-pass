@@ -1,12 +1,21 @@
 package com.nazpass.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import com.nazpass.engine.FolderNode
@@ -26,9 +35,31 @@ import org.robolectric.annotation.GraphicsMode
 class FolderBrowserTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test @Config(qualifiers = "w320dp-h700dp") fun eyeControlsStayInsideSecretFieldsAtLargeFontScale() {
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                VaultTheme {
+                    Column {
+                        Field(Ui.master, "key", {}, secret = true)
+                        Field(Ui.password, "generated", {}, secret = true, readOnly = true)
+                    }
+                }
+            }
+        }
+        listOf(Ui.master, Ui.password).forEach { label ->
+            val field = ui.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            val eye = ui.onAllNodesWithContentDescription(Ui.show).onFirst()
+            val bounds = eye.fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.left >= field.left && bounds.right < field.right)
+            assertTrue(bounds.top >= field.top && bounds.bottom <= field.bottom)
+            eye.performClick()
+        }
+        assertEquals(2, ui.onAllNodesWithContentDescription(Ui.hide).fetchSemanticsNodes().size)
+    }
+
     @Test fun expandingAndCollapsingKeepsTheCurrentFolderAndOpensNestedNotes() {
         val session = ViewModelProvider(ui.activity)[VaultSession::class.java]
-        val note = NoteNode("note", "Packing list", "")
+        val note = NoteNode("note", "Packing list", "Clothes and books")
         val folder = FolderNode("folder", "Travel", listOf(note))
         val empty = emptyVault()
         val data = empty.copy(notes = empty.notes.copy(children = listOf(folder)))
@@ -50,5 +81,11 @@ class FolderBrowserTest {
             assertEquals(folder.id, session.navigation.notes.folder)
             assertEquals(note.id, session.navigation.notes.selected)
         }
+        val field = ui.onNodeWithContentDescription(Ui.noteText)
+        field.assertTextContains(note.content)
+        ui.onNodeWithText(Ui.back).performClick()
+        ui.onNodeWithText(note.name).performClick()
+        field.performTextReplacement("Updated list")
+        ui.runOnIdle { assertEquals("Updated list", session.navigation.noteDraft?.text) }
     }
 }

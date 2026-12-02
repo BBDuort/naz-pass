@@ -23,6 +23,9 @@ internal val settingLabels = mapOf(
 )
 
 internal object Ui {
+    const val addItem = "Add item"
+    const val emptyNotes = "Tap + to add a note or folder."
+    const val emptyAccounts = "Tap + to add an entry or folder."
     const val itemActions = "Item actions"
     fun itemCount(count: Int) = if (count == 1) "1 item" else "$count items"
     fun folderDisclosure(name: String, expanded: Boolean) = if (expanded) "Collapse $name" else "Expand $name"
