@@ -1,5 +1,5 @@
 vault*.json
-/repomix-output.xml
+repomix-output*.xml
 /tree.xml
 /compare-pack.xml
 __pycache__/

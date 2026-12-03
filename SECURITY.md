@@ -5,34 +5,54 @@
 | Version | Security updates |
 | --- | --- |
 | 3.1.x | Supported |
-| Earlier releases | Unsupported |
+| Earlier versions | Unsupported |
 
-## Vault and keys
+This policy covers the desktop and Android apps, the shared vault format,
+and deterministic generation.
 
-NazPass uses a zero-knowledge local model. The encrypted `vault.json` stays
-in storage you choose. NazPass has no cloud service that receives your keys,
-decrypted data, or telemetry. Keep a backup of the encrypted vault and keep
-Key 1 somewhere safe. Losing Key 1 prevents vault recovery.
+## Threat model
 
-PBKDF2-HMAC-SHA256 derives a 256-bit vault key from Key 1 and a random salt
-using 600,000 iterations. AES-256-GCM encrypts and authenticates the payload
-with a random nonce. The deterministic generator uses a separate Key 2 and
-PBKDF2-HMAC-SHA256 with 100,000 iterations in all four modes. If you choose
-to save Key 2, it is stored inside the encrypted vault.
+- Authenticated encryption protects vault contents at rest, including when
+  someone obtains a copy. An attacker with the file can try to guess Key 1
+  offline. Use a strong, unique Key 1 and keep it separate from the vault.
+  Losing Key 1 prevents vault recovery.
+- Use a separate strong Key 2. Someone who obtains it and knows the recipe
+  inputs can reproduce the associated secrets. Saving Key 2 in the vault
+  makes it accessible to anyone who can decrypt that vault.
+- The apps rely on a trusted device and operating system during use.
+  Malware, keyloggers, someone with access to an unlocked session, and a
+  compromised OS can capture keys or decrypted data.
+- NazPass has no backend, telemetry, or built-in sync. Storage and document
+  providers you choose can retain copies of the encrypted file. A valid
+  older copy can still be opened with its original Key 1. Keep a trusted
+  encrypted backup to recover from damage or loss.
 
-The apps zero mutable key buffers when they are discarded. Android also
-zeroes temporary derived-key and plaintext byte arrays. Memory zeroing
-covers buffers the app controls. Immutable strings, UI copies, and runtime
-or operating-system copies may persist. The apps lock after inactivity and
-attempt to clear copied secrets after 20 seconds.
-Clipboard managers and other apps can retain copies made before expiry.
+## Cryptography and memory hygiene
 
-## Report a vulnerability
+- Key 1 derives a 256-bit encryption key through PBKDF2-HMAC-SHA256 with
+  600,000 iterations and a random 16-byte salt. AES-256-GCM authenticates
+  the ciphertext with a 16-byte tag and a fresh random 12-byte nonce per
+  write. See the [vault and derivation specification](README.md#vault-format-and-deterministic-derivation).
+- Both apps overwrite mutable session key buffers they control when those
+  buffers are discarded. Android also clears temporary derived-key and
+  plaintext byte arrays. Immutable strings, UI copies, crypto provider
+  internals, and operating-system copies may remain in memory.
+- Both apps lock after five minutes of inactivity and attempt to clear
+  secrets they copy to the clipboard after 20 seconds. Clipboard managers
+  and other apps can retain copies made before expiry.
+- Android sets `FLAG_SECURE` for screenshot and screen-recording protection
+  and disables app backup. Vault documents saved through a storage provider
+  follow that provider's policies.
 
-Send a [private vulnerability report on GitHub](https://github.com/BBDuort/naz-pass/security/advisories/new).
-If private reporting is unavailable, open a GitHub issue requesting a private
-contact method and omit the vulnerability details. In the private report,
-include the NazPass version and platform, the impact, and enough information
-to reproduce the issue with a synthetic vault. Keep real vaults, credentials,
-keys, and personal data out of the report. Please allow the maintainers time
-to investigate and coordinate disclosure.
+## Reporting a vulnerability
+
+Use the [private vulnerability report form on GitHub](https://github.com/BBDuort/naz-pass/security/advisories/new).
+If private reporting is unavailable, open a [GitHub issue](https://github.com/BBDuort/naz-pass/issues/new)
+asking for a private contact method. Keep vulnerability details out of the
+public issue.
+
+In the private report, include the NazPass version, platform and OS version,
+the affected feature, the impact, and steps to reproduce with a synthetic
+vault. Remove credentials, keys, personal data, and real vault contents
+from all attachments and logs. Give the maintainer time to investigate and
+coordinate disclosure.

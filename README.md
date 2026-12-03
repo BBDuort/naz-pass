@@ -1,81 +1,145 @@
-# NazPass v3.1.0
+# NazPass
 
-NazPass is a deterministic password manager and encrypted local vault for
-Windows, Linux, macOS, and Android. The desktop and Android apps share a vault
-format for accounts, notes, and generator presets. You can open the same
-encrypted vault on either platform.
+NazPass is an offline password manager with a deterministic secret generator
+and an encrypted vault file. The PyQt6 desktop app runs on Windows, Linux,
+and macOS. The Jetpack Compose app runs on Android 8.0 or later. Both apps can
+open, edit, and save the same vault format.
 
-## Security
+## Features and platform parity
 
-Key 1 derives the vault encryption key with PBKDF2-HMAC-SHA256 and 600,000
-iterations. AES-256-GCM encrypts and authenticates the vault. The deterministic
-generator uses Key 2 and PBKDF2-HMAC-SHA256 with 100,000 iterations across
-`password`, `pattern`, `passphrase`, and `pin` modes. The same key and recipe
-produce the same secret on both platforms. NazPass runs locally with zero cloud
-telemetry. See the [security policy](SECURITY.md) for details.
+| Feature | Desktop | Android |
+| --- | --- | --- |
+| Vault storage | Filesystem picker and atomic file replacement | Android document picker and verified writes with an encrypted recovery journal |
+| Vault contents | Accounts, custom fields, nested folders, notes, and generator presets | Same format and content types |
+| Secret generation | Password, pattern, passphrase, and PIN recipes | Same recipes, word list, and outputs |
+| Session controls | Key rotation, on-demand reveals, auto-lock, and clipboard expiry | Same controls, plus Android screenshot protection |
+
+To move between devices, save and close the vault on the first device, then
+transfer the encrypted file and open it with Key 1 on the second device.
+NazPass has no built-in sync, cloud account, or telemetry. Keep an encrypted
+backup and store Key 1 separately.
+
+## Vault format and deterministic derivation
+
+- **Vault encryption.** PBKDF2-HMAC-SHA256 derives a 32-byte AES key from
+  UTF-8 Key 1 with 600,000 iterations and a fresh random 16-byte salt on each
+  write. AES-256-GCM encrypts compact UTF-8 JSON with a fresh random 12-byte
+  nonce, a 16-byte authentication tag, and no additional authenticated data.
+  The JSON envelope contains Base64 `salt`, `iv`, and `data` fields. `data`
+  contains the ciphertext followed by the tag.
+- **Generator.** PBKDF2-HMAC-SHA256 uses UTF-8 Key 2 and 100,000 iterations.
+  The recipe salt encodes the label, identifier, and recipe version. The
+  selected mode and its settings control how the derived bytes map to
+  characters, words, or digits. The same Key 2, label, identifier, recipe
+  version, derivation format, mode, and settings reproduce the same output
+  on both platforms.
+- **Recipe formats.** Format 1 uses the UTF-8 bytes of `label|identifier|vN`,
+  where `N` is the decimal recipe version. Format 2 starts with the ASCII
+  bytes `NazPass recipe v2` and a NUL byte. It then encodes the label,
+  identifier, and decimal recipe version in order. Each field is prefixed
+  with its decimal byte length and an ASCII colon. New account recipes use
+  format 2 and existing recipes retain their format at the saved version.
+  If you choose to remember Key 2, the app saves it inside the encrypted vault.
+
+The [shared test vectors](spec/vectors.json) contain example inputs, outputs,
+and vault envelopes. See the [security policy](SECURITY.md) for the threat
+model and vulnerability reporting instructions.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `pc/` | Python vault and generator engines, PyQt6 desktop UI, and tests |
-| `android/` | Kotlin engines, Jetpack Compose Android UI, and tests |
-| `spec/` | Shared test vectors and the interoperability fixture |
+| `pc/` | Python engine, PyQt6 desktop UI, and pytest suite |
+| `android/` | Kotlin engine, Jetpack Compose UI, Gradle wrapper, and JVM unit tests |
+| `spec/` | Shared test vectors and the Python side of the live interoperability test |
 | `build_apps.py` | Desktop and Android packaging script |
 
-## Run from source
+## Desktop setup, build, and tests
 
-For desktop, use Python 3.13 and run these commands from the repository root.
-A virtual environment keeps the project dependencies isolated.
+Use Python 3.13 and run these commands from the repository root. The
+application needs a graphical session. The test suite configures Qt for
+headless execution.
 
-```sh
-python -m pip install -r pc/requirements.txt
-python -m pc.main
+### Windows PowerShell
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r pc/requirements.txt
+.\.venv\Scripts\python.exe -m pc.main
+
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -m pytest pc/tests
+
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe build_apps.py --pc
 ```
 
-For Android, use JDK 21 with Android SDK Platform 36 and Build Tools 36.0.0.
-Set `ANDROID_HOME` to the SDK directory or configure it in Android Studio.
-Open `android/` in Android Studio and run the `app` configuration on an
-emulator or device with Android 8.0 or later. With a device connected, run
-`./gradlew installDebug` from `android/` (`.\gradlew.bat installDebug` in
-PowerShell).
-
-## Run tests
-
-From the repository root, install pytest and run the desktop suite.
+### Linux and macOS
 
 ```sh
-python -m pip install pytest
-python -m pytest pc/tests
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r pc/requirements.txt
+.venv/bin/python -m pc.main
+
+.venv/bin/python -m pip install pytest
+.venv/bin/python -m pytest pc/tests
+
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python build_apps.py --pc
 ```
 
-From `android/`, run `./gradlew :app:testDebugUnitTest` on Linux or macOS, or
-`.\gradlew.bat :app:testDebugUnitTest` in PowerShell. Set `NAZPASS_PC_PYTHON`
-to the absolute path of the Python executable with the desktop dependencies
-installed to include the live interoperability test. Both suites check the
-shared vectors in `spec/vectors.json`. The live test invokes `spec/round_trip.py`
-to generate a desktop vault, edit and rotate its key on Android, then reopen and
-save it on desktop before the final Android check.
+Build on the target desktop operating system. The packaging script writes
+`apps/NazPass-PC.exe` on Windows and `apps/NazPass-PC` on Linux and macOS.
 
-## Build packages
+## Android setup, build, and tests
 
-With the desktop and Android prerequisites installed, run from the repository
-root on the target desktop operating system.
+Install JDK 21 and use Android Studio's SDK Manager to install Android SDK
+Platform 36, Build-Tools 36.0.0, and Platform-Tools. Set `JAVA_HOME` to the
+JDK directory and `ANDROID_HOME` to the SDK directory. To run the app,
+start an emulator or connect an Android 8.0+ device with USB debugging enabled.
+You can also open `android/` in Android Studio and run the `app` configuration.
+
+Run the following from the repository root after setting up the desktop
+virtual environment. `NAZPASS_PC_PYTHON` enables the live round-trip test.
+
+### Windows PowerShell
+
+```powershell
+$env:NAZPASS_PC_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+Set-Location android
+.\gradlew.bat testDebugUnitTest
+.\gradlew.bat assembleDebug
+.\gradlew.bat installDebug
+```
+
+### Linux and macOS
 
 ```sh
-python -m pip install pyinstaller
-python build_apps.py
+export NAZPASS_PC_PYTHON="$PWD/.venv/bin/python"
+cd android
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
+./gradlew installDebug
 ```
 
-The script writes `apps/NazPass-PC.exe` on Windows or `apps/NazPass-PC` on
-Linux and macOS. It also writes `apps/NazPass-Android.apk`, a debug APK signed
-with the local Android debug key.
+`assembleDebug` writes `android/app/build/outputs/apk/debug/app-debug.apk`,
+signed with the local Android debug key. The unit tests run on the JVM
+without an emulator. The live test calls `spec/round_trip.py` to create a
+synthetic vault on desktop, edit it and rotate Key 1 on Android, then reopen
+and save it on desktop. It verifies the decrypted JSON bytes and checks that
+Android can reopen the final vault.
+
+From the repository root, run `build_apps.py --android` with the desktop virtual
+environment's Python to copy the debug APK to `apps/NazPass-Android.apk`. Run the
+script without flags to package both apps.
 
 ## License
 
-NazPass source code is available under the [MIT License](LICENSE). The desktop
-executable bundles PyQt6. Riverbank offers PyQt6 under GPLv3 or its commercial
-license, so desktop binary distribution must account for those terms.
+NazPass is licensed under the GNU General Public License, version 3 only
+(`GPL-3.0-only`). Copyright (c) 2026 BBDuort. See [LICENSE](LICENSE).
+
+The bundled Gradle wrapper scripts carry their upstream Apache-2.0 notices.
+PyQt6 is available under GPLv3 or a commercial license from Riverbank.
 [PyQt licensing](https://www.riverbankcomputing.com/software/pyqt/intro)
 
 See the [changelog](CHANGELOG.md) for release history.
