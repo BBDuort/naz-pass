@@ -33,6 +33,17 @@ class GeneratorTests(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertIs(getattr(engine, name), getattr(module, name))
 
+    def test_framed_recipe_separates_fields_and_matches_android(self):
+        def derive(label, login, derivation):
+            return engine.generate_secret("sample key 2", label, login, 1, "password", {}, derivation=derivation)
+
+        label = "Café|鍵"
+        login = "用户-💌@example.test"
+        self.assertEqual(derive(label, login, engine.LEGACY_DERIVATION),
+                         derive("Café", "鍵|" + login, engine.LEGACY_DERIVATION))
+        self.assertEqual(derive(label, login, engine.FRAMED_DERIVATION), "L7ZRRyHG-jLkBYyF")
+        self.assertNotEqual(derive("Café", "鍵|" + login, engine.FRAMED_DERIVATION), "L7ZRRyHG-jLkBYyF")
+
     def test_wordlist(self):
         self.assertEqual(len(WORDS), 256)
         self.assertEqual(len(set(WORDS)), 256)

@@ -47,6 +47,10 @@ private const val DEFAULT_WORD_COUNT = 4
 private const val DEFAULT_POOL_MINIMUM = 1
 private const val DEFAULT_PATTERN = "Ulll-dddd-Slll"
 private const val DASH = "-"
+internal const val DERIVATION_FIELD = "derivation"
+const val LEGACY_DERIVATION = 1
+const val FRAMED_DERIVATION = 2
+private const val DERIVATION_DOMAIN = "NazPass recipe v2\u0000"
 private const val UNSIGNED_BYTE_MASK = 0xff
 private const val HEX_DIGIT_MASK = 0xf
 private const val BITS_PER_HEX_DIGIT = 4
@@ -318,6 +322,19 @@ fun fingerprint(key2: CharArray): String {
     }
 }
 
+internal fun derivationFormat(value: Any?): Int {
+    val number = exactInteger(value)
+    if (number == LEGACY_DERIVATION.toBigInteger()) return LEGACY_DERIVATION
+    if (number == FRAMED_DERIVATION.toBigInteger()) return FRAMED_DERIVATION
+    throw VaultError("Unknown password derivation format.")
+}
+
+private fun recipeSalt(label: String, identifier: String, version: Number, derivation: Int): ByteArray {
+    if (derivationFormat(derivation) == LEGACY_DERIVATION) return utf8("$label|$identifier|v$version")
+    return listOf(label, identifier, version.toString()).map(::utf8)
+        .fold(utf8(DERIVATION_DOMAIN)) { salt, field -> salt + utf8(field.size.toString() + ":") + field }
+}
+
 fun generateSecret(
     key2: String,
     label: Any?,
@@ -325,10 +342,11 @@ fun generateSecret(
     version: Any?,
     mode: Any?,
     config: Any? = emptyMap<String, Any>(),
+    derivation: Int = LEGACY_DERIVATION,
 ): String {
     val chars = key2.toCharArray()
     try {
-        return generateSecret(chars, label, identifier, version, mode, config)
+        return generateSecret(chars, label, identifier, version, mode, config, derivation)
     } finally {
         Arrays.fill(chars, '\u0000')
     }
@@ -341,6 +359,7 @@ fun generateSecret(
     version: Any?,
     mode: Any?,
     config: Any? = emptyMap<String, Any>(),
+    derivation: Int = LEGACY_DERIVATION,
 ): String {
     if (key2.isEmpty()) throw VaultError(MISSING_GENERATOR_KEY)
     val labelText = text(label)
@@ -348,7 +367,7 @@ fun generateSecret(
     val versionNumber = checkedVersion(version)
     val c = settings(mode, config)
     fun withStream(required: Int, render: (ByteStream) -> String): String {
-        val salt = utf8("$labelText|$identifierText|v$versionNumber")
+        val salt = recipeSalt(labelText, identifierText, versionNumber, derivation)
         val blocks = (required + PBKDF2_BLOCK_BYTES - 1) / PBKDF2_BLOCK_BYTES
         val length = maxOf(MIN_STREAM_BYTES, blocks * PBKDF2_BLOCK_BYTES)
         val bytes = deriveUtf8Key(key2, salt, PBKDF2_ITERATIONS, length, "Could not generate a password.")

@@ -1,6 +1,5 @@
 package com.nazpass.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -38,8 +37,15 @@ internal fun NazPass(session: VaultSession) {
                             Gate(session, { open.launch(arrayOf(ALL_FILES)) }, { create.launch(VaultDocuments.DEFAULT_NAME) })
                         }
                     } else {
-                        WorkspaceBar(session) { dark = !dark }
-                        Workspace(session, data, Modifier.weight(1f))
+                        var confirmLock by remember { mutableStateOf(false) }
+                        val requestLock = { confirmLock = true }
+                        WorkspaceBar(session, requestLock) { dark = !dark }
+                        Workspace(session, data, Modifier.weight(1f), requestLock)
+                        if (confirmLock) Sheet(Ui.lockConfirmation, { confirmLock = false }) {
+                            if (session.dirty || session.navigation.noteDraft?.changed == true ||
+                                session.navigation.entry?.changed == true) Text(Ui.lockDiscardsChanges)
+                            Primary(Ui.lock, act = session::lock)
+                        }
                     }
                     if (session.notice.isNotEmpty()) Text(session.notice, Modifier.padding(horizontal = gap))
                     if (session.clipboard.seconds > 0) {
@@ -94,17 +100,12 @@ private fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit) 
 }
 
 @Composable
-private fun WorkspaceBar(session: VaultSession, theme: () -> Unit) {
+private fun WorkspaceBar(session: VaultSession, requestLock: () -> Unit, theme: () -> Unit) {
     var options by remember { mutableStateOf(false) }
     var rotating by remember { mutableStateOf(false) }
-    var confirmLock by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
     val nav = session.navigation
     val unsaved = session.dirty || nav.noteDraft?.changed == true
-    fun requestLock() {
-        if (unsaved || nav.entry?.changed == true) confirmLock = true else session.lock()
-    }
-    BackHandler { if (touch()) requestLock() }
     Surface(shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
         Row(Modifier.fillMaxWidth().padding(start = inset, end = tight, top = tight, bottom = tight),
             horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
@@ -136,9 +137,6 @@ private fun WorkspaceBar(session: VaultSession, theme: () -> Unit) {
                 }
             }
         }
-    }
-    if (confirmLock) Sheet(Ui.discardChanges, { confirmLock = false }) {
-        Primary(Ui.discard) { session.lock() }
     }
     if (rotating) Rotation(session) { rotating = false }
 }

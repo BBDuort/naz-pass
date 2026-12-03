@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
-from PyQt6.QtGui import QDrag, QPalette
+from PyQt6.QtGui import QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
 
@@ -79,6 +79,12 @@ class DesktopTests(unittest.TestCase):
             QTest.qWait(10)
         self.assertIsNone(self.win.thread)
 
+    def await_fade(self, widget):
+        deadline = time.monotonic() + 3
+        while widget.graphicsEffect() is not None and time.monotonic() < deadline:
+            QTest.qWait(20)
+        self.assertIsNone(widget.graphicsEffect())
+
     def click_editor_button(self, text):
         button = next(button for button in self.w.editor.findChildren(QPushButton) if button.text() == text)
         button.click()
@@ -124,7 +130,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(w.banner.badge.property("severity"), "warning")
         self.click_editor_button("Generate Password")
         self.await_worker()
-        self.assertEqual(w.editor.password.entry.text(), "4QHus+U8aY^nJ-lG")
+        self.assertEqual(w.editor.password.entry.text(), "RVa8w&L4HU%ds$0f")
         self.click_editor_button("Save Entry")
         w.editor.remember.setChecked(True)
         w.save()
@@ -175,6 +181,31 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(editor.params()["version"], 1001)
         self.assertEqual(editor.identifier.currentText(), "alias")
         self.assertFalse(editor.draft())
+
+    def test_note_edits_keep_untouched_separators_and_use_managed_copy(self):
+        note = self.w.editor.note
+        text = "first\r\nsecond\u2029third\u2028fourth\U0001f511"
+        note.setPlainText(text)
+        note.moveCursor(QTextCursor.MoveOperation.End)
+        QTest.keyClicks(note, " end")
+        self.assertEqual(note.vault_text(), text + " end")
+        edit = self.w.notes.editor
+        with patch.object(edit, "copy_value", return_value=True) as private_copy:
+            edit.setPlainText("private note")
+            edit.selectAll()
+            QTest.keyClick(edit, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+            private_copy.assert_called_once_with("private note")
+
+    def test_stale_workspace_save_keeps_external_revision_and_local_edits(self):
+        external = engine.empty_vault()
+        external["identifiers"] = ["external"]
+        engine.save_vault(self.path, bytearray(b"external key"), external)
+        self.w.mark_dirty()
+        self.w.save()
+        self.await_worker()
+        self.assertTrue(self.w.dirty)
+        self.assertIn("changed on disk", self.w.banner.message.text())
+        self.assertEqual(engine.load_vault(self.path, b"external key"), external)
 
     def test_idle_lock_drops_pending_editor_result(self):
         w = self.w
@@ -282,8 +313,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNotNone(self.w.detail.graphicsEffect())
         self.w.edit_entry()
         self.assertIsNone(self.w.detail.graphicsEffect())
-        QTest.qWait(TOKENS["fade_ms"] + 100)
-        self.assertIsNone(self.w.editor.graphicsEffect())
+        self.await_fade(self.w.editor)
         self.win.reset()
         self.assertFalse(self.win.gate.banner.isVisible())
         self.win.gate.banner.notify("Choose a vault")
@@ -352,8 +382,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(rules.currentWidget().graphicsEffect())
         page = w.editor.generator.stack.currentWidget()
         self.assertIsNotNone(page.graphicsEffect())
-        QTest.qWait(TOKENS["fade_ms"] + 100)
-        self.assertIsNone(page.graphicsEffect())
+        self.await_fade(page)
         self.assertEqual(w.editor.generator.settings()[0], "pin")
 
     def test_checkbox_indicators_in_both_themes(self):

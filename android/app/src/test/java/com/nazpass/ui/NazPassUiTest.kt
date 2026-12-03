@@ -133,6 +133,8 @@ class NazPassUiTest {
         finishWork()
         ui.onNodeWithText(Ui.rotated).assertExists()
         click(Ui.lock)
+        ui.onNodeWithText(Ui.lockConfirmation).assertExists()
+        click(Ui.lock)
         unlock(MASTER)
         assertNull(session.vault)
         unlock(REPLACEMENT)
@@ -282,7 +284,7 @@ class NazPassUiTest {
         click(Ui.rules)
         type(Ui.key2, GENERATOR_KEY)
         click(Ui.remember)
-        assertEquals(DEFAULT_PASSWORD_LENGTH, session.navigation.entry!!.recipe.config[LENGTH_KEY])
+        assertEquals(STANDARD_PASSWORD_LENGTH, session.navigation.entry!!.recipe.config[LENGTH_KEY])
         modes.keys.forEach { mode ->
             val draft = session.navigation.entry!!
             if (draft.recipe.mode != mode) {
@@ -292,8 +294,8 @@ class NazPassUiTest {
             }
             click(Ui.generate)
             finishWork()
-            val expectedConfig = if (mode == PASSWORD) mapOf(LENGTH_KEY to DEFAULT_PASSWORD_LENGTH) else emptyMap()
-            val expected = generateSecret(GENERATOR_KEY.toCharArray(), MAIL, LOGIN, versionRange.first, mode, expectedConfig)
+            val expected = generateSecret(GENERATOR_KEY.toCharArray(), MAIL, LOGIN, versionRange.first, mode,
+                DEFAULTS.getValue(mode), FRAMED_DERIVATION)
             assertEquals(expected, draft.password)
             button(Ui.saveEntry).assertIsEnabled()
         }
@@ -433,7 +435,7 @@ class NazPassUiTest {
         ui.onNodeWithText(tooDeep.substringBeforeLast(Ui.pathSeparator)).assertExists()
         ui.onNodeWithText(Ui.accounts + Ui.pathSeparator + "Level 1").assertExists()
         click(Ui.cancel)
-        click(Ui.up)
+        click(Ui.back)
         for (level in 1..MAX_TREE_DEPTH) click("Level $level")
         ui.onNodeWithContentDescription(Ui.addItem).performClick()
         button(Ui.newFolder).assertIsNotEnabled()
@@ -517,7 +519,8 @@ class NazPassUiTest {
         assertSame(beforeTyping, session.vault)
         ui.onNodeWithText(Ui.unsaved).assertExists()
         click(Ui.lock)
-        ui.onNodeWithText(Ui.discardChanges).assertExists()
+        ui.onNodeWithText(Ui.lockConfirmation).assertExists()
+        ui.onNodeWithText(Ui.lockDiscardsChanges).assertExists()
         click(Ui.cancel)
         click(Ui.save)
         finishWork()
@@ -525,6 +528,18 @@ class NazPassUiTest {
         assertEquals(note.copy(content = PRIVATE_NOTE), stored.notes.children.single())
         ui.onNode(hasSetTextAction() and hasContentDescription(Ui.noteText)).assertTextContains(PRIVATE_NOTE)
         assertNull(session.navigation.noteDraft)
+    }
+
+    @Test fun backAtTheRootAlwaysAsksBeforeLocking() {
+        open()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText(Ui.lockConfirmation).assertExists()
+        ui.onNodeWithText(Ui.lockDiscardsChanges).assertDoesNotExist()
+        click(Ui.cancel)
+        assertNotNull(session.vault)
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        click(Ui.lock)
+        assertNull(session.vault)
     }
 
     @Test fun savingAShorterVaultTruncatesTheDocument() {
@@ -637,7 +652,7 @@ class NazPassUiTest {
         button(Ui.generate).assertExists()
         val draft = session.navigation.entry!!
         ui.runOnIdle {
-            session.generate(draft.recipe, draft::generated)
+            session.generate(draft.recipe, draft.generationDerivation) { draft.generated(it, draft.generationDerivation) }
             assertTrue(session.busy)
             org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(IDLE_TIMEOUT))
             session.checkDeadline()

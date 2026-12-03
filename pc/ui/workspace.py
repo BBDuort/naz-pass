@@ -35,10 +35,11 @@ def clear_containers(value):
 
 
 class Workspace(QWidget):
-    def __init__(self, window, path, vault):
+    def __init__(self, window, path, vault, revision=None):
         super().__init__()
         self.window = window
         self.path = path
+        self.revision = engine.vault_revision(path) if revision is None else revision
         self.vault = vault
         self.selected = None
         self.dirty = False
@@ -64,7 +65,7 @@ class Workspace(QWidget):
         self.tabs = FadeTabs()
         self.accounts = self.build_accounts()
         self.tabs.addTab(self.accounts, "Accounts")
-        self.notes = Notepad(vault["notes"])
+        self.notes = Notepad(vault["notes"], window.copy_password)
         self.notes.changed.connect(self.mark_dirty)
         self.tabs.addTab(self.notes, "Encrypted Notepad")
         layout.addWidget(self.tabs, 1)
@@ -243,18 +244,20 @@ class Workspace(QWidget):
         # The worker can finish an atomic write even if inactivity disposes this session.
         snapshot = deepcopy(self.vault)
         snapshot["saved_key2"] = self.editor.remembered_key()
+        revision = self.revision
         worker_key = bytearray(self.window.appkey if new_key is None else new_key)
 
         def write():
             try:
-                engine.save_vault(path, worker_key, snapshot)
+                return engine.save_vault(path, worker_key, snapshot, expected_revision=revision)
             finally:
                 worker_key[:] = bytes(len(worker_key))
                 clear_containers(snapshot)
 
         rotating = new_key is not None
 
-        def saved(_):
+        def saved(committed_revision):
+            self.revision = committed_revision
             self.vault["saved_key2"] = self.editor.remembered_key()
             self.dirty = False
             self.update_indicator()

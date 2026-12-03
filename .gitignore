@@ -1,6 +1,8 @@
 /vault.json
 /pc/vault.json
 /repomix-output.xml
+/tree.xml
+/compare-pack.xml
 __pycache__/
 *.py[cod]
 .venv/

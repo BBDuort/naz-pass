@@ -53,7 +53,7 @@ private val MIN_WORD_LENGTH = WORDS.minOf(String::length)
 private val MAX_WORD_LENGTH = WORDS.maxOf(String::length)
 private val LOWERCASE_WORDS = WORDS.toSet()
 private val CAPITALIZED_WORDS = TITLE_WORDS.toSet()
-private val UUID_V4 = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+private val UUID_V4 = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
 
 data class VaultData(
     val identifiers: List<String>,
@@ -82,6 +82,7 @@ data class AccountNode(
     val password: String,
     val customFields: List<CustomField> = emptyList(),
     val note: String = "",
+    val derivation: Int = LEGACY_DERIVATION,
 ) : TreeNode {
     override val type = ACCOUNT_TYPE
 }
@@ -111,7 +112,7 @@ fun migrateVault(rawJson: String): VaultData = migrateVaultObject(VaultJson.pars
 
 private fun validateId(id: String, seen: MutableSet<String>) {
     if (!UUID_V4.matches(id)) throw VaultError(INVALID_ITEM_ID)
-    if (!seen.add(id)) throw VaultError(DUPLICATE_ITEM_ID)
+    if (!seen.add(id.lowercase())) throw VaultError(DUPLICATE_ITEM_ID)
 }
 
 internal fun nameHasText(name: String): Boolean = name.codePoints().anyMatch {
@@ -195,7 +196,8 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
     } else {
         raw
     }
-    if (node.keys != ACCOUNT_FIELDS) throw VaultError(INVALID_ACCOUNT_FIELDS)
+    if (node.keys - DERIVATION_FIELD != ACCOUNT_FIELDS) throw VaultError(INVALID_ACCOUNT_FIELDS)
+    val derivation = if (DERIVATION_FIELD in node) derivationFormat(node[DERIVATION_FIELD]) else LEGACY_DERIVATION
     val label = text(node[LABEL_FIELD])
     val identifier = text(node[IDENTIFIER_FIELD])
     val password = text(node[PASSWORD_FIELD])
@@ -212,7 +214,7 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
         if (field !is Map<*, *> || field.keys != CUSTOM_FIELDS) throw VaultError(INVALID_CUSTOM_FIELD)
         CustomField(text(field[KEY_FIELD]), text(field[VALUE_FIELD]))
     }
-    return AccountNode(id, label, identifier, version, mode, validatedConfig(rawConfig), password, customFields, note)
+    return AccountNode(id, label, identifier, version, mode, validatedConfig(rawConfig), password, customFields, note, derivation)
 }
 
 private fun readTree(raw: Any?, title: String, seen: MutableSet<String>, migrate: Boolean, depth: Int = 0): TreeNode {
@@ -322,10 +324,13 @@ private fun TreeNode.toJsonObject(depth: Int = 0): Map<String, Any> = when (this
         mapOf(ID_FIELD to id, NAME_FIELD to name, TYPE_FIELD to type, CHILDREN_FIELD to children.map { it.toJsonObject(depth + 1) })
     }
     is NoteNode -> mapOf(ID_FIELD to id, NAME_FIELD to name, TYPE_FIELD to type, CONTENT_FIELD to content)
-    is AccountNode -> mapOf(
-        ID_FIELD to id, TYPE_FIELD to type, LABEL_FIELD to label, IDENTIFIER_FIELD to identifier,
-        VERSION_FIELD to version, MODE_FIELD to mode, CONFIG_FIELD to config,
-        CUSTOM_FIELDS_FIELD to customFields.map { mapOf(KEY_FIELD to it.key, VALUE_FIELD to it.value) },
-        PASSWORD_FIELD to password, NOTE_FIELD to note,
-    )
+    is AccountNode -> buildMap {
+        putAll(mapOf(
+            ID_FIELD to id, TYPE_FIELD to type, LABEL_FIELD to label, IDENTIFIER_FIELD to identifier,
+            VERSION_FIELD to version, MODE_FIELD to mode, CONFIG_FIELD to config,
+            CUSTOM_FIELDS_FIELD to customFields.map { mapOf(KEY_FIELD to it.key, VALUE_FIELD to it.value) },
+            PASSWORD_FIELD to password, NOTE_FIELD to note,
+        ))
+        if (derivation != LEGACY_DERIVATION) put(DERIVATION_FIELD, derivation)
+    }
 }

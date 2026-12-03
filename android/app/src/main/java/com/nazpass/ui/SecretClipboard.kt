@@ -64,25 +64,25 @@ internal class SecretClipboard(context: Context) {
         val owned = token ?: return
         expires = 0L
         try {
-            val description = manager.primaryClipDescription
-            if (description == null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) manager.clearPrimaryClip()
-            } else if (description.extras?.getString(OWNER) == owned) {
+            val description = manager.primaryClipDescription ?: return
+            if (description.extras?.getString(OWNER) == owned) {
                 val clipData = manager.primaryClip ?: return
-                if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX && clipData.description.extras?.getString(OWNER) == owned) {
-                    val text = clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text
-                    if (text != null && MessageDigest.isEqual(digest, digestOf(text.toString()))) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
-                        else manager.setPrimaryClip(ClipData.newPlainText("", ""))
-                    }
+                val text = if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
+                    clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text
+                } else null
+                if (clipData.description.extras?.getString(OWNER) == owned && text != null &&
+                    MessageDigest.isEqual(digest, digestOf(text.toString()))) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
+                    else manager.setPrimaryClip(ClipData.newPlainText("", ""))
+                    if (manager.primaryClipDescription?.extras?.getString(OWNER) == owned) return
                 }
             }
         } catch (_: SecurityException) {
-        } finally {
-            token = null
-            digest?.fill(ERASED_BYTE)
-            digest = null
+            return
         }
+        token = null
+        digest?.fill(ERASED_BYTE)
+        digest = null
     }
 
     private fun digestOf(text: String): ByteArray {

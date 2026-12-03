@@ -87,7 +87,7 @@ class Gate(QWidget):
             self, "Open Existing Vault", os.getcwd(), FILE_FILTER, options=PRIVATE_DIALOG,
         )
         if path:
-            self.set_path(os.path.abspath(path), creating=False)
+            self.set_path(os.path.realpath(path), creating=False)
 
     def choose_new(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -133,19 +133,26 @@ class Gate(QWidget):
                 self.banner.notify("Confirm replacement or choose a different filename.", "warning")
                 return
 
-            if replace and not confirm(
-                self, "Confirm file replacement",
-                f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{path}",
-            ):
-                return
+        if replace:
+            path = os.path.realpath(path)
+        try:
+            revision = engine.vault_revision(path) if replace else None
+        except engine.VaultError as exc:
+            self.banner.notify(str(exc), "error")
+            return
+        if replace and not confirm(
+            self, "Confirm file replacement",
+            f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{path}",
+        ):
+            return
 
         appkey = self.window.appkey
         appkey[:] = key.encode("utf-8")
 
         def open_file():
             if creating:
-                return create_vault(path, appkey, replace)
-            return engine.load_vault(path, appkey)
+                return create_vault(path, appkey, replace, expected_revision=revision, with_revision=True)
+            return engine.load_vault_revision(path, appkey)
 
         self.window.run(self, "Deriving vault key...", open_file,
-                        lambda vault: self.window.open_vault(path, vault))
+                        lambda result: self.window.open_vault(path, *result))

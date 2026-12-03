@@ -48,6 +48,43 @@ class VaultDocumentsTest {
         assertEquals(original, documents.read(document, key))
     }
 
+    @Test fun rejectsStaleRevisionsBeforeOpeningTheWriteStream() {
+        val document = documents.select(TestDocumentProvider.uri)
+        val key = TEST_KEY.toCharArray()
+        val original = emptyVault()
+        val revision = documents.write(document, key, original, true) {}
+        val external = original.copy(identifiers = listOf(TEST_LOGIN))
+        documents.write(document, key, external, false) {}
+        val modes = provider.writeModes.toList()
+
+        val failure = assertThrows(VaultError::class.java) {
+            documents.write(document, key, original, false, revision) {}
+        }
+        assertEquals(Ui.documentChanged, failure.message)
+        assertEquals(modes, provider.writeModes)
+        assertEquals(external, documents.read(document, key))
+    }
+
+    @Test fun restoresOriginalAfterSameLengthCorruption() {
+        val document = documents.select(TestDocumentProvider.uri)
+        val key = TEST_KEY.toCharArray()
+        val original = emptyVault()
+        val revision = documents.write(document, key, original, true) {}
+        val encrypted = provider.file.readBytes()
+        provider.writeModes.clear()
+        provider.afterNextWrite = {
+            val damaged = provider.file.readBytes()
+            damaged[0] = ' '.code.toByte()
+            provider.file.writeBytes(damaged)
+        }
+
+        val failure = assertThrows(VaultError::class.java) {
+            documents.write(document, key, original, false, revision) {}
+        }
+        assertEquals(Ui.documentContentMismatch, failure.message)
+        assertArrayEquals(encrypted, provider.file.readBytes())
+    }
+
     @Test
     @Config(shadows = [DocumentPermissionShadow::class])
     fun onlyRemembersDocumentsAfterTakingPersistentPermission() {

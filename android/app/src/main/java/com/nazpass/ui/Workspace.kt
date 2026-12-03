@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -63,7 +64,7 @@ internal class WorkspaceState {
 private enum class Operation { Folder, Note, Edit, Rename, Move, Delete }
 
 @Composable
-internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier) {
+internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier, requestLock: () -> Unit) {
     val nav = session.navigation
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight)) {
@@ -74,12 +75,12 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
                 }
             }
         }
-        key(nav.notepad) { Explorer(session, data, nav) }
+        key(nav.notepad) { Explorer(session, data, nav, requestLock) }
     }
 }
 
 @Composable
-private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState) {
+private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState, requestLock: () -> Unit) {
     val touch = LocalTouch.current
     val notes = nav.notepad
     val browser = if (notes) nav.notes else nav.accounts
@@ -119,9 +120,10 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             selected != null -> navigate()
             browser.query.isNotEmpty() -> browser.query = ""
             here.parents.isNotEmpty() -> navigate(here.parents.last().id)
+            else -> requestLock()
         }
     }
-    BackHandler(draft != null || selected != null || here.parents.isNotEmpty() || browser.query.isNotEmpty()) { if (touch()) back() }
+    BackHandler { if (touch()) back() }
     if (draft != null) {
         Editor(session, data, draft, ::back) {
             val entry = draft.entry()
@@ -134,51 +136,59 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     } else Box(Modifier.fillMaxSize()) {
         val wide = LocalConfiguration.current.screenWidthDp.dp >= tabletWidth
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            if (wide || selected == null) Pane(if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize(),
-                scroll = browser.scrollPositions.getOrPut(folder.id) { ScrollState(0) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Heading(folder.name) }
-                    if (here.parents.isNotEmpty()) {
-                        IconButton({ if (touch()) menuId = folder.id }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
-                    }
-                    CreateMenu(notes, here.parents.size < MAX_TREE_DEPTH, {
-                        if (notes) operate(Operation.Note) else if (session.commitNote()) nav.entry = EntryDraft(null, folder.id)
-                    }, { operate(Operation.Folder) })
-                }
-                if (here.parents.isNotEmpty()) {
-                    Text(here.path, style = MaterialTheme.typography.labelMedium)
-                    Action(Ui.up) { navigate(here.parents.last().id) }
-                }
-                if (!notes) Field(Ui.search, browser.query, { browser.query = it })
-                if (here.parents.size == MAX_TREE_DEPTH) Text(Ui.depth)
-                val searching = browser.query.isNotBlank()
-                if (searching) {
-                    val results = locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
-                    if (results.isEmpty()) EmptyState(Ui.noResults)
-                    results.forEach { item ->
-                        TreeRow(item.node, selected?.node?.id == item.node.id, item.path, session::copy, { menuId = it.id }) {
-                            navigate(item.parents.last().id, item.node.id)
+            if (wide || selected == null) key(folder.id) {
+                DestinationEntrance { entrance ->
+                    val size = if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()
+                    Pane(size.then(entrance), scroll = browser.scrollPositions.getOrPut(folder.id) { ScrollState(0) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Heading(folder.name) }
+                            if (here.parents.isNotEmpty()) {
+                                IconButton({ if (touch()) menuId = folder.id }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
+                            }
+                            CreateMenu(notes, here.parents.size < MAX_TREE_DEPTH, {
+                                if (notes) operate(Operation.Note) else if (session.commitNote()) nav.entry = EntryDraft(null, folder.id)
+                            }, { operate(Operation.Folder) })
                         }
-                    }
-                } else {
-                    if (folder.children.isEmpty()) EmptyState(if (notes) Ui.emptyNotes else Ui.emptyAccounts)
-                    FolderChildren(folder, browser, session::copy, { menuId = it.id }) { parent, node ->
-                        if (node is FolderNode) navigate(node.id) else navigate(parent.id, node.id)
+                        if (here.parents.isNotEmpty()) {
+                            Text(here.path, style = MaterialTheme.typography.labelMedium)
+                            Action(Ui.back) { navigate(here.parents.last().id) }
+                        }
+                        if (!notes) Field(Ui.search, browser.query, { browser.query = it })
+                        if (here.parents.size == MAX_TREE_DEPTH) Text(Ui.depth)
+                        val searching = browser.query.isNotBlank()
+                        if (searching) {
+                            val results = locations.filter { (it.node as? AccountNode)?.matches(browser.query) == true }
+                            if (results.isEmpty()) EmptyState(Ui.noResults)
+                            results.forEach { item ->
+                                key(item.node.id) {
+                                    TreeRow(item.node, selected?.node?.id == item.node.id, item.path, session::copy, { menuId = it.id }) {
+                                        navigate(item.parents.last().id, item.node.id)
+                                    }
+                                }
+                            }
+                        } else {
+                            if (folder.children.isEmpty()) EmptyState(if (notes) Ui.emptyNotes else Ui.emptyAccounts)
+                            FolderChildren(folder, browser, session::copy, { menuId = it.id }) { parent, node ->
+                                if (node is FolderNode) navigate(node.id) else navigate(parent.id, node.id)
+                            }
+                        }
                     }
                 }
             }
             if (wide || selected != null) key(selected?.node?.id) {
-                Pane(Modifier.weight(1f).fillMaxHeight().destinationEntrance()) {
-                    if (selected == null) EmptyState(Ui.selectItem) else {
-                        Action(Ui.back) { navigate() }
-                        Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
-                        ActionHeading(selected.node.title) { menuId = selected.node.id }
-                        when (val item = selected.node) {
-                            is NoteNode -> NoteEditor(nav, item)
-                            is AccountNode -> {
-                                AccountDetail(item, data.presets, session::copy)
+                DestinationEntrance { entrance ->
+                    Pane(Modifier.weight(1f).fillMaxHeight().then(entrance)) {
+                        if (selected == null) EmptyState(Ui.selectItem) else {
+                            Action(Ui.back) { navigate() }
+                            Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
+                            ActionHeading(selected.node.title) { menuId = selected.node.id }
+                            when (val item = selected.node) {
+                                is NoteNode -> NoteEditor(nav, item)
+                                is AccountNode -> {
+                                    AccountDetail(item, data.presets, session::copy)
+                                }
+                                is FolderNode -> Unit
                             }
-                            is FolderNode -> Unit
                         }
                     }
                 }
@@ -186,7 +196,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
         }
     }
     val menuItem = byId[menuId]
-    if (menuItem != null) Sheet(menuItem.node.title, { menuId = null }) {
+    if (menuItem != null) Sheet(menuItem.node.title, { menuId = null }, revealTitle = menuItem.node !is FolderNode) {
         ItemActionList(menuItem.node is AccountNode) { operation ->
             if (session.commitNote()) {
                 operationId = menuItem.node.id
@@ -219,7 +229,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
             op = null
         }
         Operation.Delete -> Sheet(Ui.deleteItem, { op = null }) {
-            Text(target.path)
+            RevealText(target.path, MaterialTheme.typography.bodyLarge)
             Primary(Ui.delete) {
                 update { it.remove(target.node.id) }
                 browser.selected = null
@@ -261,12 +271,12 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
 @Composable
 private fun NoteEditor(nav: WorkspaceState, note: NoteNode) {
     val draft = nav.noteDraft
-    RevealNoteField(draft?.text ?: note.content, { text ->
+    Field(Ui.noteText, draft?.text ?: note.content, { text ->
         if (nav.notepad && nav.notes.selected == note.id) {
             val current = nav.noteDraft ?: NoteDraft(note).also { nav.noteDraft = it }
             current.text = text
         }
-    })
+    }, multiline = true, revealOnOpen = true)
 }
 
 @Composable
@@ -293,7 +303,7 @@ private fun ItemActionList(account: Boolean, choose: (Operation) -> Unit) {
 private fun ActionHeading(title: String, actions: () -> Unit) {
     val touch = LocalTouch.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { Heading(title) }
+        Box(Modifier.weight(1f)) { RevealText(title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) }
         IconButton({ if (touch()) actions() }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
     }
 }
@@ -392,9 +402,9 @@ private fun TreeRow(node: TreeNode, selected: Boolean, path: String?, copy: (Str
             is AccountNode -> Icons.Outlined.Key
         }, null, tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f)) {
-            Text(node.title, style = MaterialTheme.typography.titleSmall)
+            RevealText(node.title, MaterialTheme.typography.titleSmall)
             val subtitle = path ?: (node as? AccountNode)?.identifier
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+            if (!subtitle.isNullOrEmpty()) RevealText(subtitle, MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (node is AccountNode) IconButton({ if (touch()) copy(node.password) }) { Icon(Icons.Outlined.ContentCopy, Ui.copy) }
@@ -436,17 +446,18 @@ private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (S
     if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
     Field(Ui.password, item.password, {}, secret = true, readOnly = true)
     Action(Ui.copy) { copy(item.password) }
-    item.customFields.forEach { DetailValue(it.key, it.value, copy) }
+    item.customFields.forEach { DetailValue(it.key, it.value, copy, revealLabel = true) }
     if (item.note.isNotEmpty()) DetailValue(Ui.accountNote, item.note, copy)
 }
 
 @Composable
-private fun DetailValue(label: String, value: String, copy: (String) -> Unit) {
+private fun DetailValue(label: String, value: String, copy: (String) -> Unit, revealLabel: Boolean = false) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
-            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            Text(value, style = MaterialTheme.typography.bodyLarge)
+            val labelStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (revealLabel) RevealText(label, labelStyle) else Text(label, style = labelStyle)
+            RevealText(value, MaterialTheme.typography.bodyLarge)
         }
         Action(Ui.copy) { copy(value) }
     }

@@ -3,8 +3,8 @@
 import uuid
 
 from .generator import (
-    DEFAULTS, DIGITS, LETTERS, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
-    _pattern_pools, _settings, _text, _version, estimate_entropy,
+    DEFAULTS, DERIVATION_FIELD, DIGITS, LEGACY_DERIVATION, LETTERS, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
+    _pattern_pools, _settings, _text, _version, derivation_format, estimate_entropy,
 )
 from .vault_crypto import VaultError
 from .wordlist import WORDS
@@ -84,8 +84,9 @@ def _matches_password(password, mode, c):
 def _validate_account(node):
     fields = {"type", "id", "label", "identifier", "version", "mode", "config",
               "custom_fields", "password", "note"}
-    if node.keys() != fields:
+    if node.keys() - {DERIVATION_FIELD} != fields:
         raise VaultError("Invalid account fields.")
+    derivation_format(node.get(DERIVATION_FIELD, LEGACY_DERIVATION))
     for name in ("label", "identifier", "password", "note"):
         _text(node[name])
     _version(node["version"])

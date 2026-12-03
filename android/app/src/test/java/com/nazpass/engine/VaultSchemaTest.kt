@@ -106,11 +106,12 @@ class VaultSchemaTest {
         assertVaultError("Invalid Notes root.") {
             validateVault(vault.copy(notes = vault.notes.copy(id = id)))
         }
-        for (invalid in listOf(id.uppercase(), id.replace("-4", "-5"), id.replace("-8", "-c"), id.dropLast(1))) {
+        validateVault(vaultWith(valid.copy(id = id.uppercase())))
+        for (invalid in listOf(id.replace("-4", "-5"), id.replace("-8", "-c"), id.dropLast(1))) {
             assertVaultError(INVALID_ITEM_ID) { validateVault(vaultWith(valid.copy(id = invalid))) }
         }
         assertVaultError(DUPLICATE_ITEM_ID) {
-            validateVault(vaultWith(valid, FolderNode(id, "Duplicate")))
+            validateVault(vaultWith(valid, FolderNode(id.uppercase(), "Duplicate")))
         }
         val sameIdOtherTree = vault.copy(notes = vault.notes.copy(children = listOf(NoteNode(id, NOTE_NAME, ""))))
         validateVault(sameIdOtherTree)

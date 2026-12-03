@@ -159,10 +159,19 @@ class GeneratorPanel(QWidget):
                 config[key] = widget.text()
         return mode, config
 
-    def load(self, mode, config):
+    def load(self, mode, config, *, reset_modes=False):
         self.loading = True
+        if reset_modes:
+            for other, defaults in engine.DEFAULTS.items():
+                if other != mode:
+                    self.set_controls(other, defaults)
         self.mode.setCurrentIndex(self.mode.findData(mode))
-        for key, value in (engine.DEFAULTS[mode] | config).items():
+        self.set_controls(mode, engine.DEFAULTS[mode] | config)
+        self.loading = False
+        self.refresh()
+
+    def set_controls(self, mode, config):
+        for key, value in config.items():
             widget = self.controls[mode][key]
             if isinstance(widget, QCheckBox):
                 widget.setChecked(value)
@@ -170,8 +179,6 @@ class GeneratorPanel(QWidget):
                 widget.setValue(value)
             else:
                 widget.setText(value)
-        self.loading = False
-        self.refresh()
 
     def fill_presets(self):
         self.preset.clear()

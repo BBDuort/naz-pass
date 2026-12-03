@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import tempfile
+from contextlib import contextmanager
+from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -15,6 +17,8 @@ AES_KEY_BYTES = 32
 SALT_BYTES = 16
 IV_BYTES = 12
 AUTH_TAG_BYTES = 16
+REVISION_CONFLICT = "The vault file changed on disk. Reopen it before saving."
+MISSING_REVISION = b""
 
 
 class VaultError(ValueError):
@@ -47,9 +51,23 @@ def _unique_object(pairs):
 
 
 def load_vault(path, appkey):
+    return load_vault_revision(path, appkey)[0]
+
+
+def vault_revision(path):
     try:
-        with open(path, "r", encoding="utf-8") as source:
-            envelope = json.load(source, object_pairs_hook=_unique_object)
+        return hashlib.sha256(Path(path).read_bytes()).digest()
+    except FileNotFoundError:
+        return MISSING_REVISION
+    except OSError:
+        raise VaultError("Could not read the selected file.") from None
+
+
+def load_vault_revision(path, appkey):
+    try:
+        with open(path, "rb") as source:
+            contents = source.read()
+        envelope = json.loads(contents.decode("utf-8"), object_pairs_hook=_unique_object)
         if not isinstance(envelope, dict) or set(envelope) != {"salt", "iv", "data"}:
             raise VaultError("Expected a vault with salt, iv and data fields.")
         salt, iv, data = (base64.b64decode(envelope[k], validate=True)
@@ -58,7 +76,7 @@ def load_vault(path, appkey):
             raise VaultError("Invalid vault salt, IV or ciphertext length.")
         plaintext = _cipher(appkey, salt).decrypt(iv, data, None)
         vault = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_unique_object)
-        return _validated(vault, migrate=True)
+        return _validated(vault, migrate=True), hashlib.sha256(contents).digest()
     except VaultError:
         raise
     except InvalidTag:
@@ -69,7 +87,25 @@ def load_vault(path, appkey):
         raise VaultError("Invalid or damaged vault file.") from None
 
 
-def save_vault(path, appkey, vault):
+@contextmanager
+def _commit_lock(path):
+    identity = os.path.normcase(os.path.realpath(path))
+    name = hashlib.sha256(os.fsencode(identity)).hexdigest()
+    lock_path = Path(tempfile.gettempdir(), f"nazpass-{name}.lock")
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save_vault(path, appkey, vault, *, expected_revision=None):
     temp_path = None
     try:
         _validated(vault)
@@ -78,15 +114,20 @@ def save_vault(path, appkey, vault):
         data = _cipher(appkey, salt).encrypt(iv, plaintext, None)
         envelope = {k: base64.b64encode(v).decode("ascii")
                     for k, v in (("salt", salt), ("iv", iv), ("data", data))}
-        directory = os.path.dirname(os.path.abspath(path))
-        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False,
-                                         encoding="ascii") as temp:
+        path = os.path.realpath(path)
+        directory = os.path.dirname(path)
+        contents = json.dumps(envelope, separators=(",", ":")).encode("ascii")
+        with tempfile.NamedTemporaryFile("wb", dir=directory, delete=False) as temp:
             temp_path = temp.name
-            json.dump(envelope, temp, separators=(",", ":"))
+            temp.write(contents)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_path, path)
-        temp_path = None
+        with _commit_lock(path):
+            if expected_revision is not None and vault_revision(path) != expected_revision:
+                raise VaultError(REVISION_CONFLICT)
+            os.replace(temp_path, path)
+            temp_path = None
+        return hashlib.sha256(contents).digest()
     except VaultError:
         raise
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
@@ -95,5 +136,5 @@ def save_vault(path, appkey, vault):
         if temp_path:
             try:
                 os.unlink(temp_path)
-            except FileNotFoundError:
+            except OSError:
                 pass

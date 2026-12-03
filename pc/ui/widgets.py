@@ -1,5 +1,7 @@
 """Shared controls, dialogs and desktop styling."""
 
+import re
+
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
@@ -150,17 +152,53 @@ class PrivateLineEdit(_PrivateClipboard, QLineEdit):
         self.insert("")
 
 
-class AccountNoteEdit(_PrivateClipboard, QPlainTextEdit):
-    def __init__(self, copy, *, readonly=False):
+PARAGRAPH_SEPARATOR = "\u2029"
+QT_PARAGRAPH = re.compile(r"\r\n|[\r\n\u2029]")
+BMP_MAX = 0xFFFF
+UTF16_UNIT_BYTES = 2
+UTF16_SUPPLEMENTARY_UNITS = 2
+
+
+class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
+    def __init__(self, copy):
         super().__init__(copy)
-        self.setAccessibleName("Account note")
-        self.setReadOnly(readonly)
-        self.setMaximumHeight(ACCOUNT_NOTE_MAX_HEIGHT)
-        if not readonly:
-            self.setPlaceholderText("Optional notes, Key 2 reminders, or recovery info...")
+        self._vault_text = ""
+        self._loading_text = False
+        self.document().contentsChange.connect(self._keep_original_text)
+
+    def setPlainText(self, value):
+        self._vault_text = value
+        self._loading_text = True
+        try:
+            super().setPlainText(value)
+        finally:
+            self._loading_text = False
+
+    def clear(self):
+        self.setPlainText("")
+
+    def vault_text(self):
+        return self._vault_text
+
+    def _keep_original_text(self, position, removed, added):
+        if self._loading_text:
+            return
+        original = self._vault_text
+        units = 0
+        start = end = 0
+        edit_end = position + removed
+        while end < len(original) and units < edit_end:
+            paragraph = QT_PARAGRAPH.match(original, end)
+            units += 1 if ord(original[end]) <= BMP_MAX else UTF16_SUPPLEMENTARY_UNITS
+            end = paragraph.end() if paragraph else end + 1
+            if units <= position:
+                start = end
+        raw = self.document().toRawText().encode("utf-16-le")
+        inserted = raw[position * UTF16_UNIT_BYTES:(position + added) * UTF16_UNIT_BYTES].decode("utf-16-le")
+        self._vault_text = original[:start] + inserted.replace(PARAGRAPH_SEPARATOR, "\n") + original[end:]
 
     def copyable_text(self):
-        return self.textCursor().selection().toPlainText()
+        return self.textCursor().selectedText().replace(PARAGRAPH_SEPARATOR, "\n")
 
     def delete_selection(self):
         self.textCursor().removeSelectedText()
@@ -171,6 +209,15 @@ class AccountNoteEdit(_PrivateClipboard, QPlainTextEdit):
     def isRedoAvailable(self):
         return self.document().isRedoAvailable()
 
+
+class AccountNoteEdit(PrivateNoteEdit):
+    def __init__(self, copy, *, readonly=False):
+        super().__init__(copy)
+        self.setAccessibleName("Account note")
+        self.setReadOnly(readonly)
+        self.setMaximumHeight(ACCOUNT_NOTE_MAX_HEIGHT)
+        if not readonly:
+            self.setPlaceholderText("Optional notes, Key 2 reminders, or recovery info...")
 
 class SecretField(QWidget):
     def __init__(self, *, readonly=False, copy=None):

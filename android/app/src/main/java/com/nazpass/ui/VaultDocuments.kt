@@ -5,9 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.AtomicFile
 import com.nazpass.engine.VaultCrypto
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
+import com.nazpass.engine.SHA_256
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
 import java.io.IOException
 import java.io.OutputStream
 
@@ -16,11 +23,15 @@ internal const val WRITE_MODE = "w"
 private const val STREAM_EOF = -1
 private const val BUFFER_START = 0
 private const val JSON_PADDING: Byte = 0x20
+private const val MIN_ENVELOPE_SIZE = 0
 
 internal data class Document(val uri: Uri, val name: String, val hasPersistentAccess: Boolean)
 
+internal data class OpenedVault(val data: VaultData, val revision: ByteArray, val recovered: Boolean = false)
+
 internal class VaultDocuments(context: Context) {
     private val resolver = context.contentResolver
+    private val recoveryDirectory = context.noBackupFilesDir
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     fun recent(): Document? {
@@ -51,9 +62,40 @@ internal class VaultDocuments(context: Context) {
 
     private fun input(uri: Uri) = resolver.openInputStream(uri) ?: throw IOException()
 
-    fun read(document: Document, key: CharArray, checkActive: () -> Unit = {}) = input(document.uri).use {
+    fun read(document: Document, key: CharArray, checkActive: () -> Unit = {}) =
+        readRevision(document, key, checkActive).data
+
+    fun readRevision(document: Document, key: CharArray, checkActive: () -> Unit): OpenedVault {
+        val contents = input(document.uri).use { it.readBytes() }
         checkActive()
-        VaultCrypto.loadVault(it, key, checkActive)
+        val revision = digest(contents)
+        val recovery = journal(document.uri)
+        val staged = readRecovery(recovery)
+        val verifiedContents = staged?.let { contents.contentEquals(it.original) || it.matchesReplacement(contents) } == true
+        try {
+            val data = VaultCrypto.loadVault(contents, key)
+            if (staged != null) recovery.delete()
+            return OpenedVault(data, revision)
+        } catch (failure: VaultError) {
+            if (staged == null || verifiedContents || staged.original.isEmpty() || !staged.looksInterrupted(contents)) throw failure
+            val data = VaultCrypto.loadVault(staged.original, key)
+            return OpenedVault(data, revision, recovered = true)
+        }
+    }
+
+    fun rotationNotice(document: Document?): String =
+        if (document != null && preferences.getString(ROTATION_URI, null) == document.uri.toString()) {
+            preferences.getString(ROTATION_NOTICE, null).orEmpty()
+        } else ""
+
+    fun recordRotation(document: Document, notice: String) {
+        preferences.edit().putString(ROTATION_URI, document.uri.toString()).putString(ROTATION_NOTICE, notice).commit()
+    }
+
+    fun clearRotationNotice(document: Document) {
+        if (rotationNotice(document).isNotEmpty()) {
+            preferences.edit().remove(ROTATION_URI).remove(ROTATION_NOTICE).apply()
+        }
     }
 
     private fun output(uri: Uri): DocumentOutput {
@@ -65,24 +107,52 @@ internal class VaultDocuments(context: Context) {
         return DocumentOutput(resolver.openOutputStream(uri, WRITE_MODE) ?: throw IOException(), true)
     }
 
-    fun write(document: Document, key: CharArray, data: VaultData, creating: Boolean, checkActive: () -> Unit) {
+    fun write(
+        document: Document,
+        key: CharArray,
+        data: VaultData,
+        creating: Boolean,
+        expectedRevision: ByteArray? = null,
+        beforeCommit: () -> Unit = {},
+        checkActive: () -> Unit,
+    ): ByteArray {
         checkActive()
         val encrypted = VaultCrypto.saveVault(key, data)
         checkActive()
-        val original = input(document.uri).use {
+        val contents = input(document.uri).use {
             if (creating) {
                 check(it.read() == STREAM_EOF) { Ui.chooseEmpty }
                 byteArrayOf()
             } else it.readBytes()
         }
+        if (expectedRevision != null && !digest(contents).contentEquals(expectedRevision)) throw VaultError(Ui.documentChanged)
+        val recovery = journal(document.uri)
+        val pending = readRecovery(recovery)
+        val original = if (pending != null && pending.looksInterrupted(contents) && !pending.matchesReplacement(contents)) {
+            pending.original
+        } else contents
         checkActive()
-        val destination = output(document.uri)
+        stage(recovery, PendingWrite(original, encrypted))
         try {
-            verifySize(document.uri, destination.write(encrypted, original.size))
+            val current = input(document.uri).use { it.readBytes() }
+            if (!current.contentEquals(contents)) throw VaultError(Ui.documentChanged)
+            checkActive()
+            beforeCommit()
+        } catch (failure: Exception) {
+            if (pending == null) recovery.delete() else stage(recovery, pending)
+            throw failure
+        }
+        try {
+            val revision = verify(document.uri, encrypted, output(document.uri).write(encrypted, contents.size))
+            recovery.delete()
+            return revision
         } catch (failure: Exception) {
             try {
-                val failedSize = if (original.isEmpty()) original.size else encrypted.size
-                verifySize(document.uri, output(document.uri).write(original, failedSize))
+                val actual = input(document.uri).use { it.readBytes() }
+                if (!actual.contentEquals(original)) {
+                    verify(document.uri, original, output(document.uri).write(original, actual.size))
+                }
+                recovery.delete()
             } catch (restoreFailure: Exception) {
                 failure.addSuppressed(restoreFailure)
                 throw VaultError(Ui.documentRestoreFailed).apply { initCause(failure) }
@@ -91,16 +161,50 @@ internal class VaultDocuments(context: Context) {
         }
     }
 
-    private fun verifySize(uri: Uri, expectedSize: Int) {
-        input(uri).use { source ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var remaining = expectedSize
-            while (remaining > BUFFER_START) {
-                val count = source.read(buffer, BUFFER_START, minOf(remaining, buffer.size))
-                if (count == STREAM_EOF) throw VaultError(Ui.documentSizeMismatch)
-                remaining -= count
+    private fun verify(uri: Uri, expected: ByteArray, expectedSize: Int): ByteArray {
+        val actual = input(uri).use { it.readBytes() }
+        if (actual.size != expectedSize) throw VaultError(Ui.documentSizeMismatch)
+        if (!actual.indices.all { actual[it] == expected.getOrElse(it) { JSON_PADDING } }) {
+            throw VaultError(Ui.documentContentMismatch)
+        }
+        return digest(actual)
+    }
+
+    private fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance(SHA_256).digest(bytes)
+
+    private fun journal(uri: Uri): AtomicFile {
+        val name = android.util.Base64.encodeToString(digest(uri.toString().encodeToByteArray()), RECOVERY_NAME_FLAGS)
+        return AtomicFile(File(recoveryDirectory, "vault-$name.pending"))
+    }
+
+    private fun stage(file: AtomicFile, pending: PendingWrite) {
+        val output = file.startWrite()
+        try {
+            val data = DataOutputStream(output)
+            data.writeInt(pending.original.size)
+            data.write(pending.original)
+            data.write(pending.replacement)
+            data.flush()
+            output.fd.sync()
+            file.finishWrite(output)
+        } catch (failure: Exception) {
+            file.failWrite(output)
+            throw failure
+        }
+    }
+
+    private fun readRecovery(file: AtomicFile): PendingWrite? {
+        return try {
+            file.openRead().use { stream ->
+                val data = DataInputStream(stream)
+                val size = data.readInt()
+                if (size < MIN_ENVELOPE_SIZE || size > stream.available()) throw IOException()
+                val original = ByteArray(size)
+                data.readFully(original)
+                PendingWrite(original, data.readBytes())
             }
-            if (source.read() != STREAM_EOF) throw VaultError(Ui.documentSizeMismatch)
+        } catch (_: FileNotFoundException) {
+            null
         }
     }
 
@@ -111,7 +215,21 @@ internal class VaultDocuments(context: Context) {
         private const val PREFERENCES = "recent_vault"
         private const val URI = "uri"
         private const val NAME = "display_name"
+        private const val ROTATION_URI = "rotation_uri"
+        private const val ROTATION_NOTICE = "rotation_notice"
+        private const val RECOVERY_NAME_FLAGS = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
     }
+}
+
+private class PendingWrite(val original: ByteArray, val replacement: ByteArray) {
+    fun matchesReplacement(actual: ByteArray): Boolean =
+        actual.size >= replacement.size && actual.indices.all { actual[it] == replacement.getOrElse(it) { JSON_PADDING } }
+
+    fun looksInterrupted(actual: ByteArray): Boolean =
+        actual.isEmpty() || actual.indices.all { index ->
+            actual[index] == replacement.getOrElse(index) { JSON_PADDING } ||
+                (index < original.size && actual[index] == original[index]) || actual[index] == BUFFER_START.toByte()
+        }
 }
 
 private class DocumentOutput(private val stream: OutputStream, private val mayRetainTail: Boolean) {

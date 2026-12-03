@@ -16,7 +16,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +45,7 @@ import com.nazpass.engine.nameHasText
 
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val MULTILINE_ROWS = 4
+private const val SINGLE_LINE_ROWS = 1
 
 private fun ClipEntry?.primaryText(): String? {
     val clipData = this?.clipData ?: return null
@@ -89,29 +94,78 @@ internal fun Modifier.trackTouch(touch: () -> Boolean) = pointerInput(touch) {
 }
 
 @Composable
-internal fun Field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false,
-                   multiline: Boolean = false, number: Boolean = false, readOnly: Boolean = false) {
-    var visible by remember { mutableStateOf(false) }
+internal fun Field(
+    label: String,
+    value: String,
+    change: (String) -> Unit,
+    secret: Boolean = false,
+    multiline: Boolean = false,
+    number: Boolean = false,
+    readOnly: Boolean = false,
+    revealOnOpen: Boolean = false,
+) {
     val touch = LocalTouch.current
-    OutlinedTextField(value, { if (touch()) change(it) }, Modifier.fillMaxWidth().semantics { contentDescription = label }, label = { Text(label) },
-        shape = MaterialTheme.shapes.small,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-        ),
-        readOnly = readOnly, singleLine = !multiline, minLines = if (multiline) MULTILINE_ROWS else 1,
-        visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (secret) ({
-            IconButton({ if (touch()) visible = !visible }, Modifier.padding(end = tight)) {
-                Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    if (visible) Ui.hide else Ui.show)
-            }
-        }) else null,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
-            secret -> KeyboardType.Password
-            number -> KeyboardType.Number
-            else -> KeyboardType.Text
-        }))
+    val colors = MaterialTheme.colorScheme
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceContainerLowest,
+        unfocusedContainerColor = colors.surfaceContainerLowest,
+    )
+    val options = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
+        secret -> KeyboardType.Password
+        number -> KeyboardType.Number
+        else -> KeyboardType.Text
+    })
+    val modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
+    val minLines = if (multiline) MULTILINE_ROWS else SINGLE_LINE_ROWS
+    if (!secret && !revealOnOpen) {
+        OutlinedTextField(value, { if (touch()) change(it) }, modifier, label = { Text(label) },
+            shape = MaterialTheme.shapes.small, colors = fieldColors,
+            readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options)
+        return
+    }
+
+    var visible by remember { mutableStateOf(false) }
+    var interrupted by remember { mutableStateOf(false) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val interaction = remember { MutableInteractionSource() }
+    val transformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None
+    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
+    val showReveal = if (secret) visible else revealOnOpen
+    val elapsed = rememberRevealElapsed(showReveal && !interrupted, value.isNotEmpty())
+    BasicTextField(value, {
+        if (touch()) {
+            interrupted = true
+            change(it)
+        }
+    }, modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth, minHeight = OutlinedTextFieldDefaults.MinHeight)
+        .onFocusChanged { if (it.isFocused && !readOnly) interrupted = true },
+        readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
+        textStyle = style, keyboardOptions = options, interactionSource = interaction,
+        onTextLayout = { layout = it }, cursorBrush = SolidColor(colors.primary),
+        decorationBox = { inner ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value, { Box(Modifier.revealText(value, style, elapsed, { layout }, showReveal && !interrupted)) { inner() } },
+                enabled = true, singleLine = !multiline, visualTransformation = transformation,
+                interactionSource = interaction, label = { Text(label) }, colors = fieldColors,
+                trailingIcon = if (secret) ({
+                    IconButton({
+                        if (touch()) {
+                            interrupted = false
+                            visible = !visible
+                        }
+                    }, Modifier.padding(end = tight)) {
+                        Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            if (visible) Ui.hide else Ui.show)
+                    }
+                }) else null,
+                container = {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = true, isError = false, interactionSource = interaction,
+                        colors = fieldColors, shape = MaterialTheme.shapes.small,
+                    )
+                },
+            )
+        })
 }
 
 @Composable
@@ -180,7 +234,7 @@ internal fun SectionTab(label: String, selected: Boolean, modifier: Modifier, se
 }
 
 @Composable
-internal fun Choice(label: String, value: String, options: List<String>, choose: (Int) -> Unit) {
+internal fun Choice(label: String, value: String, options: List<String>, revealOptions: Boolean = false, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
     Column(verticalArrangement = Arrangement.spacedBy(tight)) {
@@ -194,7 +248,9 @@ internal fun Choice(label: String, value: String, options: List<String>, choose:
             }
             DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
                 options.forEachIndexed { index, item ->
-                    DropdownMenuItem({ Text(item) }, {
+                    DropdownMenuItem({
+                        if (revealOptions) RevealText(item, MaterialTheme.typography.labelLarge) else Text(item)
+                    }, {
                         if (touch()) {
                             expanded = false
                             choose(index)
@@ -207,7 +263,7 @@ internal fun Choice(label: String, value: String, options: List<String>, choose:
 }
 
 @Composable
-internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun Sheet(title: String, cancel: () -> Unit, revealTitle: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val touch = LocalTouch.current
     val dismiss = { if (touch()) cancel() }
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
@@ -216,7 +272,8 @@ internal fun Sheet(title: String, cancel: () -> Unit, content: @Composable Colum
                 contentAlignment = Alignment.Center) {
                 Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
                 Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
-                    Heading(title)
+                    if (revealTitle) RevealText(title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+                    else Heading(title)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     content()
                     Action(Ui.cancel, act = cancel)
@@ -232,7 +289,7 @@ internal fun NameSheet(title: String, initial: String = "", valid: (String) -> B
     var value by remember { mutableStateOf(initial) }
     val name = value.trim()
     Sheet(title, cancel) {
-        Field(Ui.name, value, { value = it })
+        Field(Ui.name, value, { value = it }, revealOnOpen = initial.isNotEmpty())
         Primary(title, nameHasText(name) && valid(name)) { accept(name) }
     }
 }

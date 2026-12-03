@@ -2,13 +2,13 @@
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QInputDialog, QMenu, QPlainTextEdit, QSplitter, QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QMenu, QSplitter, QVBoxLayout, QWidget,
 )
 
 from . import engine
 from .theme import TOKENS
 from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_depth
-from .widgets import add_button, confirm, size_explorer_splitter
+from .widgets import PrivateNoteEdit, add_button, confirm, size_explorer_splitter
 
 
 NOTEPAD_SPLITTER_SIZES = (300, 520)
@@ -18,7 +18,7 @@ class Notepad(QSplitter):
     changed = pyqtSignal()
     warning = pyqtSignal(str)
 
-    def __init__(self, root):
+    def __init__(self, root, copy):
         super().__init__(Qt.Orientation.Horizontal)
         self.setChildrenCollapsible(False)
 
@@ -42,7 +42,7 @@ class Notepad(QSplitter):
         layout.addWidget(self.tree, 1)
         self.addWidget(explorer)
 
-        self.editor = QPlainTextEdit()
+        self.editor = PrivateNoteEdit(copy)
         self.editor.setAccessibleName("Note content")
         self.editor.setPlaceholderText("Select or create a note")
         self.editor.setUndoRedoEnabled(False)
@@ -89,7 +89,7 @@ class Notepad(QSplitter):
         item = self.tree.currentItem()
         if item is not None and not self.editor.isReadOnly():
             node = self.tree.node_for(item)
-            content = self.editor.document().toRawText().replace("\u2029", "\n")
+            content = self.editor.vault_text()
             if content != node["content"]:
                 node["content"] = content
                 self.changed.emit()

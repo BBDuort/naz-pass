@@ -3,6 +3,7 @@ package com.nazpass.engine
 import java.io.File
 import java.security.MessageDigest
 import java.util.HexFormat
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -189,6 +190,19 @@ class EngineVectorsTest {
             START_WITH_LETTER_KEY to true, EXCLUDE_CHARS_KEY to UPPER.drop(1),
         )
         assertEquals("A281", generateSecret(SAMPLE_GENERATOR_KEY, SAMPLE_LABEL, SAMPLE_IDENTIFIER, INITIAL_VERSION, PASSWORD, config))
+    }
+
+    @Test
+    fun framedRecipeSeparatesFieldsAndMatchesTheDesktop() {
+        val label = "Café|鍵"
+        val identifier = "用户-💌@example.test"
+        val legacy = generateSecret(SAMPLE_GENERATOR_KEY, label, identifier, INITIAL_VERSION, PASSWORD)
+        val legacyCollision = generateSecret(SAMPLE_GENERATOR_KEY, "Café", "鍵|" + identifier, INITIAL_VERSION, PASSWORD)
+        assertEquals(legacy, legacyCollision)
+        val framed = generateSecret(SAMPLE_GENERATOR_KEY, label, identifier, INITIAL_VERSION, PASSWORD, derivation = FRAMED_DERIVATION)
+        val separate = generateSecret(SAMPLE_GENERATOR_KEY, "Café", "鍵|" + identifier, INITIAL_VERSION, PASSWORD, derivation = FRAMED_DERIVATION)
+        assertEquals("L7ZRRyHG-jLkBYyF", framed)
+        assertNotEquals(framed, separate)
     }
 
     private fun generate(input: JsonObject, useCharArray: Boolean = false): String {

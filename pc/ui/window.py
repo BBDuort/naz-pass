@@ -155,8 +155,8 @@ class VaultWindow(QWidget):
             self.close_pending = False
             self.close()
 
-    def open_vault(self, path, vault):
-        self.workspace = Workspace(self, path, vault)
+    def open_vault(self, path, vault, revision=None):
+        self.workspace = Workspace(self, path, vault, revision)
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.setWindowTitle(f"{APP_NAME} — {os.path.basename(path)}")

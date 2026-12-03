@@ -28,6 +28,7 @@ class AccountEditor(QWidget):
     def __init__(self, copy, run, vault):
         super().__init__()
         self.run_task = run
+        self.copy = copy
         self.identifiers = vault["identifiers"]
         self.loading = True
         self.baseline = None
@@ -143,7 +144,7 @@ class AccountEditor(QWidget):
             self.changed.emit()
 
     def snapshot(self):
-        return self.params(), self.custom_fields(), self.password.entry.text(), self.note.toPlainText()
+        return self.params(), self.custom_fields(), self.password.entry.text(), self.note.vault_text()
 
     def remembered_key(self):
         return self.key2.entry.text() if self.remember.isChecked() else ""
@@ -164,7 +165,9 @@ class AccountEditor(QWidget):
         self.fields.insertRow(row)
         cells = ((key, "e.g. Website, Recovery Email"), (value, "e.g. https://..."))
         for column, (text, example) in enumerate(cells):
-            entry = make_line_edit(text, placeholder=example)
+            entry = PrivateLineEdit(self.copy)
+            entry.setText(text)
+            entry.setPlaceholderText(example)
             label = FIELD_HEADERS[column]
             entry.setAccessibleName(f"Field {row + 1} {label}")
             self.fields.setCellWidget(row, column, entry)
@@ -201,13 +204,17 @@ class AccountEditor(QWidget):
         self.label.setText(account["label"] if account else "")
         self.refresh_identifiers(account["identifier"] if account else "")
         self.load_version(account["version"] if account else self.version.minimum())
-        self.generator.load(account["mode"] if account else "password", account["config"] if account else {})
+        self.generator.load(account["mode"] if account else "password", account["config"] if account else {},
+                            reset_modes=True)
         fields = account["custom_fields"] if account else []
         self.fields.setRowCount(0)
         for field in fields:
             self.insert_field(field["key"], field["value"])
         if account:
             self.password.entry.setText(account["password"])
+        self.stored_derivation = account.get(engine.DERIVATION_FIELD, engine.LEGACY_DERIVATION) if account else engine.FRAMED_DERIVATION
+        self.stored_version = account["version"] if account else None
+        self.output_derivation = self.stored_derivation
         self.generated_for = self.params() if account is not None else None
         self.baseline = self.snapshot()
         self.loading = False
@@ -254,15 +261,17 @@ class AccountEditor(QWidget):
     def generate(self):
         params = self.params()
         key2 = self.key2.entry.text()
+        derivation = self.stored_derivation if params["version"] == self.stored_version else engine.FRAMED_DERIVATION
 
         def generated(password):
+            self.output_derivation = derivation
             self.fresh_preview = True
             self.generated_for = params
             self.password.entry.setText(password)
             self.message.emit("Password generated. Use Save Entry to keep it.", "success")
 
         self.run_task("Generating password...",
-                      lambda: engine.generate_secret(key2, **params), generated)
+                      lambda: engine.generate_secret(key2, **params, derivation=derivation), generated)
 
     def save_entry(self):
         params = self.params()
@@ -271,7 +280,9 @@ class AccountEditor(QWidget):
             self.message.emit("Generate a password for the current settings first.", "warning")
             return
         self.entry_ready.emit({
-            **params, "custom_fields": self.custom_fields(), "password": password, "note": self.note.toPlainText(),
+            **params, **({engine.DERIVATION_FIELD: self.output_derivation}
+                         if self.output_derivation != engine.LEGACY_DERIVATION else {}),
+            "custom_fields": self.custom_fields(), "password": password, "note": self.note.vault_text(),
         })
 
     def dispose(self):

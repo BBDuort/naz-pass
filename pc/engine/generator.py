@@ -26,6 +26,10 @@ BITS_PER_BYTE = 8
 FINGERPRINT_LENGTH = 4
 PASSPHRASE_SUFFIX_DIGITS = 2
 PASSPHRASE_SUFFIX_RANGE = len(DIGITS) ** PASSPHRASE_SUFFIX_DIGITS
+DERIVATION_FIELD = "derivation"
+LEGACY_DERIVATION = 1
+FRAMED_DERIVATION = 2
+DERIVATION_DOMAIN = b"NazPass recipe v2\0"
 
 
 def _integer(value, minimum, maximum, label):
@@ -178,7 +182,20 @@ def fingerprint(key2):
     return hashlib.sha256(key2.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
 
 
-def generate_secret(key2, label, identifier, version, mode, config):
+def derivation_format(value):
+    if type(value) is not int or value not in (LEGACY_DERIVATION, FRAMED_DERIVATION):
+        raise VaultError("Unknown password derivation format.")
+    return value
+
+
+def _recipe_salt(label, identifier, version, derivation):
+    if derivation_format(derivation) == LEGACY_DERIVATION:
+        return f"{label}|{identifier}|v{version}".encode("utf-8")
+    fields = (label.encode("utf-8"), identifier.encode("utf-8"), str(version).encode("ascii"))
+    return DERIVATION_DOMAIN + b"".join(str(len(field)).encode("ascii") + b":" + field for field in fields)
+
+
+def generate_secret(key2, label, identifier, version, mode, config, *, derivation=LEGACY_DERIVATION):
     if not isinstance(key2, str) or not key2:
         raise VaultError("Enter Key 2 to generate a password.")
     _text(label)
@@ -200,7 +217,7 @@ def generate_secret(key2, label, identifier, version, mode, config):
         required = c["length"]
     blocks = (required + PBKDF2_BLOCK_BYTES - 1) // PBKDF2_BLOCK_BYTES
     dklen = max(MIN_STREAM_BYTES, blocks * PBKDF2_BLOCK_BYTES)
-    salt = f"{label}|{identifier}|v{version}".encode("utf-8")
+    salt = _recipe_salt(label, identifier, version, derivation)
     stream = iter(hashlib.pbkdf2_hmac("sha256", key2.encode("utf-8"), salt, PBKDF2_ITERATIONS, dklen))
     if mode == "password":
         return _password(c, pools, alphabet, stream)

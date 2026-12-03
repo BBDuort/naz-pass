@@ -24,7 +24,7 @@ import org.robolectric.shadows.ShadowClipboardManager
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
 class SecretClipboardTest {
-    @Test fun expiryClearsTheClipAndForgetsOwnershipWhenTheDescriptionIsHidden() {
+    @Test fun expiryRetriesWhenTheDescriptionBecomesAvailable() {
         val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
         val manager = clipboard.manager
         val shadow = Shadow.extract<BackgroundClipboardShadow>(manager)
@@ -36,10 +36,17 @@ class SecretClipboardTest {
 
         assertNull(manager.primaryClipDescription)
         assertEquals(EXPIRED, clipboard.seconds)
-        assertFalse(manager.hasPrimaryClip())
-        manager.setPrimaryClip(ClipData.newPlainText(OTHER_CLIP_OWNER, TEST_SECRET))
-        clipboard.clear()
         shadow.descriptionVisible = true
+        assertNotNull(manager.primaryClipDescription)
+        clipboard.refresh()
+        assertFalse(manager.hasPrimaryClip())
+
+        clipboard.copy(TEST_SECRET)
+        shadow.descriptionVisible = false
+        clipboard.clear()
+        manager.setPrimaryClip(ClipData.newPlainText(OTHER_CLIP_OWNER, TEST_SECRET))
+        shadow.descriptionVisible = true
+        clipboard.refresh()
         assertEquals(OTHER_CLIP_OWNER, manager.primaryClipDescription!!.label)
     }
 

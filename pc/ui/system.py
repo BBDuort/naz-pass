@@ -106,17 +106,17 @@ def check_vault_path(path):
         raise engine.VaultError("Choose a file inside the folder.")
 
 
-def create_vault(path, key, replace):
+def create_vault(path, key, replace, *, expected_revision=None, with_revision=False):
     vault = engine.empty_vault()
     if replace:
-        engine.save_vault(path, key, vault)
-        return vault
+        revision = engine.save_vault(path, key, vault, expected_revision=expected_revision)
+        return (vault, revision) if with_revision else vault
 
     # Publish the encrypted vault without overwriting a file created in the meantime.
     try:
         with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
             staged = os.path.join(directory, "vault")
-            engine.save_vault(staged, key, vault)
+            revision = engine.save_vault(staged, key, vault)
             if os.name == "nt":
                 os.rename(staged, path)
             else:
@@ -125,7 +125,7 @@ def create_vault(path, key, replace):
         raise engine.VaultError("A file appeared at this path. Review it and submit again.") from None
     except OSError:
         raise engine.VaultError("Could not create the vault. Check the folder permissions.") from None
-    return vault
+    return (vault, revision) if with_revision else vault
 
 
 class VaultWorker(QObject):

@@ -16,20 +16,22 @@ import com.nazpass.engine.estimateEntropy
 @Composable
 internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
     val numericInputs = remember(draft, draft.settingsRevision) { mutableStateMapOf<String, String>() }
-    Column(Modifier.fillMaxSize().destinationEntrance(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.widthIn(max = formWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
-            Action(Ui.back, act = back)
-            SectionTab(Ui.details, !draft.rules, Modifier.weight(1f)) { draft.rules = false }
-            SectionTab(Ui.rules, draft.rules, Modifier.weight(1f)) { draft.rules = true }
-        }
-        key(draft.rules) {
-            Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth()) {
-                if (draft.rules) Generator(session, data, draft, numericInputs) else Details(session, data, draft)
+    DestinationEntrance { entrance ->
+        Column(Modifier.fillMaxSize().then(entrance), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
+            Row(Modifier.widthIn(max = formWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
+                Action(Ui.back, act = back)
+                SectionTab(Ui.details, !draft.rules, Modifier.weight(1f)) { draft.rules = false }
+                SectionTab(Ui.rules, draft.rules, Modifier.weight(1f)) { draft.rules = true }
             }
-        }
-        Surface(Modifier.widthIn(max = formWidth), shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
-            Box(Modifier.fillMaxWidth().padding(gap)) {
-                Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
+            key(draft.rules) {
+                Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth()) {
+                    if (draft.rules) Generator(session, data, draft, numericInputs) else Details(session, data, draft)
+                }
+            }
+            Surface(Modifier.widthIn(max = formWidth), shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+                Box(Modifier.fillMaxWidth().padding(gap)) {
+                    Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
+                }
             }
         }
     }
@@ -47,9 +49,9 @@ private fun EditorGroup(content: @Composable ColumnScope.() -> Unit) {
 private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
     val recipe = draft.recipe
     Heading(if (draft.original == null) Ui.newEntry else Ui.edit)
-    Field(Ui.label, recipe.label, { draft.recipe = recipe.copy(label = it) })
-    Field(Ui.login, recipe.login, { draft.recipe = recipe.copy(login = it) })
-    if (data.identifiers.isNotEmpty()) Choice(Ui.logins, Ui.logins, data.identifiers) {
+    Field(Ui.label, recipe.label, { draft.recipe = recipe.copy(label = it) }, revealOnOpen = true)
+    Field(Ui.login, recipe.login, { draft.recipe = recipe.copy(login = it) }, revealOnOpen = true)
+    if (data.identifiers.isNotEmpty()) Choice(Ui.logins, Ui.logins, data.identifiers, revealOptions = true) {
         draft.recipe = recipe.copy(login = data.identifiers[it])
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -65,14 +67,14 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
         Text(Ui.version + " " + draft.versionText)
         Action(Ui.changeVersion) { draft.keepLegacy = false; draft.version(versionRange.last.toString()) }
     } else Field(Ui.version, draft.versionText, draft::version, number = true)
-    Field(Ui.accountNote, draft.note, { draft.note = it }, multiline = true)
+    Field(Ui.accountNote, draft.note, { draft.note = it }, multiline = true, revealOnOpen = true)
     draft.fields.forEachIndexed { index, field ->
         fun change(value: CustomField) {
             draft.fields = draft.fields.toMutableList().apply { set(index, value) }
         }
         EditorGroup {
-            Field(Ui.fieldName, field.key, { change(field.copy(key = it)) })
-            Field(Ui.fieldValue, field.value, { change(field.copy(value = it)) })
+            Field(Ui.fieldName, field.key, { change(field.copy(key = it)) }, revealOnOpen = true)
+            Field(Ui.fieldValue, field.value, { change(field.copy(value = it)) }, revealOnOpen = true)
             Action(Ui.removeField) { draft.fields = draft.fields.filterIndexed { position, _ -> position != index } }
         }
     }
@@ -143,8 +145,9 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
     HorizontalDivider()
     Primary(Ui.generate, validSettings && draft.versionValid && session.generatorText().isNotEmpty()) {
         val revision = session.keyRevision
-        session.generate(recipe) { secret ->
-            if (draft.recipe == recipe && session.keyRevision == revision) draft.generated(secret)
+        val derivation = draft.generationDerivation
+        session.generate(recipe, derivation) { secret ->
+            if (draft.recipe == recipe && session.keyRevision == revision) draft.generated(secret, derivation)
         }
     }
     if (draft.password.isNotEmpty()) {
