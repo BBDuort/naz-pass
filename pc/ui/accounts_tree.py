@@ -232,7 +232,12 @@ class AccountsTree(QGroupBox):
 
     def after_move(self, node_id):
         self.rebuild(node_id)
-        self.workspace.refresh_detail()
+        node = self.tree.nodes.get(node_id)
+        target = node if node is not None and node["type"] == "account" else None
+        if self.workspace.panes.currentWidget() is not self.workspace.editor:
+            self.workspace.load_form(target)
+        else:
+            self.workspace.selected = target
         self.workspace.mark_dirty()
 
     def delete(self):

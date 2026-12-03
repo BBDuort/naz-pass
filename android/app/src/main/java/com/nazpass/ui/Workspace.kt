@@ -309,6 +309,8 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                     items.add(newIndex, items.removeAt(items.indexOf(current.node)))
                     root.replace(currentParent.copy(children = items))
                 }) {
+                    if (target.node is FolderNode) browser.transition(browser.folder)
+                    else browser.transition(parent.id, target.node.id)
                     op = null
                 }
             }

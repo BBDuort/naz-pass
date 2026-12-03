@@ -195,6 +195,7 @@ class GeneratorPanel(QWidget):
             self.load(*self.preset.itemData(index))
         else:
             self.remove.setEnabled(False)
+            self.refresh()
 
     def save_preset(self):
         mode, config = self.settings()

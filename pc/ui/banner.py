@@ -84,6 +84,7 @@ class NotificationBanner(QFrame):
             self.animation.setCurrentTime(CLIPBOARD_TIMEOUT_MS - milliseconds)
             self.clear_button.setVisible(milliseconds > 0)
             if milliseconds == 0:
+                self.animation.stop()
                 self.progress.setValue(0)
                 self.hide_countdown.start(TOKENS["expiry_hold_ms"])
         self.sync_visibility()

@@ -922,6 +922,49 @@ class NazPassUiTest {
         assertEquals(held.id, session.navigation.entry!!.original!!.id)
     }
 
+    @Test @Config(qualifiers = "w960dp-h900dp") fun reorderingAnAccountSelectsTheMovedAccountOnTablet() {
+        val first = AccountNode(newId(), "First account", "", versionRange.first, PIN, emptyMap(), PIN_SECRET)
+        val moved = first.copy(id = newId(), label = "Moved account")
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(first, moved))))
+        click(first.label)
+        button(moved.label).performTouchInput { longClick() }
+        click(Ui.move)
+        click(Ui.earlier)
+        assertEquals(listOf(moved.id, first.id), session.vault!!.accounts.children.map { it.id })
+        assertEquals(moved.id, session.navigation.accounts.selected)
+    }
+
+    @Test fun invalidVersionShowsTheAllowedRangeOnDetails() {
+        val account = AccountNode(newId(), MAIL, LOGIN, versionRange.first, PIN, emptyMap(), PIN_SECRET)
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
+        click(MAIL)
+        click(Ui.edit)
+        val error = ui.onNodeWithText(Ui.numericRange(Ui.version, versionRange))
+        val save = ui.onNodeWithText(Ui.saveEntry)
+        save.assertIsEnabled()
+
+        type(Ui.version, versionRange.last.inc().toString())
+        error.assertIsDisplayed()
+        save.assertIsNotEnabled()
+
+        type(Ui.version, versionRange.first.toString())
+        error.assertDoesNotExist()
+        save.assertIsEnabled()
+    }
+
+    @Test fun blankIdentifierCannotBeAddedToSavedLogins() {
+        open()
+        click(Ui.newEntry)
+        type(Ui.login, " \t ")
+        ui.onNodeWithText(Ui.addLogin).assertIsNotEnabled()
+        assertTrue(session.vault!!.identifiers.isEmpty())
+        type(Ui.login, LOGIN)
+        click(Ui.addLogin)
+        assertEquals(listOf(LOGIN), session.vault!!.identifiers)
+    }
+
     @Test fun copyingSelectedNoteTextUsesTheSensitiveClipboard() {
         open()
         click(Ui.notes)

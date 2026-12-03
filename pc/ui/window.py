@@ -12,7 +12,7 @@ from .system import VaultWorker, windows_clipboard
 from .theme import TOKENS, apply_theme
 from .transitions import FadeStack, ThemeTransition
 from .widgets import (
-    APP_NAME, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS,
+    APP_TITLE, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS,
     MILLISECONDS_PER_MINUTE, add_button,
 )
 from .workspace import Workspace
@@ -26,7 +26,7 @@ THEME_TOGGLE_MIN_WIDTH = 112
 class VaultWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(APP_TITLE)
         self.setObjectName("vaultWindow")
         self.dark = True
         apply_theme(self, self.dark)
@@ -160,7 +160,7 @@ class VaultWindow(QWidget):
         self.workspace = Workspace(self, path, vault, revision)
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
-        self.setWindowTitle(f"{APP_NAME} — {os.path.basename(path)}")
+        self.setWindowTitle(f"{APP_TITLE} — {os.path.basename(path)}")
         self.gate.reset()
         self.gate.banner.countdown(None)
         if self.clipboard_timer.isActive():
@@ -210,7 +210,7 @@ class VaultWindow(QWidget):
         self.wipe_key()
         self.gate.reset()
         self.stack.setCurrentWidget(self.gate)
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(APP_TITLE)
         if self.workspace is not None:
             workspace, self.workspace = self.workspace, None
             workspace.dispose()

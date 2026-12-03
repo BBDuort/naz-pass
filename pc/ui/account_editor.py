@@ -291,7 +291,7 @@ class AccountEditor(QWidget):
     def change_identifier(self, adding):
         identifier = self.identifier.currentText()
         identifiers = self.identifiers
-        if adding and identifier and identifier not in identifiers:
+        if adding and identifier.strip() and identifier not in identifiers:
             identifiers.append(identifier)
         elif not adding and identifier in identifiers:
             identifiers.remove(identifier)

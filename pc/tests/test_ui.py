@@ -192,6 +192,9 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(editor.version.isVisible())
         self.assertEqual(editor.params()["version"], engine.LIMITS["version"][1])
         self.assertEqual(w.indicator.text(), "Entry draft")
+        editor.identifier.setEditText(" \t ")
+        self.click_editor_button("Add")
+        self.assertEqual(w.vault["identifiers"], [])
         editor.identifier.setEditText("new alias")
         self.click_editor_button("Add")
         self.assertEqual(w.vault["identifiers"], ["new alias"])
@@ -206,6 +209,21 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(editor.params()["version"], 1001)
         self.assertEqual(editor.identifier.currentText(), "alias")
         self.assertFalse(editor.draft())
+
+    def test_custom_preset_selection_restores_the_matching_preset(self):
+        panel = self.w.editor.generator
+        standard = panel.preset.findText("Standard (16)")
+        panel.preset.setCurrentIndex(standard)
+        panel.preset.activated.emit(standard)
+        settings = panel.settings()
+
+        custom = panel.preset.findText("Custom settings")
+        panel.preset.setCurrentIndex(custom)
+        panel.preset.activated.emit(custom)
+
+        self.assertEqual(panel.preset.currentText(), "Standard (16)")
+        self.assertEqual(panel.settings(), settings)
+        self.assertFalse(panel.remove.isEnabled())
 
     def test_new_draft_keeps_its_folder_when_search_clears_the_selection(self):
         w = self.w
@@ -532,6 +550,8 @@ class DesktopTests(unittest.TestCase):
         banner.clear()
         self.assertTrue(banner.isVisible())
         banner.countdown(0)
+        self.assertEqual(banner.animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(banner.progress.value(), banner.progress.minimum())
         QTest.qWait(TOKENS["expiry_hold_ms"] + 100)
         self.assertFalse(banner.isVisible())
         self.w.explorer.tree.setCurrentItem(self.w.explorer.tree.items[self.entry["id"]])
@@ -650,10 +670,11 @@ class DesktopTests(unittest.TestCase):
         group_id = self.group["id"]
         self.assertTrue(explorer.tree.dragEnabled())
         self.assertEqual(explorer.tree.items[group_id].text(0), "Gaming · 0 items")
-        explorer.tree.setCurrentItem(explorer.tree.items[source_id])
         self.assertTrue(explorer.tree.move_item(explorer.tree.items[source_id], explorer.tree.items[group_id]))
         self.assertIs(self.group["children"][0], self.entry)
         self.assertEqual(explorer.tree.items[group_id].text(0), "Gaming · 1 item")
+        self.assertIs(w.selected, self.entry)
+        self.assertIs(w.panes.currentWidget(), w.detail)
         self.assertEqual(w.detail.path.value, "Accounts / Gaming")
         self.assertIsNotNone(explorer.tree.itemWidget(explorer.tree.items[source_id], 1))
         self.assertFalse(explorer.tree.move_item(explorer.tree.items[group_id], explorer.tree.items[source_id]))

@@ -61,7 +61,7 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
         draft.recipe = recipe.copy(login = data.identifiers[it])
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-        Action(Ui.addLogin, recipe.login.isNotEmpty() && recipe.login !in data.identifiers) {
+        Action(Ui.addLogin, recipe.login.isNotBlank() && recipe.login !in data.identifiers) {
             session.edit { it.copy(identifiers = it.identifiers + recipe.login) }
         }
         Action(Ui.removeLogin, recipe.login in data.identifiers) {
@@ -72,7 +72,10 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
     if (draft.keepLegacy) {
         Text(Ui.version + " " + draft.versionText)
         Action(Ui.changeVersion) { draft.keepLegacy = false; draft.version(versionRange.last.toString()) }
-    } else Field(Ui.version, draft.versionText, draft::version, number = true)
+    } else {
+        Field(Ui.version, draft.versionText, draft::version, number = true)
+        draft.versionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
     Field(Ui.accountNote, draft.note, { draft.note = it }, multiline = true, revealOnOpen = true)
     draft.fields.forEachIndexed { index, field ->
         fun change(value: CustomField) {

@@ -13,8 +13,9 @@ android {
         applicationId = "com.nazpass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "3.0.0"
+        versionCode = 10
+        versionName = "3.1.0"
+        manifestPlaceholders["appLabel"] = "NazPass v$versionName"
     }
 
     compileOptions {
@@ -25,6 +26,8 @@ android {
     buildFeatures {
         compose = true
     }
+
+    packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
 
     val vectorsFile = rootProject.layout.projectDirectory.file("../spec/vectors.json")
     val roundTripScript = rootProject.layout.projectDirectory.file("../spec/round_trip.py")

@@ -30,6 +30,7 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
     val legacyVersion = initial.version.toString().toBigInteger() > versionRange.last.toBigInteger()
     var keepLegacy by mutableStateOf(legacyVersion)
     val versionValid get() = keepLegacy || versionText.toIntOrNull()?.let { it in versionRange } == true
+    val versionError get() = if (versionValid) null else Ui.numericRange(Ui.version, versionRange)
     var note by mutableStateOf(original?.note.orEmpty())
     var fields by mutableStateOf(original?.customFields.orEmpty())
     var password by mutableStateOf(original?.password.orEmpty())

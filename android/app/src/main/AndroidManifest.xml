@@ -4,7 +4,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:label="NazPass v2">
+        android:label="${appLabel}">
         <activity
             android:name=".MainActivity"
             android:theme="@android:style/Theme.Material.NoActionBar"
