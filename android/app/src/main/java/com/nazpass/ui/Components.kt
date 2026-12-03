@@ -103,6 +103,8 @@ internal fun Field(
     number: Boolean = false,
     readOnly: Boolean = false,
     revealOnOpen: Boolean = false,
+    enabled: Boolean = true,
+    fieldModifier: Modifier = Modifier,
 ) {
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
@@ -115,12 +117,12 @@ internal fun Field(
         number -> KeyboardType.Number
         else -> KeyboardType.Text
     })
-    val modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
+    val modifier = fieldModifier.fillMaxWidth().semantics { contentDescription = label }
     val minLines = if (multiline) MULTILINE_ROWS else SINGLE_LINE_ROWS
     if (!secret && !revealOnOpen) {
         OutlinedTextField(value, { if (touch()) change(it) }, modifier, label = { Text(label) },
             shape = MaterialTheme.shapes.small, colors = fieldColors,
-            readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options)
+            enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options)
         return
     }
 
@@ -139,13 +141,13 @@ internal fun Field(
         }
     }, modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth, minHeight = OutlinedTextFieldDefaults.MinHeight)
         .onFocusChanged { if (it.isFocused && !readOnly) interrupted = true },
-        readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
+        enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
         textStyle = style, keyboardOptions = options, interactionSource = interaction,
         onTextLayout = { layout = it }, cursorBrush = SolidColor(colors.primary),
         decorationBox = { inner ->
             OutlinedTextFieldDefaults.DecorationBox(
                 value, { Box(Modifier.revealText(value, style, elapsed, { layout }, showReveal && !interrupted)) { inner() } },
-                enabled = true, singleLine = !multiline, visualTransformation = transformation,
+                enabled = enabled, singleLine = !multiline, visualTransformation = transformation,
                 interactionSource = interaction, label = { Text(label) }, colors = fieldColors,
                 trailingIcon = if (secret) ({
                     IconButton({
@@ -153,14 +155,14 @@ internal fun Field(
                             interrupted = false
                             visible = !visible
                         }
-                    }, Modifier.padding(end = tight)) {
+                    }, Modifier.padding(end = tight), enabled = enabled) {
                         Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                             if (visible) Ui.hide else Ui.show)
                     }
                 }) else null,
                 container = {
                     OutlinedTextFieldDefaults.Container(
-                        enabled = true, isError = false, interactionSource = interaction,
+                        enabled = enabled, isError = false, interactionSource = interaction,
                         colors = fieldColors, shape = MaterialTheme.shapes.small,
                     )
                 },

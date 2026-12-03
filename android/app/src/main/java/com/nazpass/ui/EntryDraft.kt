@@ -2,16 +2,24 @@ package com.nazpass.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nazpass.engine.*
 
 internal val versionRange = LIMITS.getValue(VERSION_KEY)
+private val poolMinimumRange = LIMITS.getValue(MIN_POOL_LIMIT)
+private val poolForMinimum = POOLS.keys.associateBy(::minimumKey)
 
 internal fun settingsFor(mode: String, config: Map<String, Any>) =
     (DEFAULTS.getValue(mode) + config).mapValues { (_, value) -> if (value is Number) value.toInt() else value }
 
 internal data class Recipe(val label: String, val login: String, val version: Number, val mode: String, val config: Map<String, Any>)
+
+private fun Recipe.withActiveMinimums(): Recipe {
+    val inactive = poolForMinimum.filterValues { config[it] == false }.keys
+    return if (inactive.isEmpty()) this else copy(config = config - inactive)
+}
 
 internal fun AccountNode.toRecipe(): Recipe = Recipe(label, identifier, version, mode, settingsFor(mode, config))
 
@@ -33,19 +41,49 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
     private var outputDerivation by mutableIntStateOf(original?.derivation ?: FRAMED_DERIVATION)
     val generationDerivation get() = if (original != null && recipe.version == initial.version) original.derivation else FRAMED_DERIVATION
     private val modeSettings = mutableMapOf<String, Map<String, Any>>()
+    private val numericInputs = mutableStateMapOf<String, String>()
     var rules by mutableStateOf(false)
     var presetChoice by mutableStateOf<String?>(null)
-    var settingsRevision by mutableIntStateOf(0)
-        private set
-    val canSave get() = versionValid && password.isNotEmpty() && generatedFor == recipe
+    val numericError: String? get() = DEFAULTS.getValue(recipe.mode).keys.firstNotNullOfOrNull { name ->
+        if (!settingEnabled(name)) return@firstNotNullOfOrNull null
+        val input = numericInputs[name] ?: return@firstNotNullOfOrNull null
+        val label = settingLabels.getValue(name)
+        val number = input.toIntOrNull()
+        when {
+            number == null -> Ui.invalidNumericInput(label)
+            name in poolForMinimum && number !in poolMinimumRange -> Ui.numericRange(label, poolMinimumRange)
+            else -> null
+        }
+    }
+    val canSave get() = versionValid && numericError == null && password.isNotEmpty() &&
+        generatedFor?.withActiveMinimums() == recipe.withActiveMinimums()
     val changed get() = recipe != initial || versionText != initial.version.toString() ||
-        note != original?.note.orEmpty() || fields != original?.customFields.orEmpty() || password != original?.password.orEmpty() || outputDerivation != (original?.derivation ?: FRAMED_DERIVATION)
+        note != original?.note.orEmpty() || fields != original?.customFields.orEmpty() ||
+        password != original?.password.orEmpty() || outputDerivation != (original?.derivation ?: FRAMED_DERIVATION) ||
+        numericError != null
 
     fun use(mode: String, config: Map<String, Any> = modeSettings[mode] ?: DEFAULTS.getValue(mode)) {
         modeSettings[recipe.mode] = recipe.config
         recipe = recipe.copy(mode = mode, config = settingsFor(mode, config))
         presetChoice = null
-        settingsRevision++
+        numericInputs.clear()
+    }
+
+    fun settingEnabled(name: String): Boolean = name in recipe.config &&
+        (poolForMinimum[name]?.let { recipe.config[it] == true } ?: true)
+
+    fun numberText(name: String) = numericInputs[name] ?: recipe.config.getValue(name).toString()
+
+    fun editNumber(name: String, input: String) {
+        if (!settingEnabled(name)) return
+        numericInputs[name] = input
+        val value = input.toIntOrNull() ?: return
+        if (name !in poolForMinimum || value in poolMinimumRange) changeSetting(name, value)
+    }
+
+    fun changeSetting(name: String, value: Any) {
+        recipe = recipe.copy(config = recipe.config + (name to value))
+        if (value == false && name in POOLS) numericInputs.remove(minimumKey(name))
     }
 
     fun version(value: String) {

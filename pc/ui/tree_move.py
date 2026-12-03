@@ -57,10 +57,18 @@ class MoveTree(QTreeWidget):
         self.nodes[key] = node
         item.setData(0, ROLE, key)
         configure_item(item, node)
+        if node["type"] == "folder":
+            self.refresh_folder(item)
         pixmap = QStyle.StandardPixmap
         icon = pixmap.SP_DirIcon if node["type"] == "folder" else pixmap.SP_FileIcon
         item.setIcon(0, self.style().standardIcon(icon))
         return item
+
+    def refresh_folder(self, item):
+        node = self.node_for(item)
+        count = len(node["children"])
+        units = "item" if count == 1 else "items"
+        item.setText(0, f"{node['name']} · {count} {units}")
 
     def node_for(self, item):
         return self.nodes[item.data(0, ROLE)]

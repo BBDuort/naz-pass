@@ -158,7 +158,7 @@ class Workspace(QWidget):
         item = self.explorer.tree.items.get(self.selected["id"])
         if item is None:
             return
-        path = [parent.text(0) for parent in item_ancestors(item)]
+        path = [self.explorer.tree.node_for(parent)["name"] for parent in item_ancestors(item)]
         name = self.editor.generator.preset_name(self.selected["mode"], self.selected["config"])
         self.detail.show_account(self.selected, reversed(path), name)
 

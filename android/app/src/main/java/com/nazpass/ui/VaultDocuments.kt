@@ -34,6 +34,8 @@ internal class VaultDocuments(context: Context) {
     private val recoveryDirectory = context.noBackupFilesDir
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
+    fun hasRecent() = preferences.contains(URI)
+
     fun recent(): Document? {
         val uri = preferences.getString(URI, null)?.let(Uri::parse) ?: return null
         if (resolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission && it.isWritePermission }) return null
@@ -43,6 +45,18 @@ internal class VaultDocuments(context: Context) {
     fun remember(document: Document) {
         if (!document.hasPersistentAccess) return
         preferences.edit().putString(URI, document.uri.toString()).putString(NAME, document.name).apply()
+    }
+
+    fun forgetRecent(): Uri? {
+        val uri = preferences.getString(URI, null)?.let(Uri::parse)
+        preferences.edit().remove(URI).remove(NAME).apply()
+        if (uri != null) {
+            try {
+                resolver.releasePersistableUriPermission(uri, GRANTS)
+            } catch (_: SecurityException) {
+            }
+        }
+        return uri
     }
 
     fun select(uri: Uri): Document {
@@ -83,18 +97,25 @@ internal class VaultDocuments(context: Context) {
         }
     }
 
-    fun rotationNotice(document: Document?): String =
-        if (document != null && preferences.getString(ROTATION_URI, null) == document.uri.toString()) {
-            preferences.getString(ROTATION_NOTICE, null).orEmpty()
-        } else ""
+    fun rotationNotice(document: Document?): SessionNotice? {
+        if (document == null || preferences.getString(ROTATION_URI, null) != document.uri.toString()) return null
+        val message = preferences.getString(ROTATION_NOTICE, null) ?: return null
+        val severity = NoticeSeverity.entries.firstOrNull { it.name == preferences.getString(ROTATION_SEVERITY, null) }
+            ?: when (message) {
+                Ui.lockedRotated, Ui.timedOutRotated -> NoticeSeverity.Success
+                else -> NoticeSeverity.Error
+            }
+        return SessionNotice(message, severity)
+    }
 
-    fun recordRotation(document: Document, notice: String) {
-        preferences.edit().putString(ROTATION_URI, document.uri.toString()).putString(ROTATION_NOTICE, notice).commit()
+    fun recordRotation(document: Document, notice: SessionNotice) {
+        preferences.edit().putString(ROTATION_URI, document.uri.toString()).putString(ROTATION_NOTICE, notice.message)
+            .putString(ROTATION_SEVERITY, notice.severity.name).commit()
     }
 
     fun clearRotationNotice(document: Document) {
-        if (rotationNotice(document).isNotEmpty()) {
-            preferences.edit().remove(ROTATION_URI).remove(ROTATION_NOTICE).apply()
+        if (rotationNotice(document) != null) {
+            preferences.edit().remove(ROTATION_URI).remove(ROTATION_NOTICE).remove(ROTATION_SEVERITY).apply()
         }
     }
 
@@ -217,6 +238,7 @@ internal class VaultDocuments(context: Context) {
         private const val NAME = "display_name"
         private const val ROTATION_URI = "rotation_uri"
         private const val ROTATION_NOTICE = "rotation_notice"
+        private const val ROTATION_SEVERITY = "rotation_severity"
         private const val RECOVERY_NAME_FLAGS = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
     }
 }

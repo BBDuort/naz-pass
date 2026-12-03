@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigInteger
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -49,6 +50,64 @@ class VaultCryptoTest {
     }
 
     @Test
+    fun loadsAndReencryptsVaultsFromBothPlatformsWithWorkingKey2() {
+        val fixture = vectors["recipe_vault_round_trip"].jsonObject()
+        val key1 = fixture["key1"] as String
+        val expected = fixture["decrypted_vault"].jsonObject()
+        val envelopes = fixture["envelopes"].jsonObject()
+        assertEquals(setOf("pc", "android"), envelopes.keys)
+        for ((platform, raw) in envelopes) {
+            val envelope = raw.jsonObject()
+            val original = jsonBytes(envelope)
+            assertEquals(platform, expected, VaultJson.parse(decryptIndependently(envelope, key1)))
+            val vault = VaultCrypto.loadVault(original, key1)
+            assertEquals(platform, expected, vault.toJsonObject())
+            assertVaultError(INCORRECT_VAULT_KEY) { VaultCrypto.loadVault(original, vault.savedKey2) }
+            val accounts = vault.accounts.children.filterIsInstance<AccountNode>()
+            assertEquals(DEFAULTS.keys, accounts.map { it.mode }.toSet())
+            for (account in accounts) {
+                assertEquals(FRAMED_DERIVATION, account.derivation)
+                assertEquals(account.password, generateSecret(vault.savedKey2, account.label, account.identifier, account.version,
+                    account.mode, account.config, account.derivation))
+            }
+            val saved = VaultCrypto.saveVault(key1, vault)
+            assertFalse(original.contentEquals(saved))
+            val replacement = VaultJson.parse(saved).jsonObject()
+            assertEquals(setOf(SALT_FIELD, IV_FIELD, DATA_FIELD), replacement.keys)
+            val plaintext = decryptIndependently(replacement, key1)
+            assertArrayEquals(jsonBytes(vault.toJsonObject()), plaintext)
+            assertEquals(platform, expected, VaultJson.parse(plaintext))
+            assertEquals(vault, VaultCrypto.loadVault(saved, key1))
+        }
+    }
+
+    @Test
+    fun migratesAndResavesSharedEncryptedLegacyVaults() {
+        val cases = (vectors["schema_migrations"] as List<*>).map { it.jsonObject() }
+        assertEquals(setOf("flat_vault", "key2_hint"), cases.map { it[NAME_FIELD] }.toSet())
+        for (case in cases) {
+            val key1 = case["key1"] as String
+            val source = directory.newFile(case[NAME_FIELD] as String)
+            val original = jsonBytes(case["envelope"])
+            source.writeBytes(original)
+            val migrated = VaultCrypto.loadVault(source, key1)
+            assertArrayEquals(original, source.readBytes())
+            val expected = readVault(case["decrypted_vault"])
+            val normalized = if (case["imported_note"] == true) {
+                val note = migrated.notes.children.single() as NoteNode
+                assertEquals(4, UUID.fromString(note.id).version())
+                val expectedId = expected.notes.children.single().id
+                migrated.copy(notes = migrated.notes.copy(children = listOf(note.copy(id = expectedId))))
+            } else migrated
+            assertEquals(case[NAME_FIELD].toString(), expected, normalized)
+            VaultCrypto.saveVault(source, key1, migrated)
+            assertEquals(migrated, VaultCrypto.loadVault(source, key1))
+            val replacement = VaultJson.parse(source.readBytes()).jsonObject()
+            assertEquals(migrated.toJsonObject(), VaultJson.parse(decryptIndependently(replacement, key1)))
+        }
+    }
+
+    @Test
     fun rejectsWrongKeysAndTamperedCiphertextOrTag() {
         val incorrect = INCORRECT_VAULT_KEY
         assertVaultError(incorrect) { VaultCrypto.loadVault(jsonBytes(envelope), "wrong key") }
@@ -83,6 +142,7 @@ class VaultCryptoTest {
         for (invalid in listOf("!!!!", "AA", "AAAA====", "AA= ", "AA-_", "0é==", null, 1)) {
             assertVaultError(invalidFile) { VaultCrypto.loadVault(jsonBytes(envelope + (SALT_FIELD to invalid)), key) }
         }
+        assertVaultError(invalidFile) { VaultCrypto.loadVault(jsonBytes(envelope + (IV_FIELD to "${envelope[IV_FIELD]}====")), key) }
         for ((field, size) in listOf(SALT_FIELD to 15, SALT_FIELD to 17, IV_FIELD to 11, IV_FIELD to 13, DATA_FIELD to 15)) {
             val changed = envelope + (field to encoder.encodeToString(ByteArray(size)))
             assertVaultError(invalidLength) { VaultCrypto.loadVault(jsonBytes(changed), key) }

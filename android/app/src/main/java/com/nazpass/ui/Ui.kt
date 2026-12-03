@@ -1,6 +1,9 @@
 package com.nazpass.ui
 
+import android.icu.lang.UCharacter
 import com.nazpass.engine.*
+
+internal fun String.caseFold() = UCharacter.foldCase(this, UCharacter.FOLD_CASE_DEFAULT)
 
 internal val modes = mapOf(PASSWORD to "Password", PATTERN to "Pattern", PHRASE to "Passphrase", PIN to "PIN")
 internal val builtins = listOf(
@@ -35,6 +38,8 @@ internal object Ui {
     const val unlock = "Unlock vault"
     const val createVault = "Create vault"
     const val noFile = "No vault selected"
+    const val forgetRecent = "Clear recent vault"
+    const val recentCleared = "Remembered vault selection cleared."
     const val master = "Vault master key (Key 1)"
     const val confirmKey = "Confirm master key"
     const val currentKey = "Current master key"
@@ -93,7 +98,6 @@ internal object Ui {
     const val discardChanges = "Discard unsaved changes?"
     const val deleteItem = "Delete this item and its contents?"
     const val search = "Search accounts"
-    const val empty = "This folder is empty."
     const val noResults = "No matching accounts."
     const val selectItem = "Select an item to view its details."
     const val noteText = "Note content"
@@ -125,6 +129,8 @@ internal object Ui {
     const val hide = "Hide"
     const val patternHint = "U uppercase · l lowercase · d digit · S symbol"
     const val settings = "Generator settings"
+    const val lengthAndPools = "Length & pools"
+    const val symbolsAndExclusions = "Symbols & exclusions"
     const val pathSeparator = " / "
     fun expires(seconds: Int) = "Clipboard clears in ${seconds}s"
     fun fingerprint(value: String) = "Fingerprint  $value"
@@ -139,4 +145,5 @@ internal object Ui {
     fun estimatedBits(bits: Double) = "≈ %.1f bits".format(bits)
     fun poolSummary(pools: List<String>) = pools.joinToString(" · ") { poolLabels[it] ?: it }.ifEmpty { "No character pools" }
     fun invalidNumericInput(label: String) = "Enter a valid integer for $label."
+    fun numericRange(label: String, range: IntRange) = "$label must be between ${range.first} and ${range.last}."
 }

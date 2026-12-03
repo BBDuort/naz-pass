@@ -1,11 +1,13 @@
 """Regression checks for portable derivation and desktop vault migration."""
 
 import base64
+from copy import deepcopy
 import hashlib
 import json
 import math
 import tempfile
 import unittest
+from uuid import UUID
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +16,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pc import engine
 from pc.engine import generator, vault_crypto, vault_schema
 from pc.engine.wordlist import WORDS
+
+
+VECTORS = json.loads((Path(__file__).resolve().parents[2] / "spec" / "vectors.json").read_text(encoding="utf-8"))
 
 
 def generate(mode, config):
@@ -45,26 +50,43 @@ class GeneratorTests(unittest.TestCase):
         self.assertNotEqual(derive("Café", "鍵|" + login, engine.FRAMED_DERIVATION), "L7ZRRyHG-jLkBYyF")
 
     def test_wordlist(self):
-        self.assertEqual(len(WORDS), 256)
+        expected = VECTORS["wordlist"]
+        self.assertEqual(len(WORDS), expected["count"])
         self.assertEqual(len(set(WORDS)), 256)
+        self.assertEqual(hashlib.sha256("\n".join(WORDS).encode()).hexdigest(), expected["sha256"])
+        for index, word in expected["samples"].items():
+            self.assertEqual(WORDS[int(index)], word)
         for word in WORDS:
             self.assertRegex(word, r"^[a-z]{4,7}$")
 
     def test_vectors(self):
-        rules = dict.fromkeys(engine.POOLS, True)
-        self.assertEqual(engine.generate_password("sample key 2", "fb", "a@gmail.com", 1, 16, rules),
-                         "4QHus+U8aY^nJ-lG")
-        vectors = [
-            ("password", {}, "4QHus+U8aY^nJ-lG"),
-            ("password", {"min_upper": 0, "min_digits": 4, "start_with_letter": True,
-                          "exclude_lookalikes": True}, "h%mx76468aCv&MoX"),
-            ("pattern", {}, "Hack-0441-=lhx"),
-            ("passphrase", {}, "Drum-Index-Bead-Film70"),
-            ("pin", {"no_repeats": True}, "131693"),
-        ]
-        for mode, config, expected in vectors:
-            with self.subTest(mode=mode, config=config):
-                self.assertEqual(generate(mode, config), expected)
+        covered = set()
+        for case in VECTORS["generator_vectors"]:
+            inputs = case["input"]
+            with self.subTest(case=case["name"]):
+                covered.add((inputs["mode"], inputs.get("derivation", engine.LEGACY_DERIVATION)))
+                self.assertEqual(engine.generate_secret(**inputs), case["expected_secret"])
+                bits, summary = engine.estimate_entropy(inputs["mode"], inputs["config"])
+                self.assertAlmostEqual(bits, case["expected_entropy"]["bits"], delta=1e-12)
+                self.assertEqual(summary, case["expected_entropy"]["summary"])
+                if "legacy_generate_password_input" in case:
+                    self.assertEqual(engine.generate_password(**case["legacy_generate_password_input"]),
+                                     case["expected_secret"])
+        self.assertEqual(covered, {(mode, derivation) for mode in engine.DEFAULTS
+                                   for derivation in (engine.LEGACY_DERIVATION, engine.FRAMED_DERIVATION)})
+
+    def test_shared_fingerprints_and_validation(self):
+        for case in VECTORS["fingerprints"]:
+            self.assertEqual(engine.fingerprint(case["key2"]), case["expected_fingerprint"])
+        for case in VECTORS["validation_errors"]:
+            with self.subTest(case=case["name"]):
+                with self.assertRaises(engine.VaultError) as error:
+                    engine.generate_secret(**case["input"])
+                self.assertEqual(str(error.exception), case["expected_generate_error"])
+                inputs = case["input"]
+                with self.assertRaises(engine.VaultError) as error:
+                    engine.estimate_entropy(inputs["mode"], inputs["config"])
+                self.assertEqual(str(error.exception), case["expected_entropy_error"])
 
     def test_entropy(self):
         cases = [
@@ -117,6 +139,91 @@ class GeneratorTests(unittest.TestCase):
             "password": shortest + longest + shortest + "04", "custom_fields": [], "note": "",
         })
         engine.validate_vault(vault)
+
+
+class SharedVaultTests(unittest.TestCase):
+    @staticmethod
+    def read_plaintext(envelope, key1):
+        salt, iv, data = (base64.b64decode(envelope[name], validate=True) for name in ("salt", "iv", "data"))
+        key = hashlib.pbkdf2_hmac("sha256", key1.encode(), salt, 600_000, 32)
+        return AESGCM(key).decrypt(iv, data, None)
+
+    def test_desktop_and_android_envelopes_and_saved_key2(self):
+        previous = VECTORS["vault_round_trip"]
+        fixture = VECTORS["recipe_vault_round_trip"]
+        self.assertEqual(set(fixture["envelopes"]), {"pc", "android"})
+        cases = {"previous_pc": (previous, previous["envelope"])} | {
+            platform: (fixture, envelope) for platform, envelope in fixture["envelopes"].items()
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault.json")
+            for platform, (case, envelope) in cases.items():
+                with self.subTest(platform=platform):
+                    key1, expected = case["key1"], case["decrypted_vault"]
+                    path.write_bytes(json.dumps(envelope, separators=(",", ":")).encode())
+                    self.assertEqual(json.loads(self.read_plaintext(envelope, key1)), expected)
+                    vault, revision = engine.load_vault_revision(path, key1)
+                    self.assertEqual(vault, expected)
+                    if case is fixture:
+                        key2 = vault["saved_key2"]
+                        with self.assertRaisesRegex(engine.VaultError, "Incorrect vault key"):
+                            engine.load_vault(path, key2)
+                        for entry in vault["accounts"]["children"]:
+                            secret = engine.generate_secret(
+                                key2, entry["label"], entry["identifier"], entry["version"],
+                                entry["mode"], entry["config"], derivation=entry["derivation"],
+                            )
+                            self.assertEqual(secret, entry["password"])
+                    engine.save_vault(path, key1, vault, expected_revision=revision)
+                    replacement = json.loads(path.read_bytes())
+                    self.assertNotEqual(replacement, envelope)
+                    self.assertEqual(set(replacement), {"salt", "iv", "data"})
+                    self.assertEqual(self.read_plaintext(replacement, key1),
+                                     json.dumps(vault, ensure_ascii=False, separators=(",", ":")).encode())
+                    self.assertEqual(engine.load_vault(path, key1), expected)
+
+    def test_shared_encrypted_migrations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault.json")
+            for case in VECTORS["schema_migrations"]:
+                with self.subTest(case=case["name"]):
+                    original = json.dumps(case["envelope"]).encode()
+                    path.write_bytes(original)
+                    key1 = case["key1"]
+                    migrated = engine.load_vault(path, key1)
+                    self.assertEqual(path.read_bytes(), original)
+                    expected = deepcopy(case["decrypted_vault"])
+                    if case.get("imported_note"):
+                        note_id = migrated["notes"]["children"][0]["id"]
+                        self.assertEqual(UUID(note_id).version, 4)
+                        expected["notes"]["children"][0]["id"] = note_id
+                    self.assertEqual(migrated, expected)
+                    engine.save_vault(path, key1, migrated)
+                    self.assertEqual(engine.load_vault(path, key1), expected)
+                    self.assertEqual(json.loads(self.read_plaintext(json.loads(path.read_bytes()), key1)), expected)
+
+    def test_rejects_duplicate_fields_and_invalid_envelope_encoding(self):
+        case = VECTORS["vault_round_trip"]
+        envelope = case["envelope"]
+        salt = base64.b64decode(envelope["salt"])
+        iv = base64.b64decode(envelope["iv"])
+        key = hashlib.pbkdf2_hmac("sha256", case["key1"].encode(), salt, 600_000, 32)
+        duplicate_payload = br'{"identifiers":[],"accounts":{"id":"root","\u0069d":"root"}}'
+        ciphertext = base64.b64encode(AESGCM(key).encrypt(iv, duplicate_payload, None)).decode()
+        invalid = {
+            "duplicate envelope": json.dumps(envelope).replace("{", r'{"sa\u006ct":"unused",', 1),
+            "duplicate payload": json.dumps(envelope | {"data": ciphertext}),
+            "extra padding": json.dumps(envelope | {"iv": envelope["iv"] + "===="}),
+            "non-JSON number": json.dumps(envelope | {"iv": float("nan")}),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault.json")
+            for name, contents in invalid.items():
+                with self.subTest(name=name):
+                    path.write_text(contents, encoding="utf-8")
+                    message = "Duplicate JSON field" if name.startswith("duplicate") else "Invalid or damaged vault file"
+                    with self.assertRaisesRegex(engine.VaultError, message):
+                        engine.load_vault(path, case["key1"])
 
 
 class MigrationTests(unittest.TestCase):

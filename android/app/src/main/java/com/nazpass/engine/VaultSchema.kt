@@ -72,6 +72,8 @@ data class FolderNode(override val id: String, val name: String, val children: L
     override val type = FOLDER_TYPE
 }
 
+sealed interface LeafNode : TreeNode
+
 data class AccountNode(
     override val id: String,
     val label: String,
@@ -83,11 +85,11 @@ data class AccountNode(
     val customFields: List<CustomField> = emptyList(),
     val note: String = "",
     val derivation: Int = LEGACY_DERIVATION,
-) : TreeNode {
+) : LeafNode {
     override val type = ACCOUNT_TYPE
 }
 
-data class NoteNode(override val id: String, val name: String, val content: String) : TreeNode {
+data class NoteNode(override val id: String, val name: String, val content: String) : LeafNode {
     override val type = NOTE_TYPE
 }
 

@@ -63,7 +63,7 @@ class FolderBrowserTest {
         val folder = FolderNode("folder", "Travel", listOf(note))
         val empty = emptyVault()
         val data = empty.copy(notes = empty.notes.copy(children = listOf(folder)))
-        ui.setContent { VaultTheme { Workspace(session, data, Modifier) {} } }
+        ui.setContent { VaultTheme { Workspace(session, data, Modifier, {}, {}) } }
         ui.onNodeWithText(Ui.notes).performClick()
         ui.onNodeWithText(note.name).assertDoesNotExist()
         ui.onNodeWithContentDescription(Ui.folderDisclosure(folder.name, false)).performClick()

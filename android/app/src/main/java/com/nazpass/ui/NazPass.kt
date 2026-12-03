@@ -5,15 +5,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -38,25 +44,15 @@ internal fun NazPass(session: VaultSession) {
                         }
                     } else {
                         var confirmLock by remember { mutableStateOf(false) }
-                        val requestLock = { confirmLock = true }
-                        WorkspaceBar(session, requestLock) { dark = !dark }
-                        Workspace(session, data, Modifier.weight(1f), requestLock)
+                        val requestLock = { session.requestLock { confirmLock = true } }
+                        Workspace(session, data, Modifier.weight(1f), requestLock) { dark = !dark }
                         if (confirmLock) Sheet(Ui.lockConfirmation, { confirmLock = false }) {
-                            if (session.dirty || session.navigation.noteDraft?.changed == true ||
-                                session.navigation.entry?.changed == true) Text(Ui.lockDiscardsChanges)
+                            Text(Ui.lockDiscardsChanges)
                             Primary(Ui.lock, act = session::lock)
                         }
                     }
-                    if (session.notice.isNotEmpty()) Text(session.notice, Modifier.padding(horizontal = gap))
-                    if (session.clipboard.seconds > 0) {
-                        Surface(shape = MaterialTheme.shapes.small, border = panelBorder(), color = MaterialTheme.colorScheme.primaryContainer) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = tight), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Timer, null)
-                                Text(Ui.expires(session.clipboard.seconds), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                Action(Ui.clear, act = session.clipboard::clear)
-                            }
-                        }
-                    }
+                    session.notice?.let { NoticeBanner(it) }
+                    if (session.clipboard.seconds > 0) ClipboardCountdown(session.clipboard)
                 }
                 if (session.busy) Dialog({}, properties = DialogProperties(dismissOnBackPress = false,
                     dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn)) {
@@ -76,31 +72,41 @@ private fun ThemeSwitch(toggle: () -> Unit) {
 }
 
 @Composable
-private fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit) {
-    var master by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
-    Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(inset)) {
-            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
-                Icon(Icons.Outlined.Lock, null, Modifier.padding(inset))
-            }
-            Text(Ui.app, style = MaterialTheme.typography.headlineMedium)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            Action(Ui.open, act = browse)
-            Action(Ui.create, act = create)
-        }
-        Pill(session.document?.name ?: Ui.noFile, accent = session.document != null)
-        Field(Ui.master, master, { master = it }, secret = true)
-        if (session.creating) Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true)
-        Primary(if (session.creating) Ui.createVault else Ui.unlock, session.document != null && master.isNotEmpty()) {
-            session.open(master, confirmation)
+private fun NoticeBanner(notice: SessionNotice) {
+    val colors = MaterialTheme.colorScheme
+    val (container, content, icon) = when (notice.severity) {
+        NoticeSeverity.Info -> Triple(colors.surfaceContainerHigh, colors.onSurface, Icons.Outlined.Info)
+        NoticeSeverity.Warning -> Triple(colors.tertiaryContainer, colors.onTertiaryContainer, Icons.Outlined.WarningAmber)
+        NoticeSeverity.Error -> Triple(colors.errorContainer, colors.onErrorContainer, Icons.Outlined.ErrorOutline)
+        NoticeSeverity.Success -> Triple(colors.primaryContainer, colors.onPrimaryContainer, Icons.Outlined.CheckCircle)
+    }
+    Surface(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = MaterialTheme.shapes.small, color = container, contentColor = content) {
+        Row(Modifier.padding(inset), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, notice.severity.name)
+            Text(notice.message, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
 @Composable
-private fun WorkspaceBar(session: VaultSession, requestLock: () -> Unit, theme: () -> Unit) {
+private fun ClipboardCountdown(clipboard: SecretClipboard) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.small, border = panelBorder(),
+        color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = gap)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Timer, null)
+                Text(Ui.expires(clipboard.seconds), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Action(Ui.clear, act = clipboard::clear)
+            }
+            LinearProgressIndicator(progress = { clipboard.seconds.toFloat() / CLIP_SECONDS }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+internal fun WorkspaceBar(session: VaultSession, requestLock: () -> Unit, theme: () -> Unit) {
     var options by remember { mutableStateOf(false) }
     var rotating by remember { mutableStateOf(false) }
     val touch = LocalTouch.current

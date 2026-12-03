@@ -67,7 +67,7 @@ internal fun Collection<Located>.destinations(item: Located): List<Located> {
     return if (item.node is FolderNode) candidates.filter { it.parents.size + 1 + height <= MAX_TREE_DEPTH } else candidates
 }
 
-internal fun AccountNode.matches(query: String): Boolean =
+internal fun AccountNode.matchesFoldedQuery(query: String): Boolean =
     (listOf(label, identifier) + customFields.flatMap { listOf(it.key, it.value) })
-        .any { it.contains(query, ignoreCase = true) }
+        .any { it.caseFold().contains(query) }
 

@@ -286,6 +286,87 @@
         "bits": 99.66109904793409,
         "summary": "75 characters in pool"
       }
+    },
+    {
+      "name": "password_framed_unicode",
+      "input": {
+        "key2": "café🔑\u0000Key 2",
+        "label": "Café|鍵 password",
+        "identifier": "用户💌@example.test",
+        "version": 7,
+        "mode": "password",
+        "config": {
+          "exclude_lookalikes": true,
+          "start_with_letter": true,
+          "min_digits": 4
+        },
+        "derivation": 2
+      },
+      "expected_secret": "LVa$F79T2U2Wce77",
+      "expected_entropy": {
+        "bits": 98.06852827111946,
+        "summary": "70 characters in pool"
+      }
+    },
+    {
+      "name": "pattern_framed_unicode",
+      "input": {
+        "key2": "café🔑\u0000Key 2",
+        "label": "Café|鍵 pattern",
+        "identifier": "用户💌@example.test",
+        "version": 7,
+        "mode": "pattern",
+        "config": {
+          "pattern": "UU-🧪-dd-S",
+          "custom_symbols": "☕🧪🔑"
+        },
+        "derivation": 2
+      },
+      "expected_secret": "BL-🧪-55-🔑",
+      "expected_entropy": {
+        "bits": 17.629698126778063,
+        "summary": "5 generated positions"
+      }
+    },
+    {
+      "name": "passphrase_framed_unicode",
+      "input": {
+        "key2": "café🔑\u0000Key 2",
+        "label": "Café|鍵 passphrase",
+        "identifier": "用户💌@example.test",
+        "version": 7,
+        "mode": "passphrase",
+        "config": {
+          "separator": "🌌",
+          "capitalize": false,
+          "word_count": 5
+        },
+        "derivation": 2
+      },
+      "expected_secret": "ibis🌌dock🌌lace🌌damp🌌finch67",
+      "expected_entropy": {
+        "bits": 46.64385618977472,
+        "summary": "256 words + 2 digits"
+      }
+    },
+    {
+      "name": "pin_framed_unicode",
+      "input": {
+        "key2": "café🔑\u0000Key 2",
+        "label": "Café|鍵 pin",
+        "identifier": "用户💌@example.test",
+        "version": 7,
+        "mode": "pin",
+        "config": {
+          "no_repeats": true
+        },
+        "derivation": 2
+      },
+      "expected_secret": "914650",
+      "expected_entropy": {
+        "bits": 19.171553102098922,
+        "summary": "10 digits, no adjacent repeats"
+      }
     }
   ],
   "validation_errors": [
@@ -617,5 +698,252 @@
       ],
       "saved_key2": "café-🔑"
     }
-  }
+  },
+  "recipe_vault_round_trip": {
+    "key1": "Clé🔐\u0000test master",
+    "envelopes": {
+      "pc": {
+        "salt": "G6dZRIhaxEaPuVInv3140w==",
+        "iv": "bFkshHuS1v9SOo7a",
+        "data": "h/XGM9E8TMk1SG/mYZTkXQ0Os1sDijnxtxLmSOCw/yo3jpfCM/LCdsHFiV0ZI5HZLloHZcBKSHtblhbhQvn30XuPL39OX16lXB/JntoIE2LPucN4UVsZlSxCRI+E5YSJ336y88pRYWt7pXW1UwIKSNnwKPJ+kdgD6XYApCNyIpzDHwcIMkb2a3mO3xPo0W5wvWao6oobWCjxVUrpadrFUDoPS9aD2C36z16ILYEZGxtEP4RJY09IJqpAhSWY9E4dibmBBVMObnyuiVynqukHkdeZx4WZ4PR7w3/XUmbzTFaX7VHHeVvojGl760sYqXbdNaaWK5KnFtJJpR6439V6PHYTADcTzJYa4jsSGLjq0Uof9+DpLUSlpxgz7YxugFef2we2jagpvItbDi+f69ddQvdNihe4nlocNDl4XCSuC4kpJ9GsmqMUdEEew8TiiTScVTQ0KaaizEJrliXNB+EjN4fLGQ/w9unpLjMNzHI5u+RjVhIN1bXb8zsxIdusWyR7wMgnGyLO4HiHprossetpHQR0sm6kSW+HRE37NLVcVtm6pn98j/r7SPT03x/5t9WJviti7UVhmpkanorGS+ZdFnyGG6ElJdjxUvQbfHxkcBSTOK7jhOqG2pr4wn0sY4/hYjSHwKyblEsWpInhsXAc5BYRis35RCQXWyn5ktqr4r8zSOxBunNSelJhIjkeRNNUdiKt3acShE3SC6jqFdwswpl6cUinp+zXj1GyZpaPB7RWMmPTI6J0rnt1O5/dgFTmfPS3nPUxe3YoGJhVFvCeX+KNI7qiRnLnTZDtgn/Wrk1mvMM0eIceHryItzSXdl/avu/TqKhul60f/3ZmRyvRStAirleW/puUkodIXhtTbt4VHWtDnyMiJnbdKp7T1oceK4blNfAiUztcOchZoeFB5IAqrs5L6Rpa5fz09lZO8tu1g+36zoz2bEWEH1L5hiwEHFqoC2c038b1zK3diLU6VxFSqIT7s+rQ6mejocqKU1xkwVqRt8iEGQaXTzVQT/n+O2yLqt0QI56xmRKbsOyzyuqsUyHfyvYh6u/3DHGTJVNDcA99iEHAPjRGDahc7E2OrvxURIpIo7M2aeOmUCE7fZTn334xaIQ1M+esY+F864jjbDebqSCVXk8vaDFLQ3q7+9oQe7PThXq6U4VuY1l2gVYLiUSPzg40UMM34p83RNunUK1SkFeGZ8KW8V551F/3NYbFfvSnci/UiAcpXlIEP5RpJhnucMtIoLL9PJJUaTYP7e7IDriM2UxrV7sfAJCYH8Gdp/0EQJtqdQ+qrKJbFqVjlMsyTqOZrQ2VtxfIRdt+cfNmwnOiNPUeCsLeKJ/HL2R4KmUVFbY0mbN+UF84Tvg7ut3RIyYaNjZssoGuOJa4rXJ51VCXDotEfQtMwKKznY+bSz8ui99c3CRZIw1uhKeWKd8C3TQMzX4GRMvyK3T/EbjJO3BwMHLmyrAMsCsS25zR+VwylP4uCTxPHypLxER0tUEs9jTh3e7HezA+5r4FuJqPipxgZ3+ri/jhuML89DUl1Lmy+cNKLLXCAeEFaaud47yMAw3JNGGM1jKwA1oPXyUmIQJh1mZP1eLXV9OgXxCv8kE47vKCJAQk74VHOKacwaHGagkTS3b8oRz4swiE/lzMC2GQ3Dm9e028s2BeHJJMHcr2J7P+c0XUABcghIaLx/3Tses5VjP76JINowJlegXqGPUQMMjLDqip8P8rOy1vitKiSpyLp0p3YS0d54CsrtmeWzMhkoX+Kppqyw4FdssRUXqIjf7aYLdEPRlZ6BoQkfiei8pKIkFUWpGOXtbboLs7yktOz+aJxDe2crEq0Uw6ryL63tdaWBD/PHH9ySNmIY1+GQaFlZUOshTHpN1+vsfMEfHVmcK5W8UI/GC1Cb/32TkgxPyb2lZCwghiX6u9a2bP7DToCHTux5AUws9J0hdNqZmz5eZYpscMFr7z0YZOzkECaVjgSvs1f5qHypDpJa5WmTiZNY+yNnK4KGcbFRKcHAM2Xbt4EWJx3UXWfhbsxB0Srws1i7zgj013hN1CjXTQqVrHrUl3huE5qw4NU0IXbjgZDfawtgb0KiZmBIDilJLHWPbWrkyeQtIvf6jnEoh3KmjteItj2OkjVBsr41y6rubK1spfoIHfDq8awj8DsPU="
+      },
+      "android": {
+        "salt": "0yg67shcpldRsbZm05Ubjw==",
+        "iv": "MwDnRUJfZOUOccTN",
+        "data": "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"
+      }
+    },
+    "decrypted_vault": {
+      "identifiers": [
+        "用户💌@example.test"
+      ],
+      "accounts": {
+        "id": "root",
+        "name": "Accounts",
+        "type": "folder",
+        "children": [
+          {
+            "id": "ABCD0000-0000-4000-8000-000000000002",
+            "type": "account",
+            "label": "Café|鍵 password",
+            "identifier": "用户💌@example.test",
+            "version": 7,
+            "mode": "password",
+            "config": {
+              "exclude_lookalikes": true,
+              "start_with_letter": true,
+              "min_digits": 4
+            },
+            "derivation": 2,
+            "password": "LVa$F79T2U2Wce77",
+            "custom_fields": [],
+            "note": ""
+          },
+          {
+            "id": "ABCD0000-0000-4000-8000-000000000003",
+            "type": "account",
+            "label": "Café|鍵 pattern",
+            "identifier": "用户💌@example.test",
+            "version": 7,
+            "mode": "pattern",
+            "config": {
+              "pattern": "UU-🧪-dd-S",
+              "custom_symbols": "☕🧪🔑"
+            },
+            "derivation": 2,
+            "password": "BL-🧪-55-🔑",
+            "custom_fields": [],
+            "note": ""
+          },
+          {
+            "id": "ABCD0000-0000-4000-8000-000000000004",
+            "type": "account",
+            "label": "Café|鍵 passphrase",
+            "identifier": "用户💌@example.test",
+            "version": 7,
+            "mode": "passphrase",
+            "config": {
+              "separator": "🌌",
+              "capitalize": false,
+              "word_count": 5
+            },
+            "derivation": 2,
+            "password": "ibis🌌dock🌌lace🌌damp🌌finch67",
+            "custom_fields": [],
+            "note": ""
+          },
+          {
+            "id": "ABCD0000-0000-4000-8000-000000000005",
+            "type": "account",
+            "label": "Café|鍵 pin",
+            "identifier": "用户💌@example.test",
+            "version": 7,
+            "mode": "pin",
+            "config": {
+              "no_repeats": true
+            },
+            "derivation": 2,
+            "password": "914650",
+            "custom_fields": [],
+            "note": ""
+          }
+        ]
+      },
+      "notes": {
+        "id": "root",
+        "name": "Notes",
+        "type": "folder",
+        "children": [
+          {
+            "id": "abcd0000-0000-4000-8000-000000000001",
+            "name": "Release notes",
+            "type": "note",
+            "content": "À vérifier\n🔒\r\n東京\t\u0000"
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "Sample PIN",
+          "mode": "pin",
+          "config": {
+            "no_repeats": true
+          }
+        }
+      ],
+      "saved_key2": "café🔑\u0000Key 2"
+    }
+  },
+  "schema_migrations": [
+    {
+      "name": "flat_vault",
+      "key1": "Legacy fixture 鍵",
+      "envelope": {
+        "salt": "gqNnLNa5Z9nB+f22Iz46Og==",
+        "iv": "AAECAwQFBgcICQoL",
+        "data": "pZJUv2KLDym65OptIPC+skElWddUQUBGvIYmRaoMbUwx2FxTXDFS3XD3Q0wmA9NTlRjvvdj4rTDFnYjNTbuh6P+WlhF0CbAQoOyxT0BKSJiUpRtHgTfYxIIZE9md/ar9Yuc04JWs3YhCayQ63a2omuVObydwRo9bLPFJLKnj2cFKj+yODJC8T51Gmt/9xGICGBrj9DSn4HFvUbU0Whwx+nAsarhd4TNu8tTauAxomjNmzDsULleLQpJa/bdeYYudyaDzZbXK5H7BaMr7tY6qDmcXdOawzZe71X6IkVsk3xAueg2qiH7NT4z759Q5fjVjGaotOVJctg96K67LDpYJAsStl5Eg3Rsn2t/Qtz3L2RfDUd7y7HV+cDSCcZ/yA0eu"
+      },
+      "decrypted_vault": {
+        "identifiers": [
+          "a@gmail.com"
+        ],
+        "accounts": {
+          "id": "root",
+          "name": "Accounts",
+          "type": "folder",
+          "children": [
+            {
+              "id": "abcd0000-0000-4000-8000-000000000006",
+              "type": "account",
+              "label": "fb",
+              "identifier": "a@gmail.com",
+              "version": 1001,
+              "mode": "password",
+              "config": {
+                "length": 16,
+                "upper": true,
+                "lower": true,
+                "digits": true,
+                "symbols": true,
+                "custom_symbols": "!@#$%^&*_-+=?",
+                "exclude_chars": "",
+                "exclude_lookalikes": false,
+                "start_with_letter": false,
+                "min_upper": 1,
+                "min_lower": 1,
+                "min_digits": 1,
+                "min_symbols": 1
+              },
+              "custom_fields": [],
+              "password": "LIr!LjptMS+ENK0H",
+              "note": ""
+            }
+          ]
+        },
+        "notes": {
+          "id": "root",
+          "name": "Notes",
+          "type": "folder",
+          "children": [
+            {
+              "id": "abcd0000-0000-4000-8000-000000000008",
+              "name": "Imported Note",
+              "type": "note",
+              "content": "Imported café 📝"
+            }
+          ]
+        },
+        "presets": [],
+        "saved_key2": ""
+      },
+      "imported_note": true
+    },
+    {
+      "name": "key2_hint",
+      "key1": "Legacy fixture 鍵",
+      "envelope": {
+        "salt": "xzmFGUgzjCpO7TzDxYGTQA==",
+        "iv": "AAECAwQFBgcICQoL",
+        "data": "KzQkYnIeroQNsmUroYdL0fZWNSP0vcWLUPHck7JkgDK+lUu2xCfBUo0HNQfTKIz3xf5ne14LExjzVf20RBVLG4ejI2TjLHUzaodYsNOz6CfZYpIm93Bj7qd8VxNlGi2xF7yohSXlK+5YzEeSG+Clamb8lOiaLOlmDsuyoTOcVOmuO15RyT43LQ0Q8H+k/vKrbB2YGFgKXPGSOvykzfzKR+5lS/0RceBQp6kZdDNlTMRRkdfdej95Kpd0PicZqmOvv9dHOX950RncdxrQrnCnMDlwRxMIlbDiL6vvLwRgZfYJroYaVBs5xR2oF8ra2zF9ov7Tql0DM/JXDPnbJxSXzF2fCdMSUdF5MMoYKU79eOUYUTzzLTLZb8RJKs61Vk/RfhFxjXi7/8vSYXApmRcNuBFTL5e7eG7Y64vNUp30T7J85btb3q+hH3wX0LmH2NxaoUexlmHHcPI8RAxHIkggzQr1Qi57c3WWLXhl5aWdkl4+yVjOvcWDCf+k9BXoiTZtH4nE6ouWiIHxRO++3HlI88H/Mm55FATTK92o5d87QLgLGKwCUb4ycf4PhE0fcfNysMlbhIchi61E+lyIdCXao4Ka72EcW21DL0nnWwmk4mkuURaM7nt0eWIoPoB7um0lSRndDcDRf+dFoyYdC+k7XzbmlIGA6/X86/6wouFNSk4RmNJUv27mcaJnEVXwA+WTrwqB3pBAkIahxoWrdIEptFZnlI2BxuYglK2d+b4QY7D1owRf6gkdRlTCWZQoFUrxM0bhQn5RP6yID56XyHMRn2XHEZEILjr1oRccENLTnKvso7+Deddv9b9N7D291y1hhVm2+vxns9n4I4E/SUEAwyqwCEwQwMzBCuXmfhfahDS73VrY7uV/h1OUyx0cs524OtDZL94qUSJoqsia72BdoknbmC4vHKZHLX+nUIvGrteBakp3iRynPGkDyiSmVsS+vtCZCCqmvOZcRe2UiSTH5kDWDmIgIt2ZobMhsz2oLX0cdoT+cLVRtNOgRUQbpZ5+lTY0Yb1eZoeCpANr4S3N6926GQCtFIi9DrMa/mTjcrmSI+QNw4UTM/LcXLcczKJlt5lVNdkU4N8vK6G7+d6d4OWo3ZkK/3sWwI30x3bDpahVrfE2zItbuglFuDK+8eyXELaqSZiEltQtd7ftyaB3VEBnwir03y3TAWsBFSAmmC3yPpMqviPGzz8aTIlAceEhL5i3lg/lVKqCitIpCRpizCzqQuH4SLlM9nQ+tZ32pZ3zni8w13flI5rBZbdYQ0+fI5n0ECKmv55CKu2z"
+      },
+      "decrypted_vault": {
+        "identifiers": [],
+        "accounts": {
+          "id": "root",
+          "name": "Accounts",
+          "type": "folder",
+          "children": [
+            {
+              "id": "abcd0000-0000-4000-8000-000000000007",
+              "type": "folder",
+              "name": "Imported accounts",
+              "children": [
+                {
+                  "id": "ABCD0000-0000-4000-8000-000000000002",
+                  "type": "account",
+                  "label": "Café|鍵 password",
+                  "identifier": "用户💌@example.test",
+                  "version": 7,
+                  "mode": "password",
+                  "config": {
+                    "exclude_lookalikes": true,
+                    "start_with_letter": true,
+                    "min_digits": 4
+                  },
+                  "derivation": 2,
+                  "password": "LVa$F79T2U2Wce77",
+                  "custom_fields": [],
+                  "note": "Recovery 鍵\nUse the backup"
+                },
+                {
+                  "id": "ABCD0000-0000-4000-8000-000000000003",
+                  "type": "account",
+                  "label": "Café|鍵 pattern",
+                  "identifier": "用户💌@example.test",
+                  "version": 7,
+                  "mode": "pattern",
+                  "config": {
+                    "pattern": "UU-🧪-dd-S",
+                    "custom_symbols": "☕🧪🔑"
+                  },
+                  "derivation": 2,
+                  "password": "BL-🧪-55-🔑",
+                  "custom_fields": [],
+                  "note": "Current note"
+                }
+              ]
+            }
+          ]
+        },
+        "notes": {
+          "id": "root",
+          "name": "Notes",
+          "type": "folder",
+          "children": []
+        },
+        "presets": [],
+        "saved_key2": ""
+      }
+    }
+  ]
 }

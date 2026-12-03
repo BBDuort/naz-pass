@@ -7,15 +7,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.nazpass.engine.CustomField
 import com.nazpass.engine.DEFAULTS
+import com.nazpass.engine.CUSTOM_SYMBOLS_KEY
+import com.nazpass.engine.EXCLUDE_CHARS_KEY
+import com.nazpass.engine.EXCLUDE_LOOKALIKES_KEY
+import com.nazpass.engine.LENGTH_KEY
+import com.nazpass.engine.PASSWORD
 import com.nazpass.engine.PATTERN
+import com.nazpass.engine.POOLS
 import com.nazpass.engine.PresetItem
+import com.nazpass.engine.START_WITH_LETTER_KEY
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
 import com.nazpass.engine.estimateEntropy
+import com.nazpass.engine.minimumKey
 
 @Composable
 internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, back: () -> Unit, save: () -> Unit) {
-    val numericInputs = remember(draft, draft.settingsRevision) { mutableStateMapOf<String, String>() }
     DestinationEntrance { entrance ->
         Column(Modifier.fillMaxSize().then(entrance), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
             Row(Modifier.widthIn(max = formWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight), verticalAlignment = Alignment.CenterVertically) {
@@ -25,12 +32,13 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
             }
             key(draft.rules) {
                 Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth()) {
-                    if (draft.rules) Generator(session, data, draft, numericInputs) else Details(session, data, draft)
+                    if (draft.rules) Generator(session, data, draft) else Details(session, data, draft)
                 }
             }
             Surface(Modifier.widthIn(max = formWidth), shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
-                Box(Modifier.fillMaxWidth().padding(gap)) {
-                    Primary(Ui.saveEntry, draft.canSave && numericInputs.values.all { it.toIntOrNull() != null }, save)
+                Column(Modifier.fillMaxWidth().padding(gap), verticalArrangement = Arrangement.spacedBy(tight)) {
+                    if (!draft.rules) draft.numericError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Primary(Ui.saveEntry, draft.canSave, save)
                 }
             }
         }
@@ -82,7 +90,7 @@ private fun Details(session: VaultSession, data: VaultData, draft: EntryDraft) {
 }
 
 @Composable
-private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft, numericInputs: MutableMap<String, String>) {
+private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft) {
     val recipe = draft.recipe
     var expanded by remember { mutableStateOf(false) }
     var savingPreset by remember { mutableStateOf(false) }
@@ -90,7 +98,7 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
     val presets = builtins + data.presets
     val selected = presets.firstOrNull { it.name == draft.presetChoice && it.matches(recipe) }
         ?: presets.firstOrNull { it.matches(recipe) }
-    val invalidNumber = numericInputs.entries.firstOrNull { it.value.toIntOrNull() == null }?.key
+    val numericError = draft.numericError
     val estimate = remember(recipe.mode, recipe.config) {
         try {
             estimateEntropy(recipe.mode, recipe.config).let { true to Ui.entropy(it.bits, it.summary) }
@@ -112,32 +120,10 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
         }
     }
     Action(Ui.settings) { expanded = !expanded }
-    if (expanded) {
-        if (recipe.mode == PATTERN) Text(Ui.patternHint)
-        DEFAULTS.getValue(recipe.mode).forEach { (name, default) ->
-            key(draft, draft.settingsRevision, name) {
-                val value = recipe.config.getValue(name)
-                val label = settingLabels.getValue(name)
-                fun set(updated: Any) {
-                    val current = draft.recipe
-                    draft.recipe = current.copy(config = current.config + (name to updated))
-                }
-                when (default) {
-                    is Boolean -> Toggle(label, value as Boolean, ::set)
-                    is Number -> NumericSetting(label, numericInputs[name] ?: value.toString()) { input ->
-                        numericInputs[name] = input
-                        input.toIntOrNull()?.let(::set)
-                    }
-                    else -> Field(label, value.toString(), ::set)
-                }
-            }
-        }
-    }
-    val validSettings = estimate.first && invalidNumber == null
-    if (invalidNumber == null || !expanded) {
-        val feedback = invalidNumber?.let { Ui.invalidNumericInput(settingLabels.getValue(it)) } ?: estimate.second
-        Text(feedback, color = if (validSettings) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-    }
+    if (expanded) GeneratorSettings(draft)
+    val validSettings = estimate.first && numericError == null
+    Text(numericError ?: estimate.second,
+        color = if (validSettings) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         Action(Ui.savePreset, validSettings) { savingPreset = true }
         Action(Ui.deletePreset, selected != null && selected in data.presets) { deletingPreset = true }
@@ -155,7 +141,8 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
         Action(Ui.copy, draft.canSave) { session.copy(draft.password) }
     }
     if (savingPreset) NameSheet(Ui.savePreset, valid = { name ->
-        !name.equals(Ui.custom, true) && presets.none { it.name.equals(name, true) }
+        val folded = name.caseFold()
+        folded != Ui.custom.caseFold() && presets.none { it.name.caseFold() == folded }
     }, cancel = { savingPreset = false }) { name ->
         session.edit { it.copy(presets = it.presets + PresetItem(name, recipe.mode, recipe.config)) }
         draft.presetChoice = name
@@ -172,7 +159,45 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft,
 }
 
 @Composable
-private fun NumericSetting(label: String, input: String, change: (String) -> Unit) {
-    Field(label, input, change, number = true)
-    if (input.toIntOrNull() == null) Text(Ui.invalidNumericInput(label), color = MaterialTheme.colorScheme.error)
+private fun GeneratorSettings(draft: EntryDraft) {
+    val mode = draft.recipe.mode
+    if (mode != PASSWORD) {
+        EditorGroup {
+            if (mode == PATTERN) Text(Ui.patternHint)
+            DEFAULTS.getValue(mode).keys.forEach { Setting(draft, it) }
+        }
+        return
+    }
+    var showSymbols by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(tight)) {
+        SectionTab(Ui.lengthAndPools, !showSymbols, Modifier.weight(1f)) { showSymbols = false }
+        SectionTab(Ui.symbolsAndExclusions, showSymbols, Modifier.weight(1f)) { showSymbols = true }
+    }
+    EditorGroup {
+        if (showSymbols) {
+            Setting(draft, CUSTOM_SYMBOLS_KEY)
+            Setting(draft, EXCLUDE_CHARS_KEY)
+            Setting(draft, EXCLUDE_LOOKALIKES_KEY)
+        } else {
+            Setting(draft, LENGTH_KEY)
+            Setting(draft, START_WITH_LETTER_KEY)
+            POOLS.keys.forEach { pool ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    Box(Modifier.weight(1f)) { Setting(draft, pool) }
+                    Box(Modifier.weight(1f)) { Setting(draft, minimumKey(pool)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Setting(draft: EntryDraft, name: String) {
+    val label = settingLabels.getValue(name)
+    when (val value = draft.recipe.config.getValue(name)) {
+        is Boolean -> Toggle(label, value) { draft.changeSetting(name, it) }
+        is Number -> Field(label, draft.numberText(name), { draft.editNumber(name, it) },
+            number = true, enabled = draft.settingEnabled(name))
+        is String -> Field(label, value, { draft.changeSetting(name, it) })
+    }
 }

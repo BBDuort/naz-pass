@@ -17,6 +17,8 @@ AES_KEY_BYTES = 32
 SALT_BYTES = 16
 IV_BYTES = 12
 AUTH_TAG_BYTES = 16
+BASE64_INPUT_BYTES = 3
+BASE64_GROUP_LENGTH = 4
 REVISION_CONFLICT = "The vault file changed on disk. Reopen it before saving."
 MISSING_REVISION = b""
 
@@ -50,6 +52,23 @@ def _unique_object(pairs):
     return result
 
 
+def _invalid_json_constant(_value):
+    raise VaultError("Invalid or damaged vault file.")
+
+
+def _parse_json(contents):
+    return json.loads(contents.decode("utf-8"), object_pairs_hook=_unique_object,
+                      parse_constant=_invalid_json_constant)
+
+
+def _decode_base64(value):
+    decoded = base64.b64decode(value, validate=True)
+    groups = (len(decoded) + BASE64_INPUT_BYTES - 1) // BASE64_INPUT_BYTES
+    if len(value) != groups * BASE64_GROUP_LENGTH:
+        raise VaultError("Invalid or damaged vault file.")
+    return decoded
+
+
 def load_vault(path, appkey):
     return load_vault_revision(path, appkey)[0]
 
@@ -67,15 +86,14 @@ def load_vault_revision(path, appkey):
     try:
         with open(path, "rb") as source:
             contents = source.read()
-        envelope = json.loads(contents.decode("utf-8"), object_pairs_hook=_unique_object)
+        envelope = _parse_json(contents)
         if not isinstance(envelope, dict) or set(envelope) != {"salt", "iv", "data"}:
             raise VaultError("Expected a vault with salt, iv and data fields.")
-        salt, iv, data = (base64.b64decode(envelope[k], validate=True)
-                          for k in ("salt", "iv", "data"))
+        salt, iv, data = (_decode_base64(envelope[k]) for k in ("salt", "iv", "data"))
         if len(salt) != SALT_BYTES or len(iv) != IV_BYTES or len(data) < AUTH_TAG_BYTES:
             raise VaultError("Invalid vault salt, IV or ciphertext length.")
         plaintext = _cipher(appkey, salt).decrypt(iv, data, None)
-        vault = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_unique_object)
+        vault = _parse_json(plaintext)
         return _validated(vault, migrate=True), hashlib.sha256(contents).digest()
     except VaultError:
         raise

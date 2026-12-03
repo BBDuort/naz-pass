@@ -24,7 +24,6 @@ private const val EXPECTED_FINGERPRINT_FIELD = "expected_fingerprint"
 private const val GENERATOR_KEY_FIELD = "key2"
 private const val WORDLIST_SIZE = 256
 private const val FINGERPRINT_VECTOR_COUNT = 3
-private const val GENERATOR_VECTOR_COUNT = 13
 private const val VALIDATION_VECTOR_COUNT = 8
 private const val ENTROPY_TOLERANCE = 1e-12
 private const val INVALID_LENGTH_TYPE = "Invalid setting for length."
@@ -84,11 +83,12 @@ class EngineVectorsTest {
     @Test
     fun allGeneratorAndEntropyVectorsMatch() {
         val cases = vectors["generator_vectors"] as List<*>
-        assertEquals(GENERATOR_VECTOR_COUNT, cases.size)
+        val covered = mutableSetOf<Pair<String, Int>>()
         var legacyCount = 0
         for (case in cases.map { it.jsonObject() }) {
             val name = case[NAME_FIELD] as String
             val input = case[VECTOR_INPUT_FIELD].jsonObject()
+            covered.add((input[MODE_FIELD] as String) to vectorDerivation(input))
             assertEquals(name, case[EXPECTED_SECRET_FIELD], generate(input))
             assertEquals(name, case[EXPECTED_SECRET_FIELD], generate(input, useCharArray = true))
             val entropy = estimateEntropy(input[MODE_FIELD], input[CONFIG_FIELD])
@@ -107,6 +107,7 @@ class EngineVectorsTest {
                 )
             }
         }
+        assertEquals(DEFAULTS.keys.flatMap { mode -> listOf(mode to LEGACY_DERIVATION, mode to FRAMED_DERIVATION) }.toSet(), covered)
         assertEquals(1, legacyCount)
     }
 
@@ -207,10 +208,15 @@ class EngineVectorsTest {
 
     private fun generate(input: JsonObject, useCharArray: Boolean = false): String {
         val key2 = input[GENERATOR_KEY_FIELD] as String
+        val derivation = vectorDerivation(input)
         return if (useCharArray) {
-            generateSecret(key2.toCharArray(), input[LABEL_FIELD], input[IDENTIFIER_FIELD], input[VERSION_KEY], input[MODE_FIELD], input[CONFIG_FIELD])
+            generateSecret(key2.toCharArray(), input[LABEL_FIELD], input[IDENTIFIER_FIELD], input[VERSION_KEY], input[MODE_FIELD],
+                input[CONFIG_FIELD], derivation)
         } else {
-            generateSecret(key2, input[LABEL_FIELD], input[IDENTIFIER_FIELD], input[VERSION_KEY], input[MODE_FIELD], input[CONFIG_FIELD])
+            generateSecret(key2, input[LABEL_FIELD], input[IDENTIFIER_FIELD], input[VERSION_KEY], input[MODE_FIELD],
+                input[CONFIG_FIELD], derivation)
         }
     }
+
+    private fun vectorDerivation(input: JsonObject) = input[DERIVATION_FIELD] as? Int ?: LEGACY_DERIVATION
 }

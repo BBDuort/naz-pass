@@ -120,6 +120,7 @@ class Notepad(QSplitter):
             node["content"] = ""
         self.tree.node_for(parent)["children"].append(node)
         item = self.add_item(parent, node)
+        self.tree.refresh_folder(parent)
         parent.setExpanded(True)
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
@@ -135,7 +136,10 @@ class Notepad(QSplitter):
         name = self.prompt_name(f"Rename {node['type']}", node["name"])
         if name is not None and name != node["name"]:
             node["name"] = name
-            item.setText(0, name)
+            if node["type"] == "folder":
+                self.tree.refresh_folder(item)
+            else:
+                item.setText(0, name)
             self.changed.emit()
 
     def delete_item(self):
@@ -155,6 +159,7 @@ class Notepad(QSplitter):
         parent.removeChild(item)
         self.tree.node_for(parent)["children"].remove(node)
         self.tree.unindex_branch(node)
+        self.tree.refresh_folder(parent)
         self.changed.emit()
 
     def show_menu(self, point):

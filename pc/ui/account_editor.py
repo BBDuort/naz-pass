@@ -127,7 +127,12 @@ class AccountEditor(QWidget):
         self.generator.message.connect(lambda message: self.message.emit(message, "warning"))
         output = QFormLayout()
         self.password = SecretField(readonly=True, copy=copy)
-        output.addRow("Generated Password", self.password)
+        password_row = QHBoxLayout()
+        password_row.addWidget(self.password, 1)
+        self.copy_password = add_button(password_row, "Copy", lambda: self.copy(self.password.entry.text()))
+        self.copy_password.setAccessibleName("Copy generated password")
+        self.copy_password.setEnabled(False)
+        output.addRow("Generated Password", password_row)
         right_layout.addLayout(output)
         entry_actions = QHBoxLayout()
         add_button(entry_actions, "Generate Password", self.generate)
@@ -141,7 +146,11 @@ class AccountEditor(QWidget):
 
     def form_changed(self):
         if not self.loading:
+            self.update_copy_button()
             self.changed.emit()
+
+    def update_copy_button(self):
+        self.copy_password.setEnabled(bool(self.password.entry.text()) and self.generated_for == self.params())
 
     def snapshot(self):
         return self.params(), self.custom_fields(), self.password.entry.text(), self.note.vault_text()
@@ -218,6 +227,7 @@ class AccountEditor(QWidget):
         self.generated_for = self.params() if account is not None else None
         self.baseline = self.snapshot()
         self.loading = False
+        self.update_copy_button()
 
     def params(self):
         mode, config = self.generator.settings()
@@ -268,6 +278,7 @@ class AccountEditor(QWidget):
             self.fresh_preview = True
             self.generated_for = params
             self.password.entry.setText(password)
+            self.update_copy_button()
             self.message.emit("Password generated. Use Save Entry to keep it.", "success")
 
         self.run_task("Generating password...",
@@ -299,3 +310,4 @@ class AccountEditor(QWidget):
         self.fields.setRowCount(0)
         self.generator.dispose()
         self.baseline = self.generated_for = None
+        self.copy_password.setEnabled(False)

@@ -37,6 +37,10 @@ private enum class RotationPhase { Pending, Committing, Cancelled }
 
 private const val ERASED = '\u0000'
 
+internal enum class NoticeSeverity { Info, Warning, Error, Success }
+
+internal data class SessionNotice(val message: String, val severity: NoticeSeverity)
+
 internal class VaultSession(application: Application) : AndroidViewModel(application) {
     private val documents = VaultDocuments(application)
     val clipboard = SecretClipboard(application)
@@ -58,6 +62,8 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
     var document by mutableStateOf(documents.recent())
         private set
+    var hasRecentDocument by mutableStateOf(documents.hasRecent())
+        private set
     var creating by mutableStateOf(false)
         private set
     var vault by mutableStateOf<VaultData?>(null)
@@ -67,6 +73,8 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     var busy by mutableStateOf(false)
         private set
     var notice by mutableStateOf(documents.rotationNotice(document))
+        private set
+    val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true
     var keyRevision by mutableIntStateOf(0)
         private set
     var rememberKey by mutableStateOf(false)
@@ -94,10 +102,22 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             document = documents.select(uri)
             creating = create
             generation++
-            notice = if (create) "" else documents.rotationNotice(document)
+            notice = if (create) null else documents.rotationNotice(document)
         } catch (_: Exception) {
-            notice = Ui.fileError
+            notice = SessionNotice(Ui.fileError, NoticeSeverity.Error)
         }
+    }
+
+    fun forgetRecent() {
+        if (busy || vault != null || !hasRecentDocument) return
+        val forgotten = documents.forgetRecent()
+        hasRecentDocument = false
+        if (forgotten != null && document?.uri == forgotten) {
+            document = null
+            creating = false
+            generation++
+        }
+        notice = SessionNotice(Ui.recentCleared, NoticeSeverity.Info)
     }
 
     fun generatorText(): String {
@@ -135,7 +155,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (updated != current) {
             vault = updated
             dirty = true
-            notice = ""
+            notice = null
         }
         return true
     }
@@ -154,7 +174,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (busy || vault != null || password.isEmpty()) return
         val create = creating
         if (create && password != confirmation) {
-            notice = Ui.mismatch
+            notice = SessionNotice(Ui.mismatch, NoticeSeverity.Warning)
             return
         }
         run(password.toCharArray(), adoptKey = true, work = { key, active ->
@@ -166,7 +186,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             val data = opened.data
             revision = opened.revision
             dirty = opened.recovered
-            if (opened.recovered) notice = Ui.recoveredDocument
+            if (opened.recovered) notice = SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning)
             documents.clearRotationNotice(target)
             generatorKey.fill(ERASED)
             generatorKey = data.savedKey2.toCharArray()
@@ -176,6 +196,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             creating = false
             touch()
             documents.remember(target)
+            hasRecentDocument = documents.hasRecent()
         }
     }
 
@@ -212,7 +233,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }) { committed ->
             revision = committed
             dirty = false
-            notice = if (replacingKey) Ui.rotated else Ui.vaultSaved
+            notice = SessionNotice(if (replacingKey) Ui.rotated else Ui.vaultSaved, NoticeSeverity.Success)
         }
     }
 
@@ -236,7 +257,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             return
         }
         busy = true
-        notice = ""
+        notice = null
         rotation = rotationPhase
         val started = generation
         job = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
@@ -264,7 +285,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                         if (started == lockedRotation) {
                             val failure = result.exceptionOrNull()
                             val unverified = failure is VaultError && failure.message in setOf(Ui.documentRestoreFailed, Ui.documentChanged)
-                            notice = if (rotationTimedOut) {
+                            val message = if (rotationTimedOut) {
                                 when {
                                     failure == null -> Ui.timedOutRotated
                                     unverified -> Ui.timedOutRotationUnverified
@@ -277,7 +298,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                                     else -> Ui.lockedRotationFailed
                                 }
                             }
-                            document?.let { documents.recordRotation(it, notice) }
+                            val outcome = SessionNotice(message, if (failure == null) NoticeSeverity.Success else NoticeSeverity.Error)
+                            notice = outcome
+                            document?.let { documents.recordRotation(it, outcome) }
                         } else {
                             val value = result.getOrThrow()
                             nextMaster?.let {
@@ -290,11 +313,12 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        notice = when (failure) {
+                        val message = when (failure) {
                             is VaultError -> failure.message ?: Ui.fileError
                             is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
                             else -> Ui.fileError
                         }
+                        notice = SessionNotice(message, NoticeSeverity.Error)
                     } finally {
                         busy = false
                         job = null
@@ -307,6 +331,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                 nextMaster?.fill(ERASED)
             }
         }
+    }
+
+    fun requestLock(confirm: () -> Unit) {
+        if (vault == null || busy || checkDeadline()) return
+        if (hasUnsavedChanges) confirm() else lock()
     }
 
     fun lock() = lock(timedOut = false)
@@ -339,9 +368,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         dirty = false
         busy = finishingRotation
         notice = when {
-            finishingRotation -> if (rotationTimedOut) Ui.timedOutRotating else Ui.lockedRotating
-            timedOut -> Ui.timedOut
-            else -> ""
+            finishingRotation -> SessionNotice(if (rotationTimedOut) Ui.timedOutRotating else Ui.lockedRotating, NoticeSeverity.Info)
+            timedOut -> SessionNotice(Ui.timedOut, NoticeSeverity.Info)
+            else -> null
         }
         clipboard.clear()
     }

@@ -197,7 +197,7 @@ class AccountsTree(QGroupBox):
         name, ok = QInputDialog.getText(self, "Rename folder", "Folder name", text=node["name"])
         if ok and name.strip() and name.strip() != node["name"]:
             node["name"] = name.strip()
-            self.tree.items[node["id"]].setText(0, node["name"])
+            self.tree.refresh_folder(self.tree.items[node["id"]])
             self.workspace.mark_dirty()
 
     def move(self):

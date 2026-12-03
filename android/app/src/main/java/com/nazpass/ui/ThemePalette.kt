@@ -61,7 +61,7 @@ private val dark = darkColorScheme(
     outlineVariant = Color(0xFF5C4563), tertiaryContainer = Color(0xFF493053),
     onTertiaryContainer = Color(0xFFF4DCFF), tertiary = Color(0xFFA877B6),
     surfaceContainerLowest = Color(0xFF1C1427), onPrimaryContainer = darkOnSurface,
-    outline = darkOutline, error = darkError,
+    outline = darkOutline, error = darkError, errorContainer = Color(0xFF6B253B), onErrorContainer = Color(0xFFFFDBE4),
 )
 private val light = lightColorScheme(
     primary = lightPrimary, onPrimary = lightOnPrimary, primaryContainer = lightPrimaryContainer,
@@ -71,7 +71,7 @@ private val light = lightColorScheme(
     outlineVariant = Color(0xFF93A3AE), tertiaryContainer = Color(0xFFE7D7B8),
     onTertiaryContainer = Color(0xFF533A22), tertiary = Color(0xFF986F3C),
     surfaceContainerLowest = Color(0xFFC8D4DD), onPrimaryContainer = lightOnSurface,
-    outline = lightOutline, error = lightError,
+    outline = lightOutline, error = lightError, errorContainer = Color(0xFFF7D7DE), onErrorContainer = Color(0xFF5B172A),
 )
 private const val themeDurationMillis = 280
 private val lightAction = Brush.linearGradient(listOf(lightPrimary, lightActionEnd))
@@ -120,6 +120,8 @@ internal fun VaultTheme(darkMode: Boolean = isSystemInDarkTheme(), content: @Com
         tertiaryContainer = blend(light.tertiaryContainer, dark.tertiaryContainer),
         onTertiaryContainer = blend(light.onTertiaryContainer, dark.onTertiaryContainer),
         error = blend(light.error, dark.error),
+        errorContainer = blend(light.errorContainer, dark.errorContainer),
+        onErrorContainer = blend(light.onErrorContainer, dark.onErrorContainer),
         secondary = blend(light.secondary, dark.secondary),
         secondaryContainer = blend(light.secondaryContainer, dark.secondaryContainer),
         onSecondaryContainer = blend(light.onSecondaryContainer, dark.onSecondaryContainer),
