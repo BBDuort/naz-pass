@@ -55,13 +55,12 @@ internal fun DestinationEntrance(content: @Composable (Modifier) -> Unit) {
 internal fun RevealText(
     value: String,
     style: TextStyle,
-    modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val elapsed = rememberRevealElapsed(enabled = true, hasText = value.isNotEmpty())
-    Text(value, modifier.revealText(value, style, elapsed, { layout }), style = style,
+    Text(value, Modifier.revealText(value, style, elapsed, { layout }), style = style,
         maxLines = maxLines, overflow = overflow, onTextLayout = { layout = it })
 }
 

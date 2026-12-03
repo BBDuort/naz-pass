@@ -13,8 +13,8 @@ android {
         applicationId = "com.nazpass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "2.6.0"
+        versionCode = 9
+        versionName = "3.0.0"
     }
 
     compileOptions {
@@ -27,10 +27,13 @@ android {
     }
 
     val vectorsFile = rootProject.layout.projectDirectory.file("../spec/vectors.json")
+    val roundTripScript = rootProject.layout.projectDirectory.file("../spec/round_trip.py")
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.inputs.file(vectorsFile)
+            it.inputs.file(roundTripScript)
+            it.inputs.property("nazpass.pc.python", providers.environmentVariable("NAZPASS_PC_PYTHON").orElse(""))
             it.systemProperty("nazpass.vectors", vectorsFile.asFile.absolutePath)
         }
     }

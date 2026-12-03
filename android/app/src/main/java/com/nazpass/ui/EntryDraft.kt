@@ -23,8 +23,6 @@ private fun Recipe.withActiveMinimums(): Recipe {
 
 internal fun AccountNode.toRecipe(): Recipe = Recipe(label, identifier, version, mode, settingsFor(mode, config))
 
-internal fun PresetItem.matches(recipe: Recipe) = mode == recipe.mode && settingsFor(mode, config) == recipe.config
-
 internal class EntryDraft(val original: AccountNode?, val parent: String) {
     private val initial: Recipe = original?.toRecipe() ?: Recipe("", "", versionRange.first, PASSWORD, DEFAULTS.getValue(PASSWORD))
     var recipe by mutableStateOf(initial)
@@ -108,6 +106,7 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
 
     fun entry() = with(recipe) {
         check(canSave)
-        AccountNode(original?.id ?: newId(), label, login, version, mode, config, password, fields, note, outputDerivation)
+        AccountNode(original?.id ?: newId(), label, login, version, mode, config, password, fields, note, outputDerivation,
+            explicitLegacyDerivation = outputDerivation == LEGACY_DERIVATION && original?.explicitLegacyDerivation == true)
     }
 }

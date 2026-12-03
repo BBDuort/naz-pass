@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -24,6 +25,23 @@ import org.robolectric.shadows.ShadowClipboardManager
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
 class SecretClipboardTest {
+    @Test fun naturalExpiryBrieflyShowsZeroAndManualClearHidesImmediately() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val looper = shadowOf(Looper.getMainLooper())
+        clipboard.copy(TEST_SECRET)
+        looper.idleFor(Duration.ofMillis(CLIP_SECONDS * SECOND))
+        assertEquals(EXPIRED, clipboard.seconds)
+        assertTrue(clipboard.showExpired)
+        assertFalse(clipboard.manager.hasPrimaryClip())
+        looper.idleFor(Duration.ofMillis(CLIPBOARD_EXPIRY_HOLD_MILLIS))
+        assertFalse(clipboard.showExpired)
+
+        clipboard.copy(TEST_SECRET)
+        clipboard.clear()
+        assertEquals(EXPIRED, clipboard.seconds)
+        assertFalse(clipboard.showExpired)
+    }
+
     @Test fun expiryRetriesWhenTheDescriptionBecomesAvailable() {
         val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
         val manager = clipboard.manager

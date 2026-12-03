@@ -13,7 +13,6 @@ import com.nazpass.engine.SHA_256
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.io.IOException
 import java.io.OutputStream
@@ -28,6 +27,15 @@ private const val MIN_ENVELOPE_SIZE = 0
 internal data class Document(val uri: Uri, val name: String, val hasPersistentAccess: Boolean)
 
 internal data class OpenedVault(val data: VaultData, val revision: ByteArray, val recovered: Boolean = false)
+
+internal class RestoredDocumentWrite(val revision: ByteArray, failure: Exception) :
+    VaultError(if (failure is VaultError) failure.message.orEmpty() else Ui.fileError) {
+    init { initCause(failure) }
+}
+
+internal class UnverifiedDocumentWrite(failure: Exception) : VaultError(Ui.documentRestoreFailed) {
+    init { initCause(failure) }
+}
 
 internal class VaultDocuments(context: Context) {
     private val resolver = context.contentResolver
@@ -84,20 +92,22 @@ internal class VaultDocuments(context: Context) {
         checkActive()
         val revision = digest(contents)
         val recovery = journal(document.uri)
-        val staged = readRecovery(recovery)
-        val verifiedContents = staged?.let { contents.contentEquals(it.original) || it.matchesReplacement(contents) } == true
-        try {
-            val data = VaultCrypto.loadVault(contents, key)
-            if (staged != null) recovery.delete()
-            return OpenedVault(data, revision)
+        val data = try {
+            VaultCrypto.loadVault(contents, key)
         } catch (failure: VaultError) {
-            if (staged == null || verifiedContents || staged.original.isEmpty() || !staged.looksInterrupted(contents)) throw failure
-            val data = VaultCrypto.loadVault(staged.original, key)
-            return OpenedVault(data, revision, recovered = true)
+            val staged = readRecovery(recovery) ?: throw failure
+            if (contents.contentEquals(staged.original) || staged.matchesReplacement(contents) ||
+                staged.original.isEmpty() || !staged.looksInterrupted(contents)) throw failure
+            return OpenedVault(VaultCrypto.loadVault(staged.original, key), revision, recovered = true)
         }
+        try {
+            recovery.delete()
+        } catch (_: SecurityException) {
+        }
+        return OpenedVault(data, revision)
     }
 
-    fun rotationNotice(document: Document?): SessionNotice? {
+    fun writeNotice(document: Document?): SessionNotice? {
         if (document == null || preferences.getString(ROTATION_URI, null) != document.uri.toString()) return null
         val message = preferences.getString(ROTATION_NOTICE, null) ?: return null
         val severity = NoticeSeverity.entries.firstOrNull { it.name == preferences.getString(ROTATION_SEVERITY, null) }
@@ -108,13 +118,13 @@ internal class VaultDocuments(context: Context) {
         return SessionNotice(message, severity)
     }
 
-    fun recordRotation(document: Document, notice: SessionNotice) {
+    fun recordWriteNotice(document: Document, notice: SessionNotice) {
         preferences.edit().putString(ROTATION_URI, document.uri.toString()).putString(ROTATION_NOTICE, notice.message)
             .putString(ROTATION_SEVERITY, notice.severity.name).commit()
     }
 
-    fun clearRotationNotice(document: Document) {
-        if (rotationNotice(document) != null) {
+    fun clearWriteNotice(document: Document) {
+        if (writeNotice(document) != null) {
             preferences.edit().remove(ROTATION_URI).remove(ROTATION_NOTICE).remove(ROTATION_SEVERITY).apply()
         }
     }
@@ -168,16 +178,18 @@ internal class VaultDocuments(context: Context) {
             recovery.delete()
             return revision
         } catch (failure: Exception) {
-            try {
+            val restoredRevision = try {
                 val actual = input(document.uri).use { it.readBytes() }
-                if (!actual.contentEquals(original)) {
+                val restored = if (!actual.contentEquals(original)) {
                     verify(document.uri, original, output(document.uri).write(original, actual.size))
-                }
+                } else digest(actual)
                 recovery.delete()
+                restored
             } catch (restoreFailure: Exception) {
                 failure.addSuppressed(restoreFailure)
-                throw VaultError(Ui.documentRestoreFailed).apply { initCause(failure) }
+                throw UnverifiedDocumentWrite(failure)
             }
+            if (!restoredRevision.contentEquals(digest(contents))) throw RestoredDocumentWrite(restoredRevision, failure)
             throw failure
         }
     }
@@ -222,9 +234,13 @@ internal class VaultDocuments(context: Context) {
                 if (size < MIN_ENVELOPE_SIZE || size > stream.available()) throw IOException()
                 val original = ByteArray(size)
                 data.readFully(original)
-                PendingWrite(original, data.readBytes())
+                val replacement = data.readBytes()
+                if (replacement.isEmpty()) throw IOException()
+                PendingWrite(original, replacement)
             }
-        } catch (_: FileNotFoundException) {
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
             null
         }
     }

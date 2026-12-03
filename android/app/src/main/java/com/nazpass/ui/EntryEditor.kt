@@ -17,8 +17,6 @@ import com.nazpass.engine.POOLS
 import com.nazpass.engine.PresetItem
 import com.nazpass.engine.START_WITH_LETTER_KEY
 import com.nazpass.engine.VaultData
-import com.nazpass.engine.VaultError
-import com.nazpass.engine.estimateEntropy
 import com.nazpass.engine.minimumKey
 
 @Composable
@@ -31,7 +29,7 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
                 SectionTab(Ui.rules, draft.rules, Modifier.weight(1f)) { draft.rules = true }
             }
             key(draft.rules) {
-                Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth()) {
+                Pane(Modifier.weight(1f).widthIn(max = formWidth).fillMaxWidth().editorSectionEntrance()) {
                     if (draft.rules) Generator(session, data, draft) else Details(session, data, draft)
                 }
             }
@@ -46,8 +44,8 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
 }
 
 @Composable
-private fun EditorGroup(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, border = panelBorder(),
+private fun EditorGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, border = panelBorder(),
         color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(inset), verticalArrangement = Arrangement.spacedBy(gap), content = content)
     }
@@ -95,17 +93,12 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
     var expanded by remember { mutableStateOf(false) }
     var savingPreset by remember { mutableStateOf(false) }
     var deletingPreset by remember { mutableStateOf(false) }
-    val presets = builtins + data.presets
-    val selected = presets.firstOrNull { it.name == draft.presetChoice && it.matches(recipe) }
-        ?: presets.firstOrNull { it.matches(recipe) }
-    val numericError = draft.numericError
-    val estimate = remember(recipe.mode, recipe.config) {
-        try {
-            estimateEntropy(recipe.mode, recipe.config).let { true to Ui.entropy(it.bits, it.summary) }
-        } catch (error: VaultError) {
-            false to error.message.orEmpty()
-        }
+    val presets = remember(data.presets) { builtins + data.presets }
+    val presentation = remember(recipe.mode, recipe.config, presets, draft.presetChoice) {
+        describeRecipe(recipe.mode, recipe.config, presets, draft.presetChoice)
     }
+    val selected = presentation.preset
+    val numericError = draft.numericError
     EditorGroup {
         Field(Ui.key2, session.generatorText(), { session.changeGeneratorKey(it); draft.keyChanged() }, secret = true)
         Pill(Ui.fingerprint(session.keyFingerprint()))
@@ -120,9 +113,9 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
         }
     }
     Action(Ui.settings) { expanded = !expanded }
-    if (expanded) GeneratorSettings(draft)
-    val validSettings = estimate.first && numericError == null
-    Text(numericError ?: estimate.second,
+    if (expanded) key(recipe.mode) { GeneratorSettings(draft) }
+    val validSettings = presentation.estimate != null && numericError == null
+    Text(numericError ?: presentation.editorEntropy,
         color = if (validSettings) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         Action(Ui.savePreset, validSettings) { savingPreset = true }
@@ -137,8 +130,11 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
         }
     }
     if (draft.password.isNotEmpty()) {
-        Field(Ui.password, draft.password, {}, secret = true, readOnly = true)
-        Action(Ui.copy, draft.canSave) { session.copy(draft.password) }
+        val canCopy = { session.navigation.entry === draft && draft.canSave }
+        ClipboardWrites(canCopy) {
+            Field(Ui.password, draft.password, {}, secret = true, readOnly = true)
+        }
+        Action(Ui.copy, canCopy()) { if (canCopy()) session.copy(draft.password) }
     }
     if (savingPreset) NameSheet(Ui.savePreset, valid = { name ->
         val folded = name.caseFold()
@@ -162,7 +158,7 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
 private fun GeneratorSettings(draft: EntryDraft) {
     val mode = draft.recipe.mode
     if (mode != PASSWORD) {
-        EditorGroup {
+        EditorGroup(Modifier.editorSectionEntrance()) {
             if (mode == PATTERN) Text(Ui.patternHint)
             DEFAULTS.getValue(mode).keys.forEach { Setting(draft, it) }
         }
@@ -173,18 +169,20 @@ private fun GeneratorSettings(draft: EntryDraft) {
         SectionTab(Ui.lengthAndPools, !showSymbols, Modifier.weight(1f)) { showSymbols = false }
         SectionTab(Ui.symbolsAndExclusions, showSymbols, Modifier.weight(1f)) { showSymbols = true }
     }
-    EditorGroup {
-        if (showSymbols) {
-            Setting(draft, CUSTOM_SYMBOLS_KEY)
-            Setting(draft, EXCLUDE_CHARS_KEY)
-            Setting(draft, EXCLUDE_LOOKALIKES_KEY)
-        } else {
-            Setting(draft, LENGTH_KEY)
-            Setting(draft, START_WITH_LETTER_KEY)
-            POOLS.keys.forEach { pool ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    Box(Modifier.weight(1f)) { Setting(draft, pool) }
-                    Box(Modifier.weight(1f)) { Setting(draft, minimumKey(pool)) }
+    key(showSymbols) {
+        EditorGroup(Modifier.editorSectionEntrance()) {
+            if (showSymbols) {
+                Setting(draft, CUSTOM_SYMBOLS_KEY)
+                Setting(draft, EXCLUDE_CHARS_KEY)
+                Setting(draft, EXCLUDE_LOOKALIKES_KEY)
+            } else {
+                Setting(draft, LENGTH_KEY)
+                Setting(draft, START_WITH_LETTER_KEY)
+                POOLS.keys.forEach { pool ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        Box(Modifier.weight(1f)) { Setting(draft, pool) }
+                        Box(Modifier.weight(1f)) { Setting(draft, minimumKey(pool)) }
+                    }
                 }
             }
         }

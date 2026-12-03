@@ -55,12 +55,6 @@ object VaultCrypto {
     fun loadVault(source: InputStream, key: CharArray): VaultData = loadVault(read(source), key)
     fun loadVault(source: InputStream, key: ByteArray): VaultData = loadVault(read(source), key)
 
-    internal fun loadVault(source: InputStream, key: CharArray, checkActive: () -> Unit): VaultData {
-        val envelope = read(source)
-        checkActive()
-        return loadVault(envelope, key)
-    }
-
     fun loadVault(file: File, key: String): VaultData = withPassword(key) { loadVault(file, it) }
     fun loadVault(file: File, key: CharArray): VaultData = loadVault(read(file), key)
     fun loadVault(file: File, key: ByteArray): VaultData = loadVault(read(file), key)

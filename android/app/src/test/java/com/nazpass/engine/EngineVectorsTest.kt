@@ -24,7 +24,7 @@ private const val EXPECTED_FINGERPRINT_FIELD = "expected_fingerprint"
 private const val GENERATOR_KEY_FIELD = "key2"
 private const val WORDLIST_SIZE = 256
 private const val FINGERPRINT_VECTOR_COUNT = 3
-private const val VALIDATION_VECTOR_COUNT = 8
+private const val VALIDATION_VECTOR_COUNT = 9
 private const val ENTROPY_TOLERANCE = 1e-12
 private const val INVALID_LENGTH_TYPE = "Invalid setting for length."
 private const val WIDE_POOL_SIZE = 512
@@ -109,6 +109,16 @@ class EngineVectorsTest {
         }
         assertEquals(DEFAULTS.keys.flatMap { mode -> listOf(mode to LEGACY_DERIVATION, mode to FRAMED_DERIVATION) }.toSet(), covered)
         assertEquals(1, legacyCount)
+    }
+
+    @Test
+    fun changingAnInactiveMinimumDoesNotChangeTheOutputOrEstimate() {
+        val input = (vectors["generator_vectors"] as List<*>).map { it.jsonObject() }
+            .single { it[NAME_FIELD] == "password_inactive_minimum" }.getValue(VECTOR_INPUT_FIELD).jsonObject()
+        val original = input[CONFIG_FIELD].jsonObject()
+        val reset = original - minimumKey(UPPER_KEY)
+        assertEquals(generate(input), generate(input + (CONFIG_FIELD to reset)))
+        assertEquals(estimateEntropy(PASSWORD, original), estimateEntropy(PASSWORD, reset))
     }
 
     @Test

@@ -1,4 +1,17 @@
 {
+  "legacy_derivation_serialization": {
+    "implicit": {
+      "mode": "pin",
+      "config": {},
+      "password": "123456"
+    },
+    "explicit": {
+      "mode": "pin",
+      "config": {},
+      "password": "123456",
+      "derivation": 1
+    }
+  },
   "wordlist": {
     "count": 256,
     "sha256": "5b766362edcd6cecf532cd3b4a118b91516118422b40e195fab3bc217083827f",
@@ -23,6 +36,43 @@
     }
   ],
   "generator_vectors": [
+    {
+      "name": "password_inactive_minimum",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "upper": false,
+          "min_upper": 64
+        }
+      },
+      "expected_secret": "7-h+=&x#2y_q9z@9",
+      "expected_entropy": {
+        "bits": 89.83535750584333,
+        "summary": "49 characters in pool"
+      }
+    },
+    {
+      "name": "passphrase_unicode_separator",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "passphrase",
+        "config": {
+          "separator": "\u2028\ud83d\udd11e\u0301"
+        }
+      },
+      "expected_secret": "Drum\u2028\ud83d\udd11e\u0301Index\u2028\ud83d\udd11e\u0301Bead\u2028\ud83d\udd11e\u0301Film70",
+      "expected_entropy": {
+        "bits": 38.64385618977472,
+        "summary": "256 words + 2 digits"
+      }
+    },
     {
       "name": "password_default",
       "input": {
@@ -370,6 +420,23 @@
     }
   ],
   "validation_errors": [
+    {
+      "name": "password_inactive_minimum_out_of_range",
+      "input": {
+        "key2": "sample key 2",
+        "label": "fb",
+        "identifier": "a@gmail.com",
+        "version": 1,
+        "mode": "password",
+        "config": {
+          "upper": false,
+          "min_upper": 65
+        }
+      },
+      "expected_error_type": "VaultError",
+      "expected_generate_error": "Minimum upper must be an integer from 0 to 64.",
+      "expected_entropy_error": "Minimum upper must be an integer from 0 to 64."
+    },
     {
       "name": "password_empty_upper_pool",
       "input": {

@@ -48,6 +48,34 @@ class VaultDocumentsTest {
         assertEquals(original, documents.read(document, key))
     }
 
+    @Test fun reopensAndRepairsAnInterruptedDocumentUsingItsEncryptedJournal() {
+        val document = documents.select(TestDocumentProvider.uri)
+        val key = TEST_KEY.toCharArray()
+        val original = emptyVault().copy(identifiers = listOf(TEST_LOGIN))
+        documents.write(document, key, original, true) {}
+        provider.interruptStagedWrite(app, documents, document, key, emptyVault())
+
+        val recovered = documents.readRevision(document, key) {}
+        assertTrue(recovered.recovered)
+        assertEquals(original, recovered.data)
+        documents.write(document, key, recovered.data, false, recovered.revision) {}
+        val repaired = documents.readRevision(document, key) {}
+        assertFalse(repaired.recovered)
+        assertEquals(original, repaired.data)
+    }
+
+    @Test fun malformedJournalDoesNotPreventOpeningThePrimaryEnvelope() {
+        val document = documents.select(TestDocumentProvider.uri)
+        val key = TEST_KEY.toCharArray()
+        val original = emptyVault().copy(identifiers = listOf(TEST_LOGIN))
+        documents.write(document, key, original, true) {}
+        val primary = provider.file.readBytes()
+        provider.interruptStagedWrite(app, documents, document, key, emptyVault())
+        app.noBackupFilesDir.listFiles().orEmpty().single { it.extension == "pending" }.writeBytes(byteArrayOf())
+        provider.file.writeBytes(primary)
+        assertEquals(original, documents.read(document, key))
+    }
+
     @Test fun rejectsStaleRevisionsBeforeOpeningTheWriteStream() {
         val document = documents.select(TestDocumentProvider.uri)
         val key = TEST_KEY.toCharArray()

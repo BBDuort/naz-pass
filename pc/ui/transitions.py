@@ -52,6 +52,15 @@ def fade_current_page(container):
     fade.play(page)
 
 
+def remaining_page_fade(widget):
+    fade = widget.window().findChild(PageFade, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    if fade is not None and fade.state() == QAbstractAnimation.State.Running:
+        page = fade.targetObject().parent()
+        if page is widget or page.isAncestorOf(widget):
+            return fade.duration() - fade.currentTime()
+    return 0
+
+
 class FadeStack(QStackedWidget):
     def __init__(self):
         super().__init__()

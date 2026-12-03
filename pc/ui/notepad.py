@@ -6,8 +6,9 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
+from .reveal_dialogs import rename_text
 from .theme import TOKENS
-from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_depth
+from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_depth, item_ancestors
 from .widgets import PrivateNoteEdit, add_button, confirm, size_explorer_splitter
 
 
@@ -84,6 +85,8 @@ class Notepad(QSplitter):
         with QSignalBlocker(self.editor):
             self.editor.setReadOnly(not is_note)
             self.editor.setPlainText(node["content"] if is_note else "")
+        if is_note:
+            self.editor.start_reveal()
 
     def sync_content(self):
         item = self.tree.currentItem()
@@ -95,7 +98,10 @@ class Notepad(QSplitter):
                 self.changed.emit()
 
     def prompt_name(self, title, name=""):
-        name, accepted = QInputDialog.getText(self, title, "Name", text=name)
+        if name:
+            name, accepted = rename_text(QInputDialog.getText, self, title, "Name", text=name)
+        else:
+            name, accepted = QInputDialog.getText(self, title, "Name", text=name)
         if accepted:
             name = name.strip()
             if name:
@@ -148,10 +154,10 @@ class Notepad(QSplitter):
             return
         node = self.tree.node_for(item)
         kind = node["type"]
-        message = f"Delete {node['name']}?"
-        if kind == "folder":
-            message = f"Delete {node['name']} and everything in it?"
-        if not confirm(self, f"Delete {kind}?", message):
+        names = [self.tree.node_for(ancestor)["name"] for ancestor in item_ancestors(item)]
+        path = " / ".join([*reversed(names), node["name"]])
+        message = "Delete this folder and everything in it?" if kind == "folder" else "Delete this note?"
+        if not confirm(self, f"Delete {kind}?", message, reveal_target=path):
             return
 
         parent = item.parent()

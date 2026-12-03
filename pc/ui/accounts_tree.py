@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, ROLE, folder_height, item_depth
+from .reveal_dialogs import rename_text
+from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, ROLE, folder_height, item_ancestors, item_depth
 from .widgets import add_button, confirm, make_line_edit
 
 
@@ -74,6 +75,10 @@ class AccountsTree(QGroupBox):
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.menu)
         layout.addWidget(self.tree, 1)
+        self.empty_state = QLabel()
+        self.empty_state.setProperty("muted", True)
+        self.empty_state.setWordWrap(True)
+        layout.addWidget(self.empty_state)
         self.rebuild("root")
         self.tree.currentItemChanged.connect(self.choose)
         self.search.textChanged.connect(self.filter)
@@ -110,13 +115,13 @@ class AccountsTree(QGroupBox):
         self.buttons()
 
     def filter(self):
-        query = self.search.text().casefold()
+        query = self.search.text().strip().casefold()
 
         def visit(node):
             item = self.tree.items[node["id"]]
             if node["type"] == "folder":
                 children = [visit(child) for child in node["children"]]
-                visible = not query or any(children) or node is self.root
+                visible = not query or any(children)
                 if query and any(children):
                     item.setExpanded(True)
             else:
@@ -124,16 +129,33 @@ class AccountsTree(QGroupBox):
                 for field in node["custom_fields"]:
                     fields.extend((field["key"], field["value"]))
                 visible = any(query in field.casefold() for field in fields)
-            item.setHidden(not visible)
+            item.setHidden(not visible and node is not self.root)
             return visible
-        visit(self.root)
+        has_results = visit(self.root)
+        if query and not has_results:
+            message = "No matching accounts."
+        elif not self.root["children"]:
+            message = "Add an account or folder."
+        else:
+            message = ""
+        self.empty_state.setText(message)
+        self.empty_state.setVisible(bool(message))
+        current = self.tree.currentItem()
+        if current is not None and current.isHidden():
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(None)
+                self.tree.clearSelection()
+            self.workspace.clear_filtered_selection()
         self.buttons()
 
     def current(self):
-        return self.tree.node_for(self.tree.currentItem())
+        item = self.tree.currentItem()
+        return self.tree.node_for(item) if item is not None else None
 
     def parent_folder(self):
         item = self.tree.currentItem()
+        if item is None:
+            return self.root
         node = self.tree.node_for(item)
         return node if node["type"] == "folder" else self.tree.node_for(item.parent())
 
@@ -155,13 +177,13 @@ class AccountsTree(QGroupBox):
         self.buttons()
 
     def new_entry(self):
+        parent_id = self.parent_folder()["id"]
         if self.workspace.select(None):
-            folder = self.parent_folder()
             self.search.clear()
             with QSignalBlocker(self.tree):
-                self.tree.setCurrentItem(self.tree.items[folder["id"]])
+                self.tree.setCurrentItem(self.tree.items[parent_id])
             self.buttons()
-            self.workspace.edit_entry()
+            self.workspace.edit_entry(parent_id=parent_id)
             self.workspace.editor.label.setFocus()
 
     def create_folder(self):
@@ -181,20 +203,18 @@ class AccountsTree(QGroupBox):
 
     def copy(self):
         node = self.current()
-        if node["type"] == "account":
+        if node is not None and node["type"] == "account":
             self.workspace.window.copy_password(node["password"])
 
     def rename(self):
         node = self.current()
-        if node is self.root:
+        if node is None or node is self.root:
             return
         if node["type"] == "account":
-            self.workspace.edit_entry()
-            self.workspace.editor.label.setFocus()
-            self.workspace.editor.label.selectAll()
+            self.workspace.rename_entry()
             self.workspace.banner.notify("Edit the service label, then generate and save the entry.")
             return
-        name, ok = QInputDialog.getText(self, "Rename folder", "Folder name", text=node["name"])
+        name, ok = rename_text(QInputDialog.getText, self, "Rename folder", "Folder name", text=node["name"])
         if ok and name.strip() and name.strip() != node["name"]:
             node["name"] = name.strip()
             self.tree.refresh_folder(self.tree.items[node["id"]])
@@ -202,7 +222,7 @@ class AccountsTree(QGroupBox):
 
     def move(self):
         node = self.current()
-        if node is self.root:
+        if node is None or node is self.root:
             return
         parent = self.tree.node_for(self.tree.currentItem().parent())
         dialog = FolderPicker(self.root, node, parent, self)
@@ -217,13 +237,16 @@ class AccountsTree(QGroupBox):
 
     def delete(self):
         node = self.current()
-        if node is self.root:
+        if node is None or node is self.root:
             return
-        name = node.get("name", node.get("label"))
-        message = f"Delete {name} and everything in it?" if node["type"] == "folder" else f"Delete {name} and its password?"
+        is_folder = node["type"] == "folder"
+        name = node["name"] if is_folder else node["label"] or "(untitled)"
+        names = [self.tree.node_for(ancestor)["name"] for ancestor in item_ancestors(self.tree.currentItem())]
+        path = " / ".join([*reversed(names), name])
+        message = "Delete this folder and everything in it?" if is_folder else "Delete this account and its password?"
         if self.workspace.editor.draft():
             message += "\nThis also discards the current entry draft."
-        if confirm(self, "Delete selected item?", message):
+        if confirm(self, "Delete selected item?", message, reveal_target=path):
             parent = self.tree.node_for(self.tree.currentItem().parent())
             parent["children"].remove(node)
             self.workspace.load_form(None)

@@ -251,7 +251,7 @@ def apply_theme(window, dark):
     roles = {
         "Window": "base", "Base": "inset", "AlternateBase": "alternate", "Button": "button",
         "WindowText": "text", "Text": "text", "ButtonText": "text", "PlaceholderText": "muted",
-        "Highlight": "selection", "HighlightedText": "check_ink", "ToolTipBase": "card",
+        "Highlight": "selection", "HighlightedText": "check_ink", "ToolTipBase": "card", "Link": "focus",
         "ToolTipText": "text", "Mid": "border", "Dark": "edge", "Light": "control_hover",
     }
     for role, key in roles.items():

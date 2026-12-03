@@ -151,7 +151,7 @@ class Gate(QWidget):
 
         def open_file():
             if creating:
-                return create_vault(path, appkey, replace, expected_revision=revision, with_revision=True)
+                return create_vault(path, appkey, replace, expected_revision=revision)
             return engine.load_vault_revision(path, appkey)
 
         self.window.run(self, "Deriving vault key...", open_file,

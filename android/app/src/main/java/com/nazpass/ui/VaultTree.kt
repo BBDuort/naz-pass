@@ -50,6 +50,14 @@ internal fun FolderNode.put(parent: String, item: TreeNode) = transform(parent) 
 internal fun FolderNode.replace(item: TreeNode) = transform(item.id) { item }
 internal fun FolderNode.remove(id: String) = transform(id) { null }
 
+internal fun FolderNode.rename(id: String, name: String) = transform(id) {
+    when (it) {
+        is FolderNode -> it.copy(name = name)
+        is NoteNode -> it.copy(name = name)
+        is AccountNode -> it
+    }
+}
+
 internal fun Collection<Located>.destinations(item: Located): List<Located> {
     val parentId = item.parents.last().id
     val depth = item.parents.size

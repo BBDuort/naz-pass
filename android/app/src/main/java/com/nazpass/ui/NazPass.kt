@@ -52,7 +52,7 @@ internal fun NazPass(session: VaultSession) {
                         }
                     }
                     session.notice?.let { NoticeBanner(it) }
-                    if (session.clipboard.seconds > 0) ClipboardCountdown(session.clipboard)
+                    if (session.clipboard.seconds > 0 || session.clipboard.showExpired) ClipboardCountdown(session.clipboard)
                 }
                 if (session.busy) Dialog({}, properties = DialogProperties(dismissOnBackPress = false,
                     dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn)) {
@@ -98,7 +98,7 @@ private fun ClipboardCountdown(clipboard: SecretClipboard) {
             Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Timer, null)
                 Text(Ui.expires(clipboard.seconds), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Action(Ui.clear, act = clipboard::clear)
+                if (clipboard.seconds > 0) Action(Ui.clear, act = clipboard::clear)
             }
             LinearProgressIndicator(progress = { clipboard.seconds.toFloat() / CLIP_SECONDS }, modifier = Modifier.fillMaxWidth())
         }

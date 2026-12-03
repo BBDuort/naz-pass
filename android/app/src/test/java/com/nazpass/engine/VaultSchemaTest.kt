@@ -27,6 +27,22 @@ private const val INVALID_LEGACY_HINT = 4
 
 class VaultSchemaTest {
     @Test
+    fun preservesExplicitAndImplicitLegacyDerivationInEncryptedVaults() {
+        val base = account(PIN, emptyMap(), VALID_TEST_PIN)
+        val empty = vaultWith(base).toJsonObject()
+        val accounts = empty[ACCOUNTS_FIELD].jsonObject()
+        val rawAccount = (accounts[CHILDREN_FIELD] as List<*>).single().jsonObject()
+        for ((label, fixture) in vectors["legacy_derivation_serialization"].jsonObject()) {
+            val raw = rawAccount + fixture.jsonObject()
+            val rawVault = empty + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(raw))))
+            val vault = migrateVault(jsonBytes(rawVault).decodeToString())
+            val reloaded = VaultCrypto.loadVault(VaultCrypto.saveVault("fixture key", vault), "fixture key")
+            val savedFolder = reloaded.toJsonObject()[ACCOUNTS_FIELD].jsonObject()
+            assertEquals(label, raw, (savedFolder[CHILDREN_FIELD] as List<*>).single())
+        }
+    }
+
+    @Test
     fun putsNotesInsideDepthTwentyFoldersAndRejectsDepthTwentyOne() {
         fun atDepth(depth: Int): VaultData {
             val vault = emptyVault()

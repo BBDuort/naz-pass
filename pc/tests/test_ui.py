@@ -6,17 +6,20 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from threading import Event
 from unittest.mock import patch
 
 from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
 from PyQt6.QtGui import QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QStyle, QStyleOptionButton
 
 from pc import engine
 from pc.ui.account_editor import AccountEditor
 from pc.ui.accounts_tree import FolderPicker
 from pc.ui.banner import NotificationBanner
+from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
+from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
 from pc.ui.system import PROTECTED_NAMES, _source_filenames, check_vault_path
 from pc.ui.theme import DARK, LIGHT, TOKENS
 from pc.ui.transitions import FadeTabs
@@ -49,6 +52,22 @@ class ProtectedNameTests(unittest.TestCase):
             (nested / "ignored.txt").touch()
             (nested / "folder.py").mkdir()
             self.assertEqual(_source_filenames(root), {"future_module.py"})
+
+
+class RevealTimingTests(unittest.TestCase):
+    def test_hold_cubic_sweep_and_glyph_cycle(self):
+        sample_count = 8
+        midpoint = SCRAMBLE_HOLD_MS + REVEAL_SWEEP_MS // 2
+        self.assertEqual(REVEAL_MS, 840)
+        self.assertEqual(settled_count(sample_count, SCRAMBLE_HOLD_MS), 0)
+        self.assertEqual(settled_count(sample_count, midpoint), 1)
+        self.assertEqual(settled_count(sample_count, REVEAL_MS), sample_count)
+        self.assertEqual(substitute_glyph(0, 0), substitute_glyph(0, GLYPH_TICK_MS - 1))
+        self.assertNotEqual(substitute_glyph(0, 0), substitute_glyph(0, GLYPH_TICK_MS))
+
+    def test_grapheme_ranges_use_utf16_and_skip_whitespace_and_controls(self):
+        value = "A\u0301 B\n👩\u200d💻\tC\x00"
+        self.assertEqual(list(revealable_graphemes(value)), [(0, 2), (3, 4), (5, 10), (11, 12)])
 
 
 class DesktopTests(unittest.TestCase):
@@ -188,6 +207,83 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(editor.identifier.currentText(), "alias")
         self.assertFalse(editor.draft())
 
+    def test_new_draft_keeps_its_folder_when_search_clears_the_selection(self):
+        w = self.w
+        tree = w.explorer.tree
+        tree.setCurrentItem(tree.items[self.group["id"]])
+        w.new_entry()
+        w.editor.label.setText("Nested draft")
+        w.explorer.search.setText("no matching accounts")
+        self.assertIsNone(tree.currentItem())
+        self.assertFalse(tree.selectedItems())
+        self.assertIs(w.panes.currentWidget(), w.editor)
+        self.assertEqual(w.draft_parent_id, self.group["id"])
+
+        w.editor.key2.entry.setText("sample key 2")
+        w.editor.generate()
+        self.await_worker()
+        w.editor.save_entry()
+        self.assertEqual(self.group["children"][0]["label"], "Nested draft")
+
+    def test_search_deselects_hidden_details_and_rename_keeps_the_editor_tab(self):
+        w = self.w
+        tree = w.explorer.tree
+        tree.setCurrentItem(tree.items[self.entry["id"]])
+        w.explorer.search.setText("  Example  ")
+        self.assertIs(w.selected, self.entry)
+        w.explorer.search.setText("  ")
+        self.assertFalse(tree.currentItem().isHidden())
+        w.explorer.search.setText("no matching accounts")
+        self.assertIsNone(tree.currentItem())
+        self.assertIsNone(w.selected)
+        self.assertEqual(w.panes.currentIndex(), 0)
+        self.assertEqual(w.explorer.empty_state.text(), "No matching accounts.")
+
+        w.explorer.search.clear()
+        tree.setCurrentItem(tree.items[self.entry["id"]])
+        w.edit_entry()
+        rules = w.editor.tabs.count() - 1
+        w.editor.tabs.setCurrentIndex(rules)
+        w.explorer.search.setText("no matching accounts")
+        self.assertIsNone(w.selected)
+        self.assertIs(w.editing_account, self.entry)
+        w.explorer.search.clear()
+        tree.setCurrentItem(tree.items[self.entry["id"]])
+        w.explorer.rename()
+        self.assertEqual(w.editor.tabs.currentIndex(), rules)
+
+        w.new_entry()
+        w.editor.label.setText("Discard this draft")
+        with patch("pc.ui.workspace.confirm", side_effect=[False, True]):
+            self.click_editor_button("Cancel")
+            self.assertIs(w.panes.currentWidget(), w.editor)
+            self.click_editor_button("Cancel")
+        self.assertEqual(w.panes.currentIndex(), 0)
+        self.assertIsNone(w.draft_parent_id)
+
+    def test_preview_copy_uses_the_same_freshness_rule_as_save(self):
+        editor = self.w.editor
+        recipe = {"upper": False}
+        entry = self.entry | {"version": 1, "mode": "password", "config": recipe, "password": "aaaaaaaaaaaaa1!b"}
+        editor.load(entry)
+        minimum = editor.generator.controls["password"]["min_upper"]
+        self.assertFalse(minimum.isEnabled())
+        minimum.setValue(minimum.maximum())
+        self.assertTrue(editor.copy_password.isEnabled())
+        editor.password.toggle()
+        editor.password.entry.selectAll()
+        with patch.object(editor.password.entry, "copy_value", return_value=True) as selection_copy:
+            editor.password.entry.copy_selection()
+            selection_copy.assert_called_once_with(entry["password"])
+            editor.label.setText("Changed recipe")
+            self.assertFalse(editor.copy_password.isEnabled())
+            editor.password.entry.copy_selection()
+            selection_copy.assert_called_once()
+
+        with patch("pc.ui.window.windows_clipboard") as native_clipboard:
+            self.assertFalse(self.win.copy_password(""))
+            native_clipboard.assert_not_called()
+
     def test_note_edits_keep_untouched_separators_and_use_managed_copy(self):
         note = self.w.editor.note
         text = "first\r\nsecond\u2029third\u2028fourth\U0001f511"
@@ -201,6 +297,129 @@ class DesktopTests(unittest.TestCase):
             edit.selectAll()
             QTest.keyClick(edit, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
             private_copy.assert_called_once_with("private note")
+
+    def test_readonly_password_reveal_changes_paint_without_changing_copy_or_selection(self):
+        w = self.w
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        field = w.detail.password
+        widget = field.entry
+        self.await_fade(w.detail)
+        field.toggle()
+        self.assertTrue(widget.scramble.active)
+        self.assertEqual(widget.scramble.duration(), REVEAL_MS)
+        widget.setFocus()
+        widget.selectAll()
+        self.assertTrue(widget.scramble.active)
+        selection = (widget.selectionStart(), widget.selectionEnd(), widget.cursorPosition())
+        widget.scramble.setCurrentTime(0)
+        with patch("pc.ui.reveal.substitute_glyph", wraps=substitute_glyph) as paint_glyph:
+            scrambled = widget.grab().toImage()
+            self.assertTrue(any(call.args[1] == 0 for call in paint_glyph.call_args_list))
+            widget.scramble.setCurrentTime(GLYPH_TICK_MS)
+            widget.grab()
+            self.assertTrue(any(call.args[1] == GLYPH_TICK_MS for call in paint_glyph.call_args_list))
+        with patch.object(widget, "copy_value", return_value=True) as copy:
+            QTest.keyClick(widget, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+            copy.assert_called_once_with(self.entry["password"])
+        self.assertEqual((widget.selectionStart(), widget.selectionEnd(), widget.cursorPosition()), selection)
+        self.assertTrue(widget.scramble.active)
+        widget.scramble.cancel()
+        self.assertNotEqual(widget.grab().toImage(), scrambled)
+        field.toggle()
+        field.toggle()
+        self.assertTrue(widget.scramble.active)
+        field.toggle()
+        self.assertFalse(widget.scramble.active)
+        self.assertEqual(widget.echoMode(), QLineEdit.EchoMode.Password)
+        self.assertEqual(widget.text(), self.entry["password"])
+
+    def test_prefilled_reveals_interrupt_on_focus_and_tab_hide(self):
+        w = self.w
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        detail = w.detail
+        self.assertTrue(detail.title.scramble.active)
+        self.assertTrue(detail.login.scramble.active)
+        self.assertTrue(detail.note.scramble.active)
+        self.assertTrue(detail.field_reveal.scramble.active)
+        detail.grab()
+        w.edit_entry()
+        self.assertFalse(detail.title.scramble.active)
+        self.assertFalse(detail.field_reveal.scramble.active)
+        editor = w.editor
+        field_name = editor.fields.cellWidget(0, 0)
+        self.assertTrue(editor.label.scramble.active)
+        self.assertTrue(editor.identifier.lineEdit().scramble.active)
+        self.assertTrue(editor.note.scramble.active)
+        self.assertTrue(field_name.scramble.active)
+        editor.label.setFocus()
+        self.assertFalse(editor.label.scramble.active)
+        self.assertTrue(field_name.scramble.active)
+        editor.tabs.setCurrentIndex(editor.tabs.count() - 1)
+        self.assertFalse(field_name.scramble.active)
+        generator_key = editor.key2
+        generator_key.entry.setText("sample key")
+        generator_key.reveal.setFocus()
+        generator_key.toggle()
+        self.assertTrue(generator_key.entry.scramble.active)
+        generator_key.entry.setFocus()
+        self.assertFalse(generator_key.entry.scramble.active)
+
+    def test_notepad_reveal_preserves_unicode_save_and_stops_on_input_and_lock(self):
+        w = self.w
+        note = {"id": engine.new_id(), "type": "note", "name": "Reveal sample",
+                "content": "A\u0301\r\n👩\u200d💻\u2029C"}
+        w.vault["notes"]["children"].append(note)
+        w.tabs.setCurrentWidget(w.notes)
+        w.notes.after_move(note["id"])
+        editor = w.notes.editor
+        self.assertTrue(editor.scramble.active)
+        editor.grab()
+        self.assertEqual(editor.vault_text(), note["content"])
+        self.assertEqual(w.indicator.text(), "Unsaved")
+        w.save()
+        self.await_worker()
+        self.assertEqual(engine.load_vault(self.path, b"master")["notes"]["children"][0], note)
+
+        w.notes.tree.setCurrentItem(w.notes.tree.topLevelItem(0))
+        w.notes.tree.setCurrentItem(w.notes.tree.items[note["id"]])
+        self.assertTrue(editor.scramble.active)
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        QTest.keyClicks(editor, "!")
+        self.assertFalse(editor.scramble.active)
+        self.assertTrue(editor.vault_text().endswith("C!"))
+        editor.start_reveal()
+        self.assertTrue(editor.scramble.active)
+        self.win.auto_lock()
+        self.assertFalse(editor.scramble.active)
+        self.assertFalse(editor.scramble.pending)
+        self.assertIsNone(editor.scramble.reveal_text)
+
+    def test_native_rename_and_delete_dialogs_reveal_their_prefilled_values(self):
+        w = self.w
+        tree = w.explorer.tree
+        tree.setCurrentItem(tree.items[self.group["id"]])
+        observations = []
+
+        def inspect_rename():
+            dialog = self.app.activeModalWidget()
+            field = dialog.findChild(QLineEdit)
+            observations.append((field.text(), field.scramble.active))
+            QTest.keyClicks(field, "X")
+            observations.append(field.scramble.active)
+            dialog.reject()
+
+        def inspect_delete():
+            dialog = self.app.activeModalWidget()
+            path = next(label for label in dialog.findChildren(QLabel) if hasattr(label, "scramble"))
+            observations.append((path.text(), path.scramble.active))
+            dialog.reject()
+
+        QTimer.singleShot(GLYPH_TICK_MS, inspect_rename)
+        w.explorer.rename()
+        QTimer.singleShot(GLYPH_TICK_MS, inspect_delete)
+        w.explorer.delete()
+        self.assertEqual(observations, [(self.group["name"], True), False, ("Accounts / Gaming", True)])
+        self.assertIn(self.group["id"], tree.items)
 
     def test_stale_workspace_save_keeps_external_revision_and_local_edits(self):
         external = engine.empty_vault()
@@ -476,16 +695,55 @@ class DesktopTests(unittest.TestCase):
         old_key = self.win.appkey
         pending = bytearray(b"next master")
         self.assertEqual(self.win.idle_timer.interval(), 300000)
-        w.write_vault(pending)
-        self.win.auto_lock()
-        self.assertIsNone(self.win.workspace)
+        self.lock_during_write(lambda: w.write_vault(pending), entered_commit=True)
         self.assertFalse(any(old_key))
         self.assertFalse(any(pending))
         for container in (self.entry, self.group, account_fields, note, w.vault):
             self.assertFalse(container)
-        self.await_worker()
-        self.assertIn("new key", self.win.gate.banner.message.text())
+        self.assertIn("new Key 1", self.win.gate.banner.message.text())
         self.assertTrue(engine.load_vault(self.path, b"next master")["accounts"]["children"])
+
+    def lock_during_write(self, start, *, entered_commit):
+        reached_boundary, resume = Event(), Event()
+        save_vault = engine.save_vault
+
+        def pause_at_boundary(*args, before_commit, **kwargs):
+            def blocked_commit():
+                if entered_commit:
+                    before_commit()
+                reached_boundary.set()
+                if not resume.wait(timeout=10):
+                    raise AssertionError("Test did not release the commit boundary")
+                if not entered_commit:
+                    before_commit()
+            return save_vault(*args, before_commit=blocked_commit, **kwargs)
+
+        with patch.object(engine, "save_vault", side_effect=pause_at_boundary):
+            try:
+                start()
+                self.assertTrue(reached_boundary.wait(timeout=10))
+                self.win.auto_lock()
+                self.assertIsNone(self.win.workspace)
+            finally:
+                resume.set()
+            self.await_worker()
+
+    def test_idle_lock_cancels_a_save_before_replacement(self):
+        self.lock_during_write(self.w.save, entered_commit=False)
+        self.assertFalse(self.path.exists())
+        self.assertIn("cancelled before commit", self.win.gate.banner.message.text())
+
+    def test_idle_lock_reports_a_committed_save(self):
+        self.lock_during_write(self.w.save, entered_commit=True)
+        self.assertTrue(engine.load_vault(self.path, b"master")["accounts"]["children"])
+        self.assertIn("Vault saved.", self.win.gate.banner.message.text())
+
+    def test_identical_key_replacement_is_rejected_and_erased(self):
+        candidate = bytearray(self.win.appkey)
+        self.w.write_vault(candidate)
+        self.assertFalse(any(candidate))
+        self.assertIn("must differ", self.w.banner.message.text())
+        self.assertIsNone(self.win.thread)
 
     def test_native_drag_gesture_in_both_explorers(self):
         if self.app.platformName() != "minimal":

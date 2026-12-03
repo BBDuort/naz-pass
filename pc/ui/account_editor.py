@@ -7,8 +7,9 @@ from PyQt6.QtWidgets import (
 
 from . import engine
 from .generator_panel import GeneratorPanel
+from .reveal_widgets import LineReveal
 from .theme import TOKENS
-from .transitions import FadeTabs
+from .transitions import FadeTabs, remaining_page_fade
 from .widgets import (
     FIELD_HEADERS, AccountNoteEdit, PrivateLineEdit, SecretField, StyledComboBox, StyledSpinBox,
     add_button, make_line_edit,
@@ -16,6 +17,14 @@ from .widgets import (
 
 
 FIELDS_MIN_HEIGHT = 80
+
+
+def recipe_with_active_minimums(params):
+    if params["mode"] != "password":
+        return params
+    config = params["config"]
+    inactive = {f"min_{pool}" for pool in engine.POOLS if not config[pool]}
+    return {**params, "config": {name: value for name, value in config.items() if name not in inactive}}
 
 
 class AccountEditor(QWidget):
@@ -43,6 +52,7 @@ class AccountEditor(QWidget):
         layout.addWidget(self.tabs, 1)
         self._build_details(copy)
         self._build_rules(copy, vault["presets"])
+        self.tabs.currentChanged.connect(self.reveal_details)
 
         for field in (self.label, self.note, self.password.entry):
             field.textChanged.connect(self.form_changed)
@@ -57,16 +67,19 @@ class AccountEditor(QWidget):
 
     def _build_details(self, copy):
         details = QWidget()
+        self.details = details
         details_layout = QVBoxLayout(details)
         form = QFormLayout()
         details_layout.addLayout(form)
         self.tabs.addTab(details, "Details")
         self.label = make_line_edit()
+        self.label.scramble = LineReveal(self.label)
         form.addRow("Service / Label", self.label)
 
         self.identifier = StyledComboBox()
         self.identifier.setEditable(True)
         self.identifier.setLineEdit(PrivateLineEdit(copy))
+        self.identifier.lineEdit().scramble = LineReveal(self.identifier.lineEdit())
         self.identifier.setInsertPolicy(StyledComboBox.InsertPolicy.NoInsert)
         self.identifier.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         identifiers = QHBoxLayout()
@@ -126,10 +139,10 @@ class AccountEditor(QWidget):
         self.generator.presets_changed.connect(self.vault_changed.emit)
         self.generator.message.connect(lambda message: self.message.emit(message, "warning"))
         output = QFormLayout()
-        self.password = SecretField(readonly=True, copy=copy)
+        self.password = SecretField(readonly=True, copy=copy, can_copy=self.can_use_preview)
         password_row = QHBoxLayout()
         password_row.addWidget(self.password, 1)
-        self.copy_password = add_button(password_row, "Copy", lambda: self.copy(self.password.entry.text()))
+        self.copy_password = add_button(password_row, "Copy", self.copy_preview)
         self.copy_password.setAccessibleName("Copy generated password")
         self.copy_password.setEnabled(False)
         output.addRow("Generated Password", password_row)
@@ -141,8 +154,21 @@ class AccountEditor(QWidget):
         right_layout.addStretch(1)
 
     def show_entry(self, has_account):
-        self.back.setVisible(has_account)
+        self.back.setText("Back to Details" if has_account else "Cancel")
         self.tabs.setCurrentIndex(0)
+
+    def reveal_details(self):
+        if self.tabs.currentWidget() is not self.details or not self.details.isVisible():
+            return
+        delay = remaining_page_fade(self.details)
+        entries = [self.label, self.identifier.lineEdit()]
+        entries.extend(self.fields.cellWidget(row, column)
+                       for row in range(self.fields.rowCount()) for column in range(len(FIELD_HEADERS)))
+        for entry in entries:
+            if not entry.hasFocus():
+                entry.scramble.play(delay=delay)
+        if not self.note.hasFocus():
+            self.note.start_reveal()
 
     def form_changed(self):
         if not self.loading:
@@ -150,7 +176,14 @@ class AccountEditor(QWidget):
             self.changed.emit()
 
     def update_copy_button(self):
-        self.copy_password.setEnabled(bool(self.password.entry.text()) and self.generated_for == self.params())
+        self.copy_password.setEnabled(self.can_use_preview())
+
+    def can_use_preview(self):
+        return bool(self.password.entry.text()) and self.generated_for == recipe_with_active_minimums(self.params())
+
+    def copy_preview(self):
+        if self.can_use_preview():
+            self.copy(self.password.entry.text())
 
     def snapshot(self):
         return self.params(), self.custom_fields(), self.password.entry.text(), self.note.vault_text()
@@ -176,6 +209,7 @@ class AccountEditor(QWidget):
         for column, (text, example) in enumerate(cells):
             entry = PrivateLineEdit(self.copy)
             entry.setText(text)
+            entry.scramble = LineReveal(entry)
             entry.setPlaceholderText(example)
             label = FIELD_HEADERS[column]
             entry.setAccessibleName(f"Field {row + 1} {label}")
@@ -224,7 +258,7 @@ class AccountEditor(QWidget):
         self.stored_derivation = account.get(engine.DERIVATION_FIELD, engine.LEGACY_DERIVATION) if account else engine.FRAMED_DERIVATION
         self.stored_version = account["version"] if account else None
         self.output_derivation = self.stored_derivation
-        self.generated_for = self.params() if account is not None else None
+        self.generated_for = recipe_with_active_minimums(self.params()) if account is not None else None
         self.baseline = self.snapshot()
         self.loading = False
         self.update_copy_button()
@@ -276,7 +310,7 @@ class AccountEditor(QWidget):
         def generated(password):
             self.output_derivation = derivation
             self.fresh_preview = True
-            self.generated_for = params
+            self.generated_for = recipe_with_active_minimums(params)
             self.password.entry.setText(password)
             self.update_copy_button()
             self.message.emit("Password generated. Use Save Entry to keep it.", "success")
@@ -287,7 +321,7 @@ class AccountEditor(QWidget):
     def save_entry(self):
         params = self.params()
         password = self.password.entry.text()
-        if self.generated_for != params or not password:
+        if not self.can_use_preview():
             self.message.emit("Generate a password for the current settings first.", "warning")
             return
         self.entry_ready.emit({

@@ -1,0 +1,66 @@
+package com.nazpass.engine
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LiveVaultRoundTripTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun pcAndroidPcPreservesDataAndFormattingAcrossKeyRotation() {
+        val python = System.getenv("NAZPASS_PC_PYTHON").orEmpty()
+        assumeTrue("Set NAZPASS_PC_PYTHON to the PC virtual environment's Python executable.", python.isNotEmpty())
+        val vectors = File(requireNotNull(System.getProperty("nazpass.vectors"))).absoluteFile
+        val specDirectory = requireNotNull(vectors.parentFile)
+        val repo = requireNotNull(specDirectory.parentFile)
+        val directory = temporary.root
+        runPc(python, repo, directory, "generate")
+        val pc = VaultCrypto.loadVault(File(directory, "pc.json"), ORIGINAL_KEY)
+        val work = pc.accounts.children.single() as FolderNode
+        val accounts = work.children.map { it as AccountNode }
+        assertEquals(DEFAULTS.keys, accounts.map { it.mode }.toSet())
+        assertTrue(accounts.first().explicitLegacyDerivation)
+        for (account in accounts) {
+            assertEquals(account.password, generateSecret(pc.savedKey2, account.label, account.identifier,
+                account.version, account.mode, account.config, account.derivation))
+        }
+        val first = accounts.first()
+        val updated = first.copy(customFields = listOf(first.customFields.single().copy(value = ANDROID_VALUE)))
+        val journal = pc.notes.children.single() as FolderNode
+        val note = (journal.children.single() as NoteNode).copy(content = ANDROID_NOTE)
+        val edited = pc.copy(
+            accounts = pc.accounts.copy(children = listOf(work.copy(children = listOf(updated) + accounts.drop(1)))),
+            notes = pc.notes.copy(children = listOf(journal.copy(children = listOf(note)))),
+        )
+        val exchanged = File(directory, "android.json")
+        VaultCrypto.saveVault(exchanged, ROTATED_KEY, edited)
+        assertVaultError(INCORRECT_VAULT_KEY) { VaultCrypto.loadVault(exchanged, ORIGINAL_KEY) }
+        runPc(python, repo, directory, "verify")
+        assertEquals(edited, VaultCrypto.loadVault(exchanged, ROTATED_KEY))
+    }
+
+    private fun runPc(python: String, repo: File, directory: File, phase: String) {
+        val log = File(directory, "$phase.log")
+        val process = ProcessBuilder(python, "-B", "-m", "spec.round_trip", phase, directory.absolutePath)
+            .directory(repo).redirectErrorStream(true).redirectOutput(log).start()
+        if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("PC interoperability step timed out: $phase")
+        }
+        assertEquals(log.readText(), 0, process.exitValue())
+    }
+
+    private companion object {
+        const val PROCESS_TIMEOUT_SECONDS = 30L
+        const val ORIGINAL_KEY = "PC interoperability fixture key"
+        const val ROTATED_KEY = "Android interoperability fixture key"
+        const val ANDROID_VALUE = "Modified on Android 🔒"
+        const val ANDROID_NOTE = "Updated on Android\r\nUnicode stays exact: 🔑\u2028e\u0301"
+    }
+}

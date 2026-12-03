@@ -22,9 +22,16 @@ class NotificationBanner(QFrame):
         self.message.setWordWrap(True)
         layout.addWidget(self.badge)
         layout.addWidget(self.message, 1)
+        self.clip = None
+        if clear_clipboard is not None:
+            self.build_countdown(layout, clear_clipboard)
+        self.clear()
+
+    def build_countdown(self, layout, clear_clipboard):
         self.clip = QWidget()
         controls = QHBoxLayout(self.clip)
         controls.setContentsMargins(*TOKENS["no_margins"])
+        controls.addWidget(QLabel("Clipboard clears in"))
         self.seconds = QLabel()
         self.seconds.setProperty("badge", True)
         self.seconds.setProperty("mono", True)
@@ -39,13 +46,12 @@ class NotificationBanner(QFrame):
         self.progress.setFixedSize(*CLIPBOARD_PROGRESS_SIZE)
         controls.addWidget(self.seconds)
         controls.addWidget(self.progress)
-        self.clear_button = add_button(controls, "Clear Now", clear_clipboard) if clear_clipboard else None
+        self.clear_button = add_button(controls, "Clear clipboard", clear_clipboard)
         self.hide_countdown = QTimer(self)
         self.hide_countdown.setSingleShot(True)
         self.hide_countdown.timeout.connect(lambda: self.countdown(None))
         layout.addWidget(self.clip)
         self.clip.hide()
-        self.clear()
 
     def notify(self, message, severity="info"):
         self.badge.setText(severity.title())
@@ -57,15 +63,14 @@ class NotificationBanner(QFrame):
         self.sync_visibility()
 
     def sync_visibility(self):
-        self.setVisible(bool(self.message.text()) or self.clip.isVisible())
-        # A countdown can begin before its containing screen is shown.
-        if self.isHidden() and not self.clip.isHidden():
-            self.show()
+        self.setVisible(bool(self.message.text()) or (self.clip is not None and not self.clip.isHidden()))
 
     def clear(self):
         self.notify("")
 
     def countdown(self, milliseconds):
+        if self.clip is None:
+            return
         self.hide_countdown.stop()
         self.clip.setVisible(milliseconds is not None)
         if milliseconds is None:
@@ -73,11 +78,11 @@ class NotificationBanner(QFrame):
         else:
             seconds = (milliseconds + MILLISECONDS_PER_SECOND - 1) // MILLISECONDS_PER_SECOND
             self.seconds.setText(f"{seconds}s")
+            self.seconds.setAccessibleName(f"Clipboard clears in {seconds}s")
             if milliseconds and self.animation.state() != QAbstractAnimation.State.Running:
                 self.animation.start()
             self.animation.setCurrentTime(CLIPBOARD_TIMEOUT_MS - milliseconds)
-            if self.clear_button:
-                self.clear_button.setVisible(milliseconds > 0)
+            self.clear_button.setVisible(milliseconds > 0)
             if milliseconds == 0:
                 self.progress.setValue(0)
                 self.hide_countdown.start(TOKENS["expiry_hold_ms"])

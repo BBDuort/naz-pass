@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.nazpass.ui
 
 import androidx.compose.foundation.ScrollState
@@ -30,11 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -43,44 +39,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.nazpass.engine.nameHasText
 
-private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val MULTILINE_ROWS = 4
 private const val SINGLE_LINE_ROWS = 1
-
-private fun ClipEntry?.primaryText(): String? {
-    val clipData = this?.clipData ?: return null
-    return if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
-        clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text?.toString()
-    } else null
-}
-
-@Composable
-internal fun PrivateContent(session: VaultSession, content: @Composable () -> Unit) {
-    val old = LocalClipboardManager.current
-    val modern = LocalClipboard.current
-    val secure = session.clipboard
-    val epoch = session.generation
-    val active = remember(session, epoch) { { session.generation == epoch && session.touch() } }
-    val clipboard = remember(modern, active) {
-        object : Clipboard by modern {
-            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-                if (active()) clipEntry.primaryText()?.let(secure::copy)
-            }
-        }
-    }
-    val legacy = remember(old, active) {
-        object : androidx.compose.ui.platform.ClipboardManager by old {
-            override fun setText(annotatedString: AnnotatedString) {
-                if (active()) secure.copy(annotatedString.text)
-            }
-            override fun setClip(clipEntry: ClipEntry?) {
-                if (active()) clipEntry.primaryText()?.let(secure::copy)
-            }
-        }
-    }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides null, LocalClipboard provides clipboard,
-        LocalClipboardManager provides legacy, LocalTouch provides active, content = content)
-}
 
 internal val LocalTouch = staticCompositionLocalOf<() -> Boolean> { { true } }
 
@@ -130,44 +90,47 @@ internal fun Field(
     var interrupted by remember { mutableStateOf(false) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val interaction = remember { MutableInteractionSource() }
-    val transformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None
+    val masked = secret && !visible
+    val transformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None
     val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
     val showReveal = if (secret) visible else revealOnOpen
     val elapsed = rememberRevealElapsed(showReveal && !interrupted, value.isNotEmpty())
-    BasicTextField(value, {
-        if (touch()) {
-            interrupted = true
-            change(it)
-        }
-    }, modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth, minHeight = OutlinedTextFieldDefaults.MinHeight)
-        .onFocusChanged { if (it.isFocused && !readOnly) interrupted = true },
-        enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
-        textStyle = style, keyboardOptions = options, interactionSource = interaction,
-        onTextLayout = { layout = it }, cursorBrush = SolidColor(colors.primary),
-        decorationBox = { inner ->
-            OutlinedTextFieldDefaults.DecorationBox(
-                value, { Box(Modifier.revealText(value, style, elapsed, { layout }, showReveal && !interrupted)) { inner() } },
-                enabled = enabled, singleLine = !multiline, visualTransformation = transformation,
-                interactionSource = interaction, label = { Text(label) }, colors = fieldColors,
-                trailingIcon = if (secret) ({
-                    IconButton({
-                        if (touch()) {
-                            interrupted = false
-                            visible = !visible
+    key(readOnly && masked) {
+        BasicTextField(value, {
+            if (touch()) {
+                interrupted = true
+                change(it)
+            }
+        }, modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth, minHeight = OutlinedTextFieldDefaults.MinHeight)
+            .onFocusChanged { if (it.isFocused && !readOnly) interrupted = true },
+            enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
+            textStyle = style, keyboardOptions = options, interactionSource = interaction,
+            onTextLayout = { layout = it }, cursorBrush = SolidColor(colors.primary),
+            decorationBox = { inner ->
+                OutlinedTextFieldDefaults.DecorationBox(
+                    value, { Box(Modifier.revealText(value, style, elapsed, { layout }, showReveal && !interrupted)) { inner() } },
+                    enabled = enabled, singleLine = !multiline, visualTransformation = transformation,
+                    interactionSource = interaction, label = { Text(label) }, colors = fieldColors,
+                    trailingIcon = if (secret) ({
+                        IconButton({
+                            if (touch()) {
+                                interrupted = false
+                                visible = !visible
+                            }
+                        }, Modifier.padding(end = tight), enabled = enabled) {
+                            Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                if (visible) Ui.hide else Ui.show)
                         }
-                    }, Modifier.padding(end = tight), enabled = enabled) {
-                        Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            if (visible) Ui.hide else Ui.show)
-                    }
-                }) else null,
-                container = {
-                    OutlinedTextFieldDefaults.Container(
-                        enabled = enabled, isError = false, interactionSource = interaction,
-                        colors = fieldColors, shape = MaterialTheme.shapes.small,
-                    )
-                },
-            )
-        })
+                    }) else null,
+                    container = {
+                        OutlinedTextFieldDefaults.Container(
+                            enabled = enabled, isError = false, interactionSource = interaction,
+                            colors = fieldColors, shape = MaterialTheme.shapes.small,
+                        )
+                    },
+                )
+            })
+    }
 }
 
 @Composable

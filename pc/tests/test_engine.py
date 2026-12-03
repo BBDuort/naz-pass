@@ -2,6 +2,7 @@
 
 import base64
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from uuid import UUID
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -142,6 +144,46 @@ class GeneratorTests(unittest.TestCase):
 
 
 class SharedVaultTests(unittest.TestCase):
+    def test_save_retries_when_another_writer_holds_the_commit_lock(self):
+        vault = engine.empty_vault()
+        retrying = Event()
+        lock_file = vault_crypto._lock_file
+
+        def observe_retry(lock, check_active):
+            checked = False
+
+            def observe():
+                nonlocal checked
+                check_active()
+                if checked:
+                    retrying.set()
+                checked = True
+
+            lock_file(lock, observe)
+
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as writer:
+            path = Path(directory) / "vault.json"
+            with vault_crypto._commit_lock(path, vault_crypto._continue_write):
+                with patch.object(vault_crypto, "_lock_file", side_effect=observe_retry):
+                    pending = writer.submit(engine.save_vault, path, "fixture key", vault)
+                    self.assertTrue(retrying.wait(timeout=vault_crypto.COMMIT_LOCK_TIMEOUT_SECONDS))
+                    self.assertFalse(path.exists())
+            pending.result(timeout=vault_crypto.COMMIT_LOCK_TIMEOUT_SECONDS)
+            self.assertEqual(engine.load_vault(path, "fixture key"), vault)
+
+    def test_legacy_derivation_field_presence_survives_encrypted_round_trip(self):
+        vault = engine.empty_vault()
+        for label, recipe in VECTORS["legacy_derivation_serialization"].items():
+            vault["accounts"]["children"].append({
+                "id": engine.new_id(), "type": "account", "label": label, "identifier": "",
+                "version": engine.LIMITS["version"][0], "custom_fields": [], "note": "", **recipe,
+            })
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vault.json"
+            engine.save_vault(path, "fixture key", vault)
+            loaded = engine.load_vault(path, "fixture key")
+            self.assertEqual(loaded, vault)
+
     @staticmethod
     def read_plaintext(envelope, key1):
         salt, iv, data = (base64.b64decode(envelope[name], validate=True) for name in ("salt", "iv", "data"))

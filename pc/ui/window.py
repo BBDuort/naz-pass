@@ -7,6 +7,7 @@ from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QVBoxLayout, QWidget
 
 from .gate import Gate
+from . import engine
 from .system import VaultWorker, windows_clipboard
 from .theme import TOKENS, apply_theme
 from .transitions import FadeStack, ThemeTransition
@@ -91,11 +92,13 @@ class VaultWindow(QWidget):
             self.idle_timer.start()
         return super().eventFilter(watched, event)
 
-    def run(self, screen, message, task, done, *, new_key=None):
+    def run(self, screen, message, task, done, *, new_key=None, commit=None):
         if self.thread is not None:
             return
         self.pending_key = new_key
-        self.rotating = new_key is not None
+        self.commit = commit
+        self.lock_notice = None
+        self.write_cancelled = False
         self.work_screen = screen
         self.work_done = done
         self.work_result = None
@@ -130,13 +133,10 @@ class VaultWindow(QWidget):
         success, result = self.work_result
         self.work_screen = self.work_done = self.work_result = None
         if screen is None:
-            # The idle timer locked the session while its worker was running.
             self.gate.setEnabled(True)
-            if self.rotating:
-                message = "Master key changed. Unlock with the new key." if success else "Master key change failed. Use the previous key."
-                self.gate.banner.notify("Locked after inactivity. " + message, "info" if success else "error")
-            elif not success:
-                self.gate.banner.notify(f"Locked after inactivity. {result}", "error")
+            if self.commit is not None and not self.write_cancelled:
+                message = self.commit.outcome(success, result == engine.vault_crypto.KEY_STATE_UNVERIFIED)
+                self.gate.banner.notify(f"{self.lock_notice} {message}", "success" if success else "error")
         else:
             screen.setEnabled(True)
             screen.banner.clear()
@@ -151,6 +151,7 @@ class VaultWindow(QWidget):
                     self.wipe_key()
                 screen.banner.notify(result, "error")
         self.wipe_pending_key()
+        self.commit = None
         if self.close_pending:
             self.close_pending = False
             self.close()
@@ -176,6 +177,9 @@ class VaultWindow(QWidget):
             self.pending_key = None
 
     def auto_lock(self):
+        self.lock_workspace(timed_out=True)
+
+    def lock_workspace(self, *, timed_out=False):
         if self.workspace is None:
             return
         path = self.workspace.path
@@ -184,14 +188,21 @@ class VaultWindow(QWidget):
             popup.close()
         for dialog in self.workspace.findChildren(QDialog):
             dialog.reject()
+        minutes = IDLE_LOCK_MS // MILLISECONDS_PER_MINUTE
+        notice = f"Vault locked after {minutes} minutes of inactivity." if timed_out else "Vault locked."
         if self.thread is not None:
             self.work_screen = self.work_done = None
             self.gate.setEnabled(False)
+            self.lock_notice = notice
+            if self.commit is not None:
+                self.write_cancelled = self.commit.cancel_pending()
+                status = "was cancelled before commit." if self.write_cancelled else "is finishing."
+                notice = f"{notice} {self.commit.operation} {status}"
         self.clear_clipboard()
         self.reset()
-        self.gate.set_path(path, creating=False)
-        minutes = IDLE_LOCK_MS // MILLISECONDS_PER_MINUTE
-        self.gate.banner.notify(f"Vault locked after {minutes} minutes of inactivity.")
+        if timed_out or self.thread is not None:
+            self.gate.set_path(path, creating=False)
+            self.gate.banner.notify(notice)
 
     def reset(self):
         self.idle_timer.stop()
@@ -207,15 +218,21 @@ class VaultWindow(QWidget):
             workspace.deleteLater()
 
     def lock(self):
-        if self.thread is None and self.workspace is not None and self.workspace.can_leave():
-            self.clear_clipboard()
-            self.reset()
+        if self.workspace is None:
+            return
+        if self.thread is not None:
+            if self.commit is not None:
+                self.lock_workspace()
+        elif self.workspace.can_leave():
+            self.lock_workspace()
 
     @property
     def active_banner(self):
         return self.stack.currentWidget().banner
 
     def copy_password(self, password):
+        if not password:
+            return False
         try:
             if os.name == "nt":
                 self.clipboard_sequence = windows_clipboard(int(self.winId()), password)

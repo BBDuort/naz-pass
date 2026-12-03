@@ -11,6 +11,7 @@ import android.os.PersistableBundle
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nazpass.engine.SHA_256
 import java.security.MessageDigest
@@ -18,6 +19,7 @@ import java.util.UUID
 
 internal const val SECOND = 1_000L
 internal const val CLIP_SECONDS = 20
+internal const val CLIPBOARD_EXPIRY_HOLD_MILLIS = 600L
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val HASH_ALGORITHM = SHA_256
 private const val ERASED_BYTE: Byte = 0
@@ -29,7 +31,10 @@ internal class SecretClipboard(context: Context) {
     private var digest: ByteArray? = null
     private var expires = 0L
     private val tick = Runnable { refresh() }
+    private val hideExpired = Runnable { showExpired = false }
     var seconds by mutableIntStateOf(0)
+        private set
+    var showExpired by mutableStateOf(false)
         private set
 
     fun copy(value: String) {
@@ -41,6 +46,7 @@ internal class SecretClipboard(context: Context) {
             putString(OWNER, marker)
         }
         manager.setPrimaryClip(clip)
+        resetExpiryDisplay()
         digest?.fill(ERASED_BYTE)
         digest = digestOf(value)
         token = marker
@@ -52,7 +58,14 @@ internal class SecretClipboard(context: Context) {
         handler.removeCallbacks(tick)
         if (token == null) return
         val remaining = expires - SystemClock.elapsedRealtime()
-        if (remaining <= 0L) clear() else {
+        if (remaining <= 0L) {
+            val wasCountingDown = seconds > 0
+            clear()
+            if (wasCountingDown) {
+                showExpired = true
+                handler.postDelayed(hideExpired, CLIPBOARD_EXPIRY_HOLD_MILLIS)
+            }
+        } else {
             seconds = ((remaining + SECOND - 1) / SECOND).toInt()
             handler.postDelayed(tick, minOf(remaining, SECOND))
         }
@@ -60,6 +73,7 @@ internal class SecretClipboard(context: Context) {
 
     fun clear() {
         handler.removeCallbacks(tick)
+        resetExpiryDisplay()
         seconds = 0
         val owned = token ?: return
         expires = 0L
@@ -83,6 +97,11 @@ internal class SecretClipboard(context: Context) {
         token = null
         digest?.fill(ERASED_BYTE)
         digest = null
+    }
+
+    private fun resetExpiryDisplay() {
+        handler.removeCallbacks(hideExpired)
+        showExpired = false
     }
 
     private fun digestOf(text: String): ByteArray {

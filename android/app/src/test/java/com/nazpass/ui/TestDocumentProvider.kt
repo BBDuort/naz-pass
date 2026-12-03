@@ -8,13 +8,16 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.nazpass.engine.VaultData
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
+import java.io.IOException
 
 internal class TestDocumentProvider(val file: File) : ContentProvider() {
     var truncateRejection: RuntimeException? = null
     var ignoreTruncation = false
     var beforeWrite: (() -> Unit)? = null
+    var beforeNextRead: (() -> Unit)? = null
     var afterNextWrite: (() -> Unit)? = null
     val writeModes = mutableListOf<String>()
 
@@ -26,6 +29,11 @@ internal class TestDocumentProvider(val file: File) : ContentProvider() {
         }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode == READ_MODE) {
+            val beforeRead = beforeNextRead
+            beforeNextRead = null
+            beforeRead?.invoke()
+        }
         if (mode == READ_MODE && writeModes.isNotEmpty()) {
             val afterWrite = afterNextWrite
             afterNextWrite = null
@@ -45,6 +53,23 @@ internal class TestDocumentProvider(val file: File) : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 
+    fun interruptStagedWrite(context: Context, documents: VaultDocuments, document: Document, key: CharArray, data: VaultData) {
+        var stagedFile: File? = null
+        var stagedBytes = byteArrayOf()
+        try {
+            documents.write(document, key, data, false, beforeCommit = {
+                val journal = context.noBackupFilesDir.listFiles().orEmpty().single { it.extension == "pending" }
+                stagedFile = journal
+                stagedBytes = journal.readBytes()
+                throw InterruptedTestWrite()
+            }) {}
+            error("Expected interruption at the commit boundary")
+        } catch (_: InterruptedTestWrite) {
+            requireNotNull(stagedFile).writeBytes(stagedBytes)
+            file.writeBytes(byteArrayOf())
+        }
+    }
+
     companion object {
         private const val AUTHORITY = "com.nazpass.test.documents"
         private const val READ_MODE = "r"
@@ -58,3 +83,5 @@ internal class TestDocumentProvider(val file: File) : ContentProvider() {
         }
     }
 }
+
+private class InterruptedTestWrite : IOException()

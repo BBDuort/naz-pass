@@ -28,12 +28,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicReference
 
 private const val IDLE_MINUTES = 5L
 private const val SECONDS_PER_MINUTE = 60L
 internal const val IDLE_TIMEOUT = IDLE_MINUTES * SECONDS_PER_MINUTE * SECOND
-private enum class RotationPhase { Pending, Committing, Cancelled }
 
 private const val ERASED = '\u0000'
 
@@ -49,10 +47,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private val timeout = Runnable { checkDeadline() }
     private var deadline: Long? = null
     private var job: Job? = null
-    private var rotation: AtomicReference<RotationPhase>? = null
-    private var lockedRotation: Int? = null
-    private var rotationTimedOut = false
+    private var commit: VaultCommit? = null
+    private var lockedCommit: Int? = null
+    private var commitTimedOut = false
     private var revision: ByteArray? = null
+    private var persistedKey2 by mutableStateOf("")
     private var master = charArrayOf()
     private var generatorKey = charArrayOf()
     var navigation = WorkspaceState()
@@ -68,11 +67,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
     var vault by mutableStateOf<VaultData?>(null)
         private set
-    var dirty by mutableStateOf(false)
-        private set
+    private var vaultEdited by mutableStateOf(false)
+    val dirty get() = vaultEdited || vault?.let { it.savedKey2 != persistedKey2 } == true
     var busy by mutableStateOf(false)
         private set
-    var notice by mutableStateOf(documents.rotationNotice(document))
+    var notice by mutableStateOf(documents.writeNotice(document))
         private set
     val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true
     var keyRevision by mutableIntStateOf(0)
@@ -102,7 +101,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             document = documents.select(uri)
             creating = create
             generation++
-            notice = if (create) null else documents.rotationNotice(document)
+            notice = if (create) null else documents.writeNotice(document)
         } catch (_: Exception) {
             notice = SessionNotice(Ui.fileError, NoticeSeverity.Error)
         }
@@ -145,7 +144,12 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     }
 
     private fun updateRemembered() {
-        edit { it.copy(savedKey2 = if (rememberKey) generatorText() else "") }
+        val current = vault ?: return
+        val remembered = if (rememberKey) generatorText() else ""
+        if (current.savedKey2 != remembered) {
+            vault = current.copy(savedKey2 = remembered)
+            notice = null
+        }
     }
 
     fun edit(change: (VaultData) -> VaultData): Boolean {
@@ -154,7 +158,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         val updated = change(current)
         if (updated != current) {
             vault = updated
-            dirty = true
+            vaultEdited = true
             notice = null
         }
         return true
@@ -185,9 +189,10 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }) { opened ->
             val data = opened.data
             revision = opened.revision
-            dirty = opened.recovered
+            vaultEdited = opened.recovered
+            persistedKey2 = data.savedKey2
             if (opened.recovered) notice = SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning)
-            documents.clearRotationNotice(target)
+            documents.clearWriteNotice(target)
             generatorKey.fill(ERASED)
             generatorKey = data.savedKey2.toCharArray()
             keyRevision++
@@ -208,13 +213,25 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     fun rotate(current: String, replacement: String, confirm: String): String? {
         if (vault == null || busy || checkDeadline()) return null
-        val typed = current.toCharArray()
-        val correct = try { typed.contentEquals(master) } finally { typed.fill(ERASED) }
-        if (!correct) return Ui.wrongKey
+        if (!matchesMaster(current)) return Ui.wrongKey
         if (replacement.isEmpty()) return Ui.enterKey
         if (replacement != confirm) return Ui.mismatch
+        if (matchesMaster(replacement)) return Ui.sameKey
         write(replacement)
         return null
+    }
+
+    private fun matchesMaster(text: String): Boolean {
+        val candidate = text.toCharArray()
+        return try {
+            var difference = candidate.size xor master.size
+            master.forEachIndexed { index, character ->
+                difference = difference or (character.code xor candidate.getOrElse(index) { ERASED }.code)
+            }
+            difference == 0
+        } finally {
+            candidate.fill(ERASED)
+        }
     }
 
     private fun write(replacement: String?) {
@@ -223,16 +240,13 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         val snapshot = vault ?: return
         val replacingKey = replacement != null
         val expectedRevision = revision ?: return
-        val phase = if (replacingKey) AtomicReference(RotationPhase.Pending) else null
-        run(replacement?.toCharArray() ?: master.copyOf(), adoptKey = replacingKey, rotationPhase = phase, work = { key, active ->
-            documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = {
-                if (phase != null && !phase.compareAndSet(RotationPhase.Pending, RotationPhase.Committing)) {
-                    throw CancellationException()
-                }
-            }, checkActive = active)
+        val writeCommit = VaultCommit(replacingKey)
+        run(replacement?.toCharArray() ?: master.copyOf(), adoptKey = replacingKey, writeCommit = writeCommit, work = { key, active ->
+            documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = writeCommit::begin, checkActive = active)
         }) { committed ->
             revision = committed
-            dirty = false
+            persistedKey2 = snapshot.savedKey2
+            vaultEdited = false
             notice = SessionNotice(if (replacingKey) Ui.rotated else Ui.vaultSaved, NoticeSeverity.Success)
         }
     }
@@ -248,7 +262,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private fun <T> run(
         key: CharArray,
         adoptKey: Boolean = false,
-        rotationPhase: AtomicReference<RotationPhase>? = null,
+        writeCommit: VaultCommit? = null,
         work: (CharArray, () -> Unit) -> T,
         done: (T) -> Unit,
     ) {
@@ -258,7 +272,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }
         busy = true
         notice = null
-        rotation = rotationPhase
+        commit = writeCommit
         val started = generation
         job = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
             var nextMaster: CharArray? = null
@@ -280,27 +294,12 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             try {
                 withContext(Dispatchers.Main.immediate) {
                     if (started == generation) checkDeadline()
-                    if (started != generation && started != lockedRotation) return@withContext
+                    if (started != generation && started != lockedCommit) return@withContext
                     try {
-                        if (started == lockedRotation) {
-                            val failure = result.exceptionOrNull()
-                            val unverified = failure is VaultError && failure.message in setOf(Ui.documentRestoreFailed, Ui.documentChanged)
-                            val message = if (rotationTimedOut) {
-                                when {
-                                    failure == null -> Ui.timedOutRotated
-                                    unverified -> Ui.timedOutRotationUnverified
-                                    else -> Ui.timedOutRotationFailed
-                                }
-                            } else {
-                                when {
-                                    failure == null -> Ui.lockedRotated
-                                    unverified -> Ui.lockedRotationUnverified
-                                    else -> Ui.lockedRotationFailed
-                                }
-                            }
-                            val outcome = SessionNotice(message, if (failure == null) NoticeSeverity.Success else NoticeSeverity.Error)
+                        if (started == lockedCommit && writeCommit != null) {
+                            val outcome = writeCommit.outcome(commitTimedOut, result.exceptionOrNull())
                             notice = outcome
-                            document?.let { documents.recordRotation(it, outcome) }
+                            document?.let { documents.recordWriteNotice(it, outcome) }
                         } else {
                             val value = result.getOrThrow()
                             nextMaster?.let {
@@ -313,6 +312,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
+                        if (failure is RestoredDocumentWrite) revision = failure.revision
                         val message = when (failure) {
                             is VaultError -> failure.message ?: Ui.fileError
                             is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
@@ -322,9 +322,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     } finally {
                         busy = false
                         job = null
-                        rotation = null
-                        lockedRotation = null
-                        rotationTimedOut = false
+                        commit = null
+                        lockedCommit = null
+                        commitTimedOut = false
                     }
                 }
             } finally {
@@ -334,28 +334,30 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     }
 
     fun requestLock(confirm: () -> Unit) {
-        if (vault == null || busy || checkDeadline()) return
+        if (vault == null || checkDeadline()) return
+        if (busy) {
+            if (commit != null) lock()
+            return
+        }
         if (hasUnsavedChanges) confirm() else lock()
     }
 
     fun lock() = lock(timedOut = false)
 
     private fun lock(timedOut: Boolean) {
-        val phase = rotation
-        if (lockedRotation == null && phase != null &&
-            !phase.compareAndSet(RotationPhase.Pending, RotationPhase.Cancelled) &&
-            phase.get() == RotationPhase.Committing) {
-            lockedRotation = generation
-            rotationTimedOut = timedOut
+        val activeCommit = commit
+        if (lockedCommit == null && activeCommit != null && !activeCommit.cancelPending()) {
+            lockedCommit = generation
+            commitTimedOut = timedOut
         }
-        val finishingRotation = lockedRotation != null
+        val finishingCommit = lockedCommit != null
         generation++
         handler.removeCallbacks(timeout)
         deadline = null
-        if (!finishingRotation) {
+        if (!finishingCommit) {
             job?.cancel()
             job = null
-            rotation = null
+            commit = null
         }
         master.fill(ERASED)
         generatorKey.fill(ERASED)
@@ -365,10 +367,12 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         vault = null
         revision = null
         navigation = WorkspaceState()
-        dirty = false
-        busy = finishingRotation
+        persistedKey2 = ""
+        vaultEdited = false
+        busy = finishingCommit
         notice = when {
-            finishingRotation -> SessionNotice(if (rotationTimedOut) Ui.timedOutRotating else Ui.lockedRotating, NoticeSeverity.Info)
+            finishingCommit && activeCommit != null -> SessionNotice(activeCommit.finishing(commitTimedOut), NoticeSeverity.Info)
+            activeCommit != null -> SessionNotice("${lockMessage(timedOut)} ${activeCommit.operation} was cancelled before commit.", NoticeSeverity.Info)
             timedOut -> SessionNotice(Ui.timedOut, NoticeSeverity.Info)
             else -> null
         }
@@ -377,9 +381,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     override fun onCleared() {
         lock()
-        val pendingRotation = job
-        if (pendingRotation == null) scope.cancel()
-        else pendingRotation.invokeOnCompletion { scope.cancel() }
+        val pendingCommit = job
+        if (pendingCommit == null) scope.cancel()
+        else pendingCommit.invokeOnCompletion { scope.cancel() }
     }
 
     private companion object {

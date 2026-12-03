@@ -85,6 +85,7 @@ data class AccountNode(
     val customFields: List<CustomField> = emptyList(),
     val note: String = "",
     val derivation: Int = LEGACY_DERIVATION,
+    val explicitLegacyDerivation: Boolean = false,
 ) : LeafNode {
     override val type = ACCOUNT_TYPE
 }
@@ -216,7 +217,9 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
         if (field !is Map<*, *> || field.keys != CUSTOM_FIELDS) throw VaultError(INVALID_CUSTOM_FIELD)
         CustomField(text(field[KEY_FIELD]), text(field[VALUE_FIELD]))
     }
-    return AccountNode(id, label, identifier, version, mode, validatedConfig(rawConfig), password, customFields, note, derivation)
+    val explicitLegacyDerivation = derivation == LEGACY_DERIVATION && DERIVATION_FIELD in node
+    return AccountNode(id, label, identifier, version, mode, validatedConfig(rawConfig), password, customFields, note,
+        derivation, explicitLegacyDerivation)
 }
 
 private fun readTree(raw: Any?, title: String, seen: MutableSet<String>, migrate: Boolean, depth: Int = 0): TreeNode {
@@ -333,6 +336,6 @@ private fun TreeNode.toJsonObject(depth: Int = 0): Map<String, Any> = when (this
             CUSTOM_FIELDS_FIELD to customFields.map { mapOf(KEY_FIELD to it.key, VALUE_FIELD to it.value) },
             PASSWORD_FIELD to password, NOTE_FIELD to note,
         ))
-        if (derivation != LEGACY_DERIVATION) put(DERIVATION_FIELD, derivation)
+        if (derivation != LEGACY_DERIVATION || explicitLegacyDerivation) put(DERIVATION_FIELD, derivation)
     }
 }

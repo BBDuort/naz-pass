@@ -7,19 +7,12 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
+from .recipe_presentation import BUILTINS, describe_recipe, preset_options
 from .theme import TOKENS
 from .transitions import FadeStack, FadeTabs
 from .widgets import StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
 
 
-BUILTINS = (
-    ("Standard (16)", "password", {}),
-    ("Max Entropy (24)", "password", {"length": 24}),
-    ("No Look-Alikes (16)", "password", {"exclude_lookalikes": True}),
-    ("Alphanumeric (16)", "password", {"symbols": False}),
-    ("Memorable Passphrase", "passphrase", {}),
-    ("6-Digit PIN", "pin", {}),
-)
 PRESET_MIN_CONTENTS_LENGTH = 9
 
 
@@ -181,32 +174,19 @@ class GeneratorPanel(QWidget):
                 widget.setText(value)
 
     def fill_presets(self):
+        self.options = preset_options(self.presets)
         self.preset.clear()
         self.preset.addItem("Custom settings")
-        for name, mode, config in BUILTINS:
-            self.preset.addItem(name, (mode, engine.DEFAULTS[mode] | config))
-        for preset in self.presets:
-            mode = preset["mode"]
-            self.preset.addItem(preset["name"], (mode, engine.DEFAULTS[mode] | preset["config"]))
-
-    def preset_index(self, settings):
-        return next((i for i in range(1, self.preset.count()) if self.preset.itemData(i) == settings), 0)
-
-    def preset_name(self, mode, config):
-        index = self.preset_index((mode, engine.DEFAULTS[mode] | config))
-        return self.preset.itemText(index) if index else "Custom"
+        for name, mode, config in self.options:
+            self.preset.addItem(name, (mode, config))
 
     def refresh(self):
         if self.loading:
             return
         mode, config = self.settings()
-        try:
-            bits, summary = engine.estimate_entropy(mode, config)
-            self.entropy.setText(f"Entropy: {bits:.1f} bits · {summary}")
-        except engine.VaultError as exc:
-            self.entropy.setText(f"Entropy: — · {exc}")
-        if self.preset.currentData() != (mode, config):
-            self.preset.setCurrentIndex(self.preset_index((mode, config)))
+        presentation = describe_recipe(mode, config, self.options, self.preset.currentIndex())
+        self.entropy.setText(presentation.editor_entropy)
+        self.preset.setCurrentIndex(presentation.preset_index)
         self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))
         self.changed.emit()
 
@@ -218,10 +198,9 @@ class GeneratorPanel(QWidget):
 
     def save_preset(self):
         mode, config = self.settings()
-        try:
-            engine.estimate_entropy(mode, config)
-        except engine.VaultError as exc:
-            self.message.emit(str(exc))
+        presentation = describe_recipe(mode, config, self.options)
+        if presentation.bits is None:
+            self.message.emit(presentation.summary)
             return
         name, ok = QInputDialog.getText(self, "Save Preset", "Preset name")
         if not ok:
@@ -247,6 +226,7 @@ class GeneratorPanel(QWidget):
 
     def dispose(self):
         self.loading = True
+        self.options = ()
         self.preset.clear()
         for widgets in self.controls.values():
             for widget in widgets.values():

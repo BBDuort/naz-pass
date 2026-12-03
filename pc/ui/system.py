@@ -106,11 +106,11 @@ def check_vault_path(path):
         raise engine.VaultError("Choose a file inside the folder.")
 
 
-def create_vault(path, key, replace, *, expected_revision=None, with_revision=False):
+def create_vault(path, key, replace, *, expected_revision=None):
     vault = engine.empty_vault()
     if replace:
         revision = engine.save_vault(path, key, vault, expected_revision=expected_revision)
-        return (vault, revision) if with_revision else vault
+        return vault, revision
 
     # Publish the encrypted vault without overwriting a file created in the meantime.
     try:
@@ -125,7 +125,7 @@ def create_vault(path, key, replace, *, expected_revision=None, with_revision=Fa
         raise engine.VaultError("A file appeared at this path. Review it and submit again.") from None
     except OSError:
         raise engine.VaultError("Could not create the vault. Check the folder permissions.") from None
-    return (vault, revision) if with_revision else vault
+    return vault, revision
 
 
 class VaultWorker(QObject):

@@ -5,11 +5,14 @@ import re
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
+    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
     QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QWidget,
 )
 
+from .reveal import RevealAnimation
+from .reveal_widgets import LabelReveal, LineReveal, paint_note_reveal
 from .theme import TOKENS
+from .transitions import remaining_page_fade
 
 
 APP_NAME = "NazPass"
@@ -97,12 +100,20 @@ class StyledSpinBox(QSpinBox):
         painter.end()
 
 
-def confirm(parent, title, text):
+def confirm(parent, title, text, *, reveal_target=None):
     dialog = QMessageBox(parent)
     dialog.setIcon(QMessageBox.Icon.Question)
     dialog.setWindowTitle(title)
     dialog.setTextFormat(Qt.TextFormat.PlainText)
     dialog.setText(text)
+    if reveal_target:
+        dialog.setInformativeText(reveal_target)
+        for label in dialog.findChildren(QLabel):
+            if label.text() == reveal_target:
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.scramble = LabelReveal(label)
+                label.scramble.play()
+                break
     dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
     dialog.setDefaultButton(QMessageBox.StandardButton.No)
     return dialog.exec() == QMessageBox.StandardButton.Yes
@@ -141,12 +152,15 @@ class _PrivateClipboard:
 
 
 class PrivateLineEdit(_PrivateClipboard, QLineEdit):
-    def __init__(self, copy):
+    def __init__(self, copy, *, can_copy=None):
         super().__init__(copy)
+        self.can_copy = can_copy
         self.setMaxLength(MAX_TEXT_LENGTH)
 
     def copyable_text(self):
-        return self.selectedText() if self.echoMode() == QLineEdit.EchoMode.Normal else ""
+        if self.echoMode() != QLineEdit.EchoMode.Normal or (self.can_copy is not None and not self.can_copy()):
+            return ""
+        return self.selectedText()
 
     def delete_selection(self):
         self.insert("")
@@ -164,9 +178,12 @@ class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
         super().__init__(copy)
         self._vault_text = ""
         self._loading_text = False
+        self.scramble = RevealAnimation(self, surface=self.viewport(), editable=True)
+        self.textChanged.connect(self.scramble.cancel)
         self.document().contentsChange.connect(self._keep_original_text)
 
     def setPlainText(self, value):
+        self.scramble.cancel()
         self._vault_text = value
         self._loading_text = True
         try:
@@ -179,6 +196,15 @@ class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
 
     def vault_text(self):
         return self._vault_text
+
+    def start_reveal(self):
+        self.scramble.play(self.document().toRawText(), delay=remaining_page_fade(self))
+
+    def paintEvent(self, event):
+        if self.scramble.active:
+            paint_note_reveal(self, event)
+        else:
+            super().paintEvent(event)
 
     def _keep_original_text(self, position, removed, added):
         if self._loading_text:
@@ -220,9 +246,10 @@ class AccountNoteEdit(PrivateNoteEdit):
             self.setPlaceholderText("Optional notes, Key 2 reminders, or recovery info...")
 
 class SecretField(QWidget):
-    def __init__(self, *, readonly=False, copy=None):
+    def __init__(self, *, copy, readonly=False, can_copy=None):
         super().__init__()
-        self.entry = PrivateLineEdit(copy) if copy else make_line_edit()
+        self.entry = PrivateLineEdit(copy, can_copy=can_copy)
+        self.entry.scramble = LineReveal(self.entry)
         self.entry.setProperty("mono", True)
         self.entry.setReadOnly(readonly)
         self.entry.setEchoMode(QLineEdit.EchoMode.Password)
@@ -234,10 +261,14 @@ class SecretField(QWidget):
 
     def toggle(self):
         visible = self.entry.echoMode() == QLineEdit.EchoMode.Password
+        self.entry.scramble.cancel()
         self.entry.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
         self.reveal.setText("Hide" if visible else "Show")
+        if visible:
+            self.entry.scramble.play(delay=remaining_page_fade(self.entry))
 
     def reset(self):
+        self.entry.scramble.cancel()
         self.entry.setText("")
         self.entry.setEchoMode(QLineEdit.EchoMode.Password)
         self.reveal.setText("Show")

@@ -1,6 +1,7 @@
 package com.nazpass.ui
 
 import android.app.Activity
+import android.app.Application
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Intent
@@ -240,6 +241,74 @@ class NazPassUiTest {
         assertNotNull(session.vault)
     }
 
+    @Test fun ordinarySaveFinishesAndReportsSuccessAfterIdleLock() {
+        open()
+        val edited = emptyVault().copy(identifiers = listOf(LOGIN))
+        ui.runOnIdle { session.edit { edited } }
+        timeOutWrite(session::save, "${Ui.timedOut} Vault save is finishing.")
+        ui.onNodeWithText("${Ui.timedOut} ${Ui.vaultSaved}").assertExists()
+        unlock(MASTER)
+        assertEquals(edited, session.vault)
+    }
+
+    @Test fun ordinarySaveCancelsBeforeCommitWhenIdleLockFires() {
+        open()
+        val reading = CountDownLatch(SINGLE_ITEM)
+        val finishRead = CountDownLatch(SINGLE_ITEM)
+        provider.beforeNextRead = {
+            reading.countDown()
+            check(finishRead.await(WAIT_MS, TimeUnit.MILLISECONDS))
+        }
+        try {
+            ui.runOnIdle {
+                session.edit { it.copy(identifiers = listOf(LOGIN)) }
+                session.save()
+            }
+            assertTrue(reading.await(WAIT_MS, TimeUnit.MILLISECONDS))
+            advance(IDLE_TIMEOUT + SECOND)
+            ui.onNodeWithText("${Ui.timedOut} Vault save was cancelled before commit.").assertExists()
+            assertFalse(session.busy)
+        } finally {
+            finishRead.countDown()
+        }
+        unlock(MASTER)
+        assertEquals(emptyVault(), session.vault)
+        assertTrue(provider.writeModes.isEmpty())
+    }
+
+    @Test fun interruptedVaultOpensDirtyAndSaveRepairsTheDocument() {
+        val context = session.getApplication<Application>()
+        val documents = VaultDocuments(context)
+        val document = documents.select(TestDocumentProvider.uri)
+        val original = emptyVault().copy(identifiers = listOf(LOGIN))
+        val key = MASTER.toCharArray()
+        documents.write(document, key, original, true) {}
+        provider.interruptStagedWrite(context, documents, document, key, emptyVault())
+        assertTrue(documents.readRevision(document, key) {}.recovered)
+        pick(false)
+        unlock(MASTER)
+        assertEquals(SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning), session.notice)
+        ui.onNodeWithText(Ui.recoveredDocument).assertExists()
+        ui.onNodeWithText(Ui.unsaved).assertExists()
+        assertTrue(session.dirty)
+        assertEquals(original, session.vault)
+
+        click(Ui.save)
+        finishWork()
+        ui.onNodeWithText(Ui.saved).assertExists()
+        assertFalse(documents.readRevision(document, key) {}.recovered)
+        assertEquals(original, VaultCrypto.loadVault(file, key))
+    }
+
+    @Test fun identicalKeyIsRejectedBeforeWriting() {
+        open()
+        ui.runOnIdle {
+            assertEquals(Ui.sameKey, session.rotate(MASTER, MASTER, MASTER))
+            assertFalse(session.busy)
+        }
+        assertTrue(provider.writeModes.isEmpty())
+    }
+
     @Test fun rotationThatFailsAfterAutoLockReportsThePreviousKey() {
         val original = emptyVault().copy(identifiers = listOf(LOGIN))
         open(original)
@@ -253,7 +322,11 @@ class NazPassUiTest {
         assertEquals(original, session.vault)
     }
 
-    private fun timeOutRotation() {
+    private fun timeOutRotation() = timeOutWrite({
+        assertNull(session.rotate(MASTER, REPLACEMENT, REPLACEMENT))
+    }, Ui.timedOutRotating)
+
+    private fun timeOutWrite(start: () -> Unit, pendingNotice: String) {
         val writing = CountDownLatch(SINGLE_ITEM)
         val finish = CountDownLatch(SINGLE_ITEM)
         provider.beforeWrite = {
@@ -261,15 +334,15 @@ class NazPassUiTest {
             check(finish.await(WAIT_MS, TimeUnit.MILLISECONDS))
         }
         try {
-            ui.runOnIdle { assertNull(session.rotate(MASTER, REPLACEMENT, REPLACEMENT)) }
+            ui.runOnIdle { start() }
             assertTrue(writing.await(WAIT_MS, TimeUnit.MILLISECONDS))
             advance(IDLE_TIMEOUT + SECOND)
             assertNull(session.vault)
             assertTrue(session.busy)
-            ui.onNodeWithText(Ui.timedOutRotating).assertExists()
+            ui.onNodeWithText(pendingNotice).assertExists()
             ui.runOnIdle { session.lock() }
             assertTrue(session.busy)
-            ui.onNodeWithText(Ui.timedOutRotating).assertExists()
+            ui.onNodeWithText(pendingNotice).assertExists()
         } finally {
             finish.countDown()
         }
@@ -476,7 +549,7 @@ class NazPassUiTest {
 
         ui.onNodeWithText("Entropy unavailable").assertExists()
         ui.onNodeWithContentDescription(Ui.show).performClick()
-        ui.onNode(hasContentDescription(Ui.password)).assertTextContains(PIN_SECRET)
+        ui.onNode(hasContentDescription(Ui.storedPassword)).assertTextContains(PIN_SECRET)
     }
 
     @Test fun foldersCannotExceedDepthLimitAndMovesCheckSubtreeHeight() {
@@ -591,6 +664,101 @@ class NazPassUiTest {
         assertEquals(note.copy(content = PRIVATE_NOTE), stored.notes.children.single())
         ui.onNode(hasSetTextAction() and hasContentDescription(Ui.noteText)).assertTextContains(PRIVATE_NOTE)
         assertNull(session.navigation.noteDraft)
+    }
+
+    @Test fun cancellingNoteActionsKeepsTheBufferAndConfirmedActionsKeepTheLatestText() {
+        val empty = emptyVault()
+        val note = NoteNode(newId(), SCRATCH_NOTE, "")
+        val folder = FolderNode(newId(), WORK_FOLDER, listOf(note))
+        open(empty.copy(notes = empty.notes.copy(children = listOf(folder))))
+        click(Ui.notes)
+        click(WORK_FOLDER)
+        click(SCRATCH_NOTE)
+        type(Ui.noteText, PRIVATE_NOTE)
+        ui.onNodeWithText(Ui.unsaved).assertExists()
+        type(Ui.noteText, "")
+        ui.onNodeWithText(Ui.saved).assertExists()
+        type(Ui.noteText, PRIVATE_NOTE)
+        val originalVault = session.vault
+
+        for (action in listOf(Ui.rename, Ui.move)) {
+            click(action)
+            click(Ui.cancel)
+            assertSame(originalVault, session.vault)
+            assertEquals(PRIVATE_NOTE, session.navigation.noteDraft?.text)
+            ui.onNodeWithText(Ui.unsaved).assertExists()
+        }
+
+        name(Ui.rename, "Renamed")
+        val renamed = session.vault!!.notes.locationIndex().getValue(note.id).node as NoteNode
+        assertEquals(PRIVATE_NOTE, renamed.content)
+        assertNull(session.navigation.noteDraft)
+
+        type(Ui.noteText, "Latest note")
+        click(Ui.move)
+        click(empty.notes.name)
+        assertEquals("Latest note", (session.vault!!.notes.children.last() as NoteNode).content)
+        assertNull(session.navigation.noteDraft)
+        assertNull(session.navigation.notes.returnFolder)
+        click(Ui.back)
+        assertEquals(empty.notes.id, session.navigation.notes.folder)
+        click(WORK_FOLDER)
+        val browser = session.navigation.notes
+        assertTrue(folder.id in browser.scrollPositions)
+        click(Ui.delete)
+        click(Ui.delete)
+        assertFalse(folder.id in browser.scrollPositions)
+        assertEquals(empty.notes.id, browser.folder)
+    }
+
+    @Test fun rememberedGeneratorKeyIsDirtyOnlyWhileItDiffersFromTheSavedValue() {
+        open(emptyVault().copy(savedKey2 = GENERATOR_KEY))
+        ui.runOnIdle { session.changeGeneratorKey(NEW_GENERATOR_KEY) }
+        ui.onNodeWithText(Ui.unsaved).assertExists()
+        ui.runOnIdle { session.changeGeneratorKey(GENERATOR_KEY) }
+        ui.onNodeWithText(Ui.saved).assertExists()
+
+        ui.runOnIdle {
+            session.edit { it.copy(identifiers = listOf(LOGIN)) }
+            session.rememberGeneratorKey(false)
+            session.rememberGeneratorKey(true)
+            assertTrue(session.dirty)
+        }
+        click(Ui.save)
+        finishWork()
+        ui.onNodeWithText(Ui.saved).assertExists()
+    }
+
+    @Test fun previewSelectionCopyRejectsTheSameStaleRecipeAsTheCopyButton() {
+        val account = AccountNode(newId(), MAIL, LOGIN, versionRange.first, PIN, emptyMap(), PIN_SECRET)
+        val empty = emptyVault()
+        open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
+        click(MAIL)
+        click(Ui.edit)
+        click(Ui.rules)
+        val preview = ui.onNodeWithContentDescription(Ui.password)
+        fun copySelection() {
+            ui.onNode(
+                hasClickAction() and hasAnyDescendant(hasContentDescription(Ui.show)) and
+                    hasAnyAncestor(hasContentDescription(Ui.password)),
+                useUnmergedTree = true,
+            ).performSemanticsAction(SemanticsActions.OnClick)
+            preview.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
+            preview.performTextInputSelection(TextRange(0, PIN_SECRET.length))
+            preview.performSemanticsAction(SemanticsActions.CopyText)
+            ui.waitForIdle()
+        }
+        val clipboard = session.clipboard.manager
+        copySelection()
+        assertEquals(PIN_SECRET, clipboard.primaryClip?.getItemAt(PRIMARY_CLIP_ITEM_INDEX)?.text)
+        click(Ui.clear)
+
+        click(Ui.details)
+        type(Ui.label, WORK_MAIL)
+        click(Ui.rules)
+        button(Ui.copy).assertIsNotEnabled()
+        copySelection()
+        assertFalse(clipboard.hasPrimaryClip())
     }
 
     @Test fun backAtTheRootLocksImmediatelyWhenClean() {
