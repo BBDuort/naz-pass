@@ -19,6 +19,15 @@ transfer the encrypted file and open it with Key 1 on the second device.
 NazPass has no built-in sync, cloud account, or telemetry. Keep an encrypted
 backup and store Key 1 separately.
 
+> [!IMPORTANT]
+> **Choose strong keys.** NazPass lets you choose the length of both keys.
+> Short, common, or predictable keys can be guessed quickly. If someone gets
+> a copy of your encrypted vault, they can try guesses for Key 1 offline.
+> The key derivation makes each guess slower, but weak keys are still easy
+> to guess. A weak Key 2 can also put other generated passwords at risk if
+> someone knows a generated password and the recipe that produced it.
+> Use two different, randomly generated passphrases, one for each key.
+
 ## Vault format and deterministic derivation
 
 - **Vault encryption.** PBKDF2-HMAC-SHA256 derives a 32-byte AES key from
