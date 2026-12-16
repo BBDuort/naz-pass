@@ -48,7 +48,6 @@ import com.nazpass.engine.TreeNode
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.newId
 
-private const val TAB_ACCOUNTS = 0
 private val paneWidth = 320.dp
 private val tabletWidth = 720.dp
 
@@ -62,7 +61,7 @@ private sealed interface Operation {
 private enum class AccountShortcut { Search, NewEntry }
 
 @Composable
-internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier, requestLock: () -> Unit, theme: () -> Unit) {
+internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifier, requestLock: () -> Unit) {
     val nav = session.navigation
     val touch = LocalTouch.current
     val workspaceFocus = remember { FocusRequester() }
@@ -72,7 +71,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
     fun openAccounts(shortcut: AccountShortcut) {
         if (!session.commitNote()) return
         val browser = nav.accounts
-        nav.notepad = false
+        nav.tab = WorkspaceTab.Accounts
         when (shortcut) {
             AccountShortcut.Search -> {
                 nav.entry = null
@@ -108,16 +107,22 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
         if (down && event.nativeKeyEvent.repeatCount == 0 && !session.busy) action()
         true
     }.focusRequester(workspaceFocus).focusable(), verticalArrangement = Arrangement.spacedBy(gap)) {
-        WorkspaceBar(session, requestLock, theme)
+        var rotating by remember { mutableStateOf(false) }
+        WorkspaceBar(session, requestLock) { rotating = true }
+        if (rotating) Rotation(session) { rotating = false }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight)) {
-            listOf(Ui.accounts, Ui.notes).forEachIndexed { index, title ->
-                val notes = index != TAB_ACCOUNTS
-                SectionTab(title, nav.notepad == notes, Modifier.weight(1f)) {
-                    if (nav.notepad != notes && session.commitNote()) nav.notepad = notes
+            WorkspaceTab.entries.forEach { tab ->
+                SectionTab(tab.label, nav.tab == tab, Modifier.weight(1f)) {
+                    if (nav.tab != tab && session.commitNote()) nav.tab = tab
                 }
             }
         }
-        key(nav.notepad) { Explorer(session, data, nav, searchFocus, requestLock) }
+        key(nav.tab) {
+            if (nav.tab == WorkspaceTab.Settings) {
+                BackHandler { if (touch()) nav.tab = WorkspaceTab.Accounts }
+                Settings(session, data.settings) { rotating = true }
+            } else Explorer(session, data, nav, searchFocus, requestLock)
+        }
     }
     pendingShortcut?.let { shortcut ->
         Sheet(Ui.discardChanges, { pendingShortcut = null }) {
@@ -132,7 +137,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
 @Composable
 private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState, searchFocus: FocusRequester, requestLock: () -> Unit) {
     val touch = LocalTouch.current
-    val notes = nav.notepad
+    val notes = nav.tab == WorkspaceTab.Notepad
     val browser = if (notes) nav.notes else nav.accounts
     val root = if (notes) data.notes else data.accounts
     val byId = remember(root) { root.locationIndex() }
@@ -240,7 +245,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                             Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
                             ActionHeading(item.title) { menuId = item.id }
                             when (item) {
-                                is NoteNode -> NoteEditor(nav, item)
+                                is NoteNode -> NoteEditor(session, item)
                                 is AccountNode -> AccountDetail(item, data.presets, session::copy)
                             }
                         }
@@ -340,12 +345,11 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
 }
 
 @Composable
-private fun NoteEditor(nav: WorkspaceState, note: NoteNode) {
-    val draft = nav.noteDraft
-    Field(Ui.noteText, draft?.text ?: note.content, { text ->
-        if (nav.notepad && nav.notes.selected == note.id) {
-            val current = nav.noteDraft ?: NoteDraft(note).also { nav.noteDraft = it }
-            current.text = text
+private fun NoteEditor(session: VaultSession, note: NoteNode) {
+    val nav = session.navigation
+    Field(Ui.noteText, nav.noteDraft?.text ?: note.content, { text ->
+        if (nav.tab == WorkspaceTab.Notepad && nav.notes.selected == note.id) {
+            session.typeNote(note, text)
         }
     }, multiline = true, revealOnOpen = true)
 }

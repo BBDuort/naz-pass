@@ -1,6 +1,10 @@
 package com.nazpass.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
@@ -12,6 +16,12 @@ import androidx.compose.ui.Modifier
 internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit) {
     var master by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    val confirmFocus = remember { FocusRequester() }
+    val ready = session.document != null && master.isNotEmpty() && !session.busy
+    val touch = LocalTouch.current
+    fun submit() {
+        if (ready && touch()) session.open(master, confirmation)
+    }
     Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(inset)) {
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
@@ -25,10 +35,14 @@ internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit)
             if (session.hasRecentDocument) Action(Ui.forgetRecent, act = session::forgetRecent)
         }
         Pill(session.document?.name ?: Ui.noFile, accent = session.document != null)
-        Field(Ui.master, master, { master = it }, secret = true)
-        if (session.creating) Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true)
-        Primary(if (session.creating) Ui.createVault else Ui.unlock, session.document != null && master.isNotEmpty()) {
-            session.open(master, confirmation)
+        Field(Ui.master, master, { master = it }, secret = true,
+            imeAction = if (session.creating) ImeAction.Next else ImeAction.Done,
+            keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }, onDone = { submit() }))
+        if (session.creating) {
+            Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true,
+                fieldModifier = Modifier.focusRequester(confirmFocus), imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(onDone = { submit() }))
         }
+        Primary(if (session.creating) Ui.createVault else Ui.unlock, ready, ::submit)
     }
 }

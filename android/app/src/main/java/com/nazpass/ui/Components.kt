@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -25,7 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -65,6 +66,8 @@ internal fun Field(
     revealOnOpen: Boolean = false,
     enabled: Boolean = true,
     fieldModifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
@@ -72,7 +75,7 @@ internal fun Field(
         focusedContainerColor = colors.surfaceContainerLowest,
         unfocusedContainerColor = colors.surfaceContainerLowest,
     )
-    val options = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
+    val options = KeyboardOptions(imeAction = imeAction, autoCorrectEnabled = false, keyboardType = when {
         secret -> KeyboardType.Password
         number -> KeyboardType.Number
         else -> KeyboardType.Text
@@ -82,7 +85,7 @@ internal fun Field(
     if (!secret && !revealOnOpen) {
         OutlinedTextField(value, { if (touch()) change(it) }, modifier, label = { Text(label) },
             shape = MaterialTheme.shapes.small, colors = fieldColors,
-            enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options)
+            enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options, keyboardActions = keyboardActions)
         return
     }
 
@@ -104,7 +107,7 @@ internal fun Field(
         }, modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth, minHeight = OutlinedTextFieldDefaults.MinHeight)
             .onFocusChanged { if (it.isFocused && !readOnly) interrupted = true },
             enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, visualTransformation = transformation,
-            textStyle = style, keyboardOptions = options, interactionSource = interaction,
+            textStyle = style, keyboardOptions = options, keyboardActions = keyboardActions, interactionSource = interaction,
             onTextLayout = { layout = it }, cursorBrush = SolidColor(colors.primary),
             decorationBox = { inner ->
                 OutlinedTextFieldDefaults.DecorationBox(
@@ -144,11 +147,9 @@ internal fun Action(label: String, enabled: Boolean = true, act: () -> Unit) {
 @Composable
 internal fun Primary(label: String, enabled: Boolean = true, act: () -> Unit) {
     val touch = LocalTouch.current
-    val gradient = LocalPrimaryGradient.current
-    val shape = MaterialTheme.shapes.small
-    val modifier = Modifier.fillMaxWidth().then(if (enabled) Modifier.background(gradient, shape) else Modifier)
-    Button({ if (touch()) act() }, modifier, enabled, shape = shape, colors = ButtonDefaults.buttonColors(
-        containerColor = Color.Transparent, contentColor = Color.White)) { Text(label) }
+    Button({ if (touch()) act() }, Modifier.fillMaxWidth(), enabled, shape = MaterialTheme.shapes.small) {
+        Text(label)
+    }
 }
 
 @Composable

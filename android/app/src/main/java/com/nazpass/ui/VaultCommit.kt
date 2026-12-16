@@ -7,7 +7,7 @@ private enum class CommitPhase { Pending, Committing, Cancelled }
 
 internal class VaultCommit(private val rotating: Boolean) {
     private val phase = AtomicReference(CommitPhase.Pending)
-    val operation get() = if (rotating) "Key 1 change" else "Vault save"
+    val operation get() = if (rotating) Ui.changeOperation else Ui.saveOperation
 
     fun begin() {
         if (!phase.compareAndSet(CommitPhase.Pending, CommitPhase.Committing)) throw CancellationException()
@@ -16,14 +16,14 @@ internal class VaultCommit(private val rotating: Boolean) {
     fun cancelPending(): Boolean =
         phase.compareAndSet(CommitPhase.Pending, CommitPhase.Cancelled)
 
-    fun outcome(timedOut: Boolean, failure: Throwable?): SessionNotice {
+    fun outcome(minutes: Int?, failure: Throwable?): SessionNotice {
         val unverified = failure is UnverifiedDocumentWrite
         val message = if (rotating) {
-            if (timedOut) {
+            if (minutes != null) {
                 when {
-                    failure == null -> Ui.timedOutRotated
-                    unverified -> Ui.timedOutRotationUnverified
-                    else -> Ui.timedOutRotationFailed
+                    failure == null -> Ui.timedOutRotated(minutes)
+                    unverified -> Ui.timedOutRotationUnverified(minutes)
+                    else -> Ui.timedOutRotationFailed(minutes)
                 }
             } else {
                 when {
@@ -38,15 +38,15 @@ internal class VaultCommit(private val rotating: Boolean) {
                 unverified -> Ui.saveUnverified
                 else -> Ui.saveFailed
             }
-            "${lockMessage(timedOut)} $result"
+            "${lockMessage(minutes)} $result"
         }
         return SessionNotice(message, if (failure == null) NoticeSeverity.Success else NoticeSeverity.Error)
     }
 
-    fun finishing(timedOut: Boolean): String =
+    fun finishing(minutes: Int?): String =
         if (rotating) {
-            if (timedOut) Ui.timedOutRotating else Ui.lockedRotating
-        } else "${lockMessage(timedOut)} Vault save is finishing."
+            if (minutes != null) Ui.timedOutRotating(minutes) else Ui.lockedRotating
+        } else Ui.finishing(lockMessage(minutes))
 }
 
-internal fun lockMessage(timedOut: Boolean) = if (timedOut) Ui.timedOut else Ui.locked
+internal fun lockMessage(minutes: Int?) = if (minutes != null) Ui.timedOut(minutes) else Ui.locked

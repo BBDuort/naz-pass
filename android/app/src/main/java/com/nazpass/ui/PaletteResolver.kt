@@ -1,0 +1,69 @@
+package com.nazpass.ui
+
+import androidx.compose.ui.graphics.Color
+import com.nazpass.engine.DUPLICATE_JSON_FIELD
+import com.nazpass.engine.INVALID_VAULT_FILE
+import com.nazpass.engine.THEME_CARBON
+import com.nazpass.engine.THEME_COOL_SLATE_LIGHT
+import com.nazpass.engine.THEME_MIDNIGHT_SLATE
+import com.nazpass.engine.THEME_WARM_PAPER
+import com.nazpass.engine.VaultError
+import com.nazpass.engine.VaultJson
+import com.nazpass.engine.VaultSettings
+import com.nazpass.engine.readSettings
+
+internal enum class Token(val field: String) {
+    Background("background"), Surface("surface"), SurfaceAlt("surface_alt"), Border("border"),
+    Text("text"), TextMuted("text_muted"), Accent("accent"), AccentText("accent_text"),
+    Danger("danger"), Success("success"), Warning("warning"),
+}
+
+internal enum class Preset(val id: String, val title: String, vararg rgb: String) {
+    MidnightSlate(THEME_MIDNIGHT_SLATE, "Midnight Slate",
+        "#101822", "#1a2634", "#243445", "#42566b", "#e9f0f8", "#afc0d3",
+        "#91b9e3", "#102031", "#ffa7a2", "#8dd9bb", "#edc887"),
+    Carbon(THEME_CARBON, "Carbon",
+        "#141516", "#202123", "#303235", "#505357", "#f1f2f3", "#bcbfc4",
+        "#c4ccd4", "#181b1e", "#ffaaa4", "#99dab7", "#f0cd91"),
+    CoolSlateLight(THEME_COOL_SLATE_LIGHT, "Cool Slate Light",
+        "#c6d1dc", "#e5edf2", "#d2dfe8", "#839aac", "#1d303f", "#43586a",
+        "#275879", "#f7fbff", "#92314a", "#28624b", "#74511c"),
+    WarmPaper(THEME_WARM_PAPER, "Warm Paper",
+        "#eee7d9", "#fffaf0", "#f3ebdc", "#b4a68f", "#332e28", "#655b4e",
+        "#795332", "#fffaf1", "#963f34", "#416340", "#805515");
+
+    val colors = Token.entries.associateWith { rgb[it.ordinal] }
+
+    companion object {
+        fun display(id: String?) = entries.find { it.id == id } ?: MidnightSlate
+    }
+}
+
+private const val CUSTOM_COLORS = "custom_colors"
+private const val HEX_RADIX = 16
+private const val OPAQUE = 0xFF000000
+private val hexColor = Regex("#[0-9a-fA-F]{6}")
+private val fields = Token.entries.map { it.field }.toSet()
+
+internal class Palette(settings: VaultSettings?) {
+    private val preset = Preset.display(settings?.theme)
+    private val colors = preset.colors.mapValues { (token, default) ->
+        val rgb = settings?.customColors?.get(token.field)?.takeIf(hexColor::matches) ?: default
+        Color(OPAQUE or rgb.removePrefix("#").toLong(HEX_RADIX))
+    }
+    operator fun get(token: Token) = colors.getValue(token)
+}
+
+internal data class ColorInput(val colors: Map<String, String>?, val feedback: String)
+
+internal fun parseColors(json: String): ColorInput = try {
+    val colors = readSettings(mapOf(CUSTOM_COLORS to VaultJson.parse(json))).customColors
+    val ignored = colors.count { (name, value) -> name !in fields || !hexColor.matches(value) }
+    ColorInput(colors, Ui.colorFeedback(ignored))
+} catch (failure: VaultError) {
+    ColorInput(null, when (failure.message) {
+        DUPLICATE_JSON_FIELD -> Ui.duplicateColor
+        INVALID_VAULT_FILE -> Ui.invalidColorJson
+        else -> Ui.invalidColors
+    })
+}

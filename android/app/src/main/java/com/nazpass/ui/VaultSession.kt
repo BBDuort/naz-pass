@@ -2,14 +2,12 @@ package com.nazpass.ui
 
 import android.app.Application
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import com.nazpass.engine.NoteNode
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
 import com.nazpass.engine.emptyVault
@@ -25,15 +23,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-
-private const val IDLE_MINUTES = 5L
-private const val SECONDS_PER_MINUTE = 60L
-internal const val IDLE_TIMEOUT = IDLE_MINUTES * SECONDS_PER_MINUTE * SECOND
-
-private const val ERASED = '\u0000'
 
 internal enum class NoticeSeverity { Info, Warning, Error, Success }
 
@@ -43,15 +34,14 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private val documents = VaultDocuments(application)
     val clipboard = SecretClipboard(application)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val handler = Handler(Looper.getMainLooper())
-    private val timeout = Runnable { checkDeadline() }
-    private var deadline: Long? = null
+    private val idle: IdleTimer = IdleTimer(::expire)
+    private val saves = VaultSaves(documents, scope, { commitNote() }, { checkDeadline() }, ::saveFinished)
+    private var pendingLock: (() -> Unit)? = null
+    private var cleared = false
     private var job: Job? = null
     private var commit: VaultCommit? = null
     private var lockedCommit: Int? = null
-    private var commitTimedOut = false
-    private var revision: ByteArray? = null
-    private var persistedKey2 by mutableStateOf("")
+    private var commitTimeout: Int? = null
     private var master = charArrayOf()
     private var generatorKey = charArrayOf()
     var navigation = WorkspaceState()
@@ -67,8 +57,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
     var vault by mutableStateOf<VaultData?>(null)
         private set
-    private var vaultEdited by mutableStateOf(false)
-    val dirty get() = vaultEdited || vault?.let { it.savedKey2 != persistedKey2 } == true
+    val dirty get() = saves.dirty
+    val saving get() = saves.saving
+    val savePaused get() = saves.paused
+    val canRotate get() = !busy && !saving && vault != null
+    val idleMinutes get() = idle.minutes
     var busy by mutableStateOf(false)
         private set
     var notice by mutableStateOf(documents.writeNotice(document))
@@ -79,21 +72,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     var rememberKey by mutableStateOf(false)
         private set
 
-    fun touch(): Boolean {
-        if (vault == null) return true
-        if (checkDeadline()) return false
-        deadline = SystemClock.elapsedRealtime() + IDLE_TIMEOUT
-        handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, IDLE_TIMEOUT)
-        return true
-    }
+    private fun expire() = lock(idle.minutes)
 
-    fun checkDeadline(): Boolean {
-        val expires = deadline ?: return false
-        if (vault == null || SystemClock.elapsedRealtime() < expires) return false
-        lock(timedOut = true)
-        return true
-    }
+    fun touch() = vault == null || idle.touch()
+
+    fun checkDeadline() = idle.checkDeadline()
 
     fun select(uri: Uri?, create: Boolean) {
         if (uri == null || busy || vault != null) return
@@ -147,30 +130,52 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         val current = vault ?: return
         val remembered = if (rememberKey) generatorText() else ""
         if (current.savedKey2 != remembered) {
-            vault = current.copy(savedKey2 = remembered)
-            notice = null
+            update(current.copy(savedKey2 = remembered), keyOnly = true)
         }
     }
 
     fun edit(change: (VaultData) -> VaultData): Boolean {
-        val current = vault ?: return false
         if (busy || checkDeadline()) return false
+        val current = vault ?: return false
         val updated = change(current)
-        if (updated != current) {
-            vault = updated
-            vaultEdited = true
-            notice = null
-        }
-        return true
+        if (updated != current) update(updated)
+        return vault != null
+    }
+
+    private fun update(data: VaultData, keyOnly: Boolean = false, save: Boolean = true) {
+        val previous = vault?.settings ?: return
+        vault = data
+        val settings = data.settings
+        saves.changed(data, !previous.autoSave && settings.autoSave, keyOnly)
+        if (!savePaused) notice = null
+        if (save) saves.request(checkNotNull(document), data, master)
+        if (settings.clipboardClearSeconds != previous.clipboardClearSeconds) clipboard.configure(settings.clipboardClearSeconds)
+        if (settings.idleLockMinutes != previous.idleLockMinutes) idle.configure(settings.idleLockMinutes)
+    }
+
+    fun typeNote(note: NoteNode, text: String) {
+        if (busy || checkDeadline()) return
+        val draft = navigation.noteDraft ?: NoteDraft(note).also { navigation.noteDraft = it }
+        draft.text = text
+        saves.deferNote(vault?.settings?.autoSave == true && draft.changed)
+        if (pendingLock != null) commitNote()
     }
 
     fun commitNote(): Boolean {
-        val draft = navigation.noteDraft ?: return true
-        val committed = edit { data ->
-            if (draft.changed) data.copy(notes = data.notes.replace(draft.original.copy(content = draft.text))) else data
+        if (navigation.noteDraft == null) return true
+        if (busy || checkDeadline() || vault == null) return false
+        flushNote()
+        return true
+    }
+
+    private fun flushNote(save: Boolean = true) {
+        saves.deferNote(false)
+        val draft = navigation.noteDraft ?: return
+        navigation.noteDraft = null
+        val data = vault ?: return
+        if (draft.changed) {
+            update(data.copy(notes = data.notes.replace(draft.original.copy(content = draft.text))), save = save)
         }
-        if (committed) navigation.noteDraft = null
-        return committed
     }
 
     fun open(password: String, confirmation: String) {
@@ -188,9 +193,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             } else documents.readRevision(target, key, active)
         }) { opened ->
             val data = opened.data
-            revision = opened.revision
-            vaultEdited = opened.recovered
-            persistedKey2 = data.savedKey2
+            saves.opened(opened)
             if (opened.recovered) notice = SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning)
             documents.clearWriteNotice(target)
             generatorKey.fill(ERASED)
@@ -198,6 +201,8 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             keyRevision++
             rememberKey = data.savedKey2.isNotEmpty()
             vault = data
+            idle.configure(data.settings.idleLockMinutes)
+            clipboard.configure(data.settings.clipboardClearSeconds)
             creating = false
             touch()
             documents.remember(target)
@@ -205,14 +210,33 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun save() = write(null)
+    fun save() {
+        if (busy || !touch()) return
+        val target = document ?: return
+        flushNote(save = false)
+        val data = vault ?: return
+        notice = null
+        saves.request(target, data, master, manual = true)
+    }
+
+    private fun saveFinished(result: SessionNotice?) {
+        if (result != null) notice = result
+        if (vault == null) {
+            busy = false
+            if (cleared) scope.cancel()
+            return
+        }
+        val confirm = pendingLock
+        pendingLock = null
+        if (confirm != null && !savePaused) requestLock(confirm)
+    }
 
     fun copy(value: String) {
         if (vault != null && touch()) clipboard.copy(value)
     }
 
     fun rotate(current: String, replacement: String, confirm: String): String? {
-        if (vault == null || busy || checkDeadline()) return null
+        if (!canRotate || checkDeadline()) return null
         if (!matchesMaster(current)) return Ui.wrongKey
         if (replacement.isEmpty()) return Ui.enterKey
         if (replacement != confirm) return Ui.mismatch
@@ -234,25 +258,22 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private fun write(replacement: String?) {
+    private fun write(replacement: String) {
         val target = document ?: return
-        if (!commitNote()) return
+        flushNote(save = false)
         val snapshot = vault ?: return
-        val replacingKey = replacement != null
-        val expectedRevision = revision ?: return
-        val writeCommit = VaultCommit(replacingKey)
-        run(replacement?.toCharArray() ?: master.copyOf(), adoptKey = replacingKey, writeCommit = writeCommit, work = { key, active ->
+        val expectedRevision = saves.revision ?: return
+        val writeCommit = VaultCommit(rotating = true)
+        run(replacement.toCharArray(), adoptKey = true, writeCommit = writeCommit, work = { key, active ->
             documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = writeCommit::begin, checkActive = active)
         }) { committed ->
-            revision = committed
-            persistedKey2 = snapshot.savedKey2
-            vaultEdited = false
-            notice = SessionNotice(if (replacingKey) Ui.rotated else Ui.vaultSaved, NoticeSeverity.Success)
+            saves.rotated(snapshot, committed)
+            notice = SessionNotice(Ui.rotated, NoticeSeverity.Success)
         }
     }
 
     fun generate(recipe: Recipe, derivation: Int, accept: (String) -> Unit) {
-        if (vault == null) return
+        if (vault == null || pendingLock != null || !commitNote()) return
         run(generatorKey.copyOf(), work = { key, _ ->
             generateSecret(key, recipe.label, recipe.login, recipe.version, recipe.mode, recipe.config, derivation)
         }, done = accept)
@@ -271,7 +292,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             return
         }
         busy = true
-        notice = null
+        if (!savePaused) notice = null
         commit = writeCommit
         val started = generation
         job = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
@@ -279,7 +300,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             val context = coroutineContext
             val active = { context.ensureActive() }
             val result = try {
-                val value = io.withLock {
+                val value = vaultIo.withLock {
                     active()
                     work(key, active)
                 }
@@ -297,7 +318,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     if (started != generation && started != lockedCommit) return@withContext
                     try {
                         if (started == lockedCommit && writeCommit != null) {
-                            val outcome = writeCommit.outcome(commitTimedOut, result.exceptionOrNull())
+                            val outcome = writeCommit.outcome(commitTimeout, result.exceptionOrNull())
                             notice = outcome
                             document?.let { documents.recordWriteNotice(it, outcome) }
                         } else {
@@ -312,7 +333,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        if (failure is RestoredDocumentWrite) revision = failure.revision
+                        if (writeCommit != null) saves.rotationFailed(failure)
                         val message = when (failure) {
                             is VaultError -> failure.message ?: Ui.fileError
                             is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
@@ -324,7 +345,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                         job = null
                         commit = null
                         lockedCommit = null
-                        commitTimedOut = false
+                        commitTimeout = null
                     }
                 }
             } finally {
@@ -334,59 +355,60 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     }
 
     fun requestLock(confirm: () -> Unit) {
-        if (vault == null || checkDeadline()) return
-        if (busy) {
-            if (commit != null) lock()
-            return
+        if (vault == null || checkDeadline() || busy) return
+        flushNote()
+        when {
+            saving -> pendingLock = confirm
+            hasUnsavedChanges -> confirm()
+            else -> lock()
         }
-        if (hasUnsavedChanges) confirm() else lock()
     }
 
-    fun lock() = lock(timedOut = false)
+    fun lock() = lock(null)
 
-    private fun lock(timedOut: Boolean) {
+    private fun lock(minutes: Int?) {
+        if (lockedCommit != null || vault == null && saving) return
+        pendingLock = null
+        flushNote()
+        val background = saves.detach(minutes)
         val activeCommit = commit
-        if (lockedCommit == null && activeCommit != null && !activeCommit.cancelPending()) {
+        if (activeCommit != null && !activeCommit.cancelPending()) {
             lockedCommit = generation
-            commitTimedOut = timedOut
+            commitTimeout = minutes
         }
-        val finishingCommit = lockedCommit != null
         generation++
-        handler.removeCallbacks(timeout)
-        deadline = null
-        if (!finishingCommit) {
+        idle.stop()
+        if (lockedCommit == null) {
             job?.cancel()
             job = null
             commit = null
         }
         master.fill(ERASED)
+        master = charArrayOf()
         generatorKey.fill(ERASED)
         generatorKey = charArrayOf()
         keyRevision++
         rememberKey = false
         vault = null
-        revision = null
         navigation = WorkspaceState()
-        persistedKey2 = ""
-        vaultEdited = false
-        busy = finishingCommit
+        busy = lockedCommit != null || saving
         notice = when {
-            finishingCommit && activeCommit != null -> SessionNotice(activeCommit.finishing(commitTimedOut), NoticeSeverity.Info)
-            activeCommit != null -> SessionNotice("${lockMessage(timedOut)} ${activeCommit.operation} was cancelled before commit.", NoticeSeverity.Info)
-            timedOut -> SessionNotice(Ui.timedOut, NoticeSeverity.Info)
+            background != null -> background
+            lockedCommit != null && activeCommit != null -> SessionNotice(activeCommit.finishing(minutes), NoticeSeverity.Info)
+            activeCommit != null -> SessionNotice(Ui.cancelled(lockMessage(minutes), activeCommit.operation), NoticeSeverity.Info)
+            minutes != null -> SessionNotice(Ui.timedOut(minutes), NoticeSeverity.Info)
             else -> null
         }
         clipboard.clear()
+        clipboard.configure(CLIP_SECONDS)
     }
 
     override fun onCleared() {
+        cleared = true
         lock()
+        if (saving) return
         val pendingCommit = job
         if (pendingCommit == null) scope.cancel()
         else pendingCommit.invokeOnCompletion { scope.cancel() }
-    }
-
-    private companion object {
-        val io = Mutex()
     }
 }

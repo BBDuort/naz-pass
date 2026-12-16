@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.os.Build
 import android.os.Looper
 import java.time.Duration
+import com.nazpass.engine.CLIPBOARD_CLEAR_SECONDS_RANGE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -40,6 +41,30 @@ class SecretClipboardTest {
         clipboard.clear()
         assertEquals(EXPIRED, clipboard.seconds)
         assertFalse(clipboard.showExpired)
+    }
+
+    @Test fun reconfiguringUsesTheOriginalCopyTimeAndNeverClearsAReplacement() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val looper = shadowOf(Looper.getMainLooper())
+        val shortest = CLIPBOARD_CLEAR_SECONDS_RANGE.first
+        val longest = CLIPBOARD_CLEAR_SECONDS_RANGE.last
+        clipboard.copy(TEST_SECRET)
+        looper.idleFor(Duration.ofMillis(shortest * SECOND))
+        clipboard.configure(longest)
+        assertEquals(longest - shortest, clipboard.seconds)
+        assertEquals(longest, clipboard.timeoutSeconds)
+        clipboard.configure(shortest)
+        assertEquals(EXPIRED, clipboard.seconds)
+        assertFalse(clipboard.manager.hasPrimaryClip())
+        clipboard.configure(longest)
+        clipboard.copy(TEST_SECRET)
+        val clip = clipboard.manager.primaryClip!!
+        val changed = ClipData.newPlainText(OTHER_CLIP_OWNER, OTHER_CLIP_OWNER)
+        changed.description.extras = clip.description.extras
+        clipboard.manager.setPrimaryClip(changed)
+        looper.idleFor(Duration.ofMillis(shortest * SECOND))
+        clipboard.configure(shortest)
+        assertEquals(OTHER_CLIP_OWNER, clipboard.manager.primaryClipDescription!!.label)
     }
 
     @Test fun expiryRetriesWhenTheDescriptionBecomesAvailable() {

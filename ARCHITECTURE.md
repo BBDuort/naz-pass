@@ -40,11 +40,11 @@ The encrypted file is the only source of vault data, settings, colors and Key 2 
 | `idle_lock_minutes` | `5` | Integer from 1 through 60 |
 | `clipboard_clear_seconds` | `20` | Integer from 5 through 300 |
 
-The desktop Gate always starts in Midnight Slate. Unlock applies the vault's palette and timer values. Lock and close restore the defaults and stop the idle timer. The Settings tab edits individual fields in place, preserving extensions. Changing clipboard expiry recalculates the time left from the original copy, including the progress bar. Expiry still checks clipboard ownership. Android stores the settings for a later UI pass.
+Both clients show the Gate in Midnight Slate. Unlock applies the vault's palette and timer values. Lock and close restore the defaults and stop the idle timer. The Settings tab edits individual fields in place, preserving extensions. Changing clipboard expiry recalculates the time left from the original copy, including the progress bar. Expiry still checks clipboard ownership.
 
-### Desktop color tokens
+### Shared color tokens
 
-`palettes.py` defines the four presets and resolves overrides. The shared token names are case sensitive. Each value is a `#RRGGBB` string with exactly six hexadecimal digits. The editor checks the JSON object and string types before Apply. Unknown tokens and malformed colors survive a save but have no visual effect. An unknown theme displays Midnight Slate until the user chooses a preset. Reset Custom Colors clears just the override object.
+`palettes.py` and `PaletteResolver.kt` define the four presets and resolve overrides. The shared token names are case sensitive. Each value is a `#RRGGBB` string with exactly six hexadecimal digits. The editor checks the JSON object and string types before Apply. Unknown tokens and malformed colors survive a save but have no visual effect. An unknown theme displays Midnight Slate until the user chooses a preset. Reset Custom Colors clears just the override object.
 
 | Tokens | Purpose |
 | --- | --- |
@@ -54,7 +54,7 @@ The desktop Gate always starts in Midnight Slate. Unlock applies the vault's pal
 | `accent`, `accent_text` | Primary actions, selection and focus, plus ink on filled actions and selections |
 | `danger`, `success`, `warning` | Destructive controls and message severity |
 
-`theme.py` applies the resolved palette to Qt, the window stylesheet and custom checkbox drawing. Hover, disabled and badge colors derive from the shared tokens. The vault stores only explicit overrides.
+`theme.py` applies the resolved palette to Qt, the window stylesheet and custom checkbox drawing. Hover, disabled and badge colors derive from the shared tokens. `ThemePalette.kt` maps the same colors to solid Material 3 surfaces and controls. Banners and status pills use the semantic colors directly. The vault stores only explicit overrides.
 
 ### Key 2 profiles
 
@@ -79,12 +79,26 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 
 | Area | Desktop (`pc/ui/`) | Android (`com/nazpass/ui/`) |
 | --- | --- | --- |
-| Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `VaultCommit` |
-| Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `VaultSession`, `VaultCommit` |
+| Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `IdleTimer` |
+| Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `Settings`, `VaultSaves`, `VaultCommit`, `VaultDocuments` |
 | Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `VaultTree` |
 | Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
-| Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `ThemePalette`, `Components`, `EditorTransitions` |
+| Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `EditorTransitions` |
+
+### Android workspace and settings
+
+`NazPass` reads the theme from the open vault. The Gate has no theme control. Done submits the master key, with Next moving to confirmation during creation. The SAF recent-document pointer and its clear action remain available without unlocking. Secure windows and the disabled Compose saveable state registry keep fields out of screenshots and saved UI state.
+
+`WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. The color editor validates its local text with `VaultJson.parse` and `readSettings`. Only Apply or Reset changes the stored overrides. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
+
+### Android save lifecycle
+
+`VaultSession` hands immutable vault versions to `VaultSaves`. With Auto-Save enabled, committed edits, settings changes and remembered Key 2 updates request a background write. Notepad typing stays in a local draft and restarts a 1,600 ms timer. Changing notes or tabs, explicit saving, locking and closing flush the draft. An entry draft stays separate until the user saves the entry. Turning Auto-Save off leaves the setting pending and reveals Save. Save Vault and Ctrl+S work in either mode.
+
+The coordinator tracks the edited, active and saved versions. One follow-up snapshot can wait for the active write. New automatic edits replace that snapshot. Each write uses the previous verified revision and shares an I/O mutex with opening, creation, rotation and generation. Those foreground operations block interaction. Saving leaves the workspace editable and disables rotation. A failed write drops the queue, shows Unsaved and pauses automatic writes until a manual retry or re-enabling Auto-Save.
+
+A requested lock waits for saves, stays open on failure and asks before discarding manual changes or an entry draft. Idle lock immediately removes the workspace, clears live keys and restores Gate defaults. An active automatic write and at most one final snapshot can finish behind the disabled Gate. Closing the activity or clearing the ViewModel also allows this work to finish. The coordinator wipes its copied key buffers and releases snapshot references on completion, replacement or failure. `VaultCommit` retains the cancellation boundary for manual saves and key rotation. `VaultDocuments` records the outcome of writes that finish after lock.
 
 ### Desktop account lookup and editing
 

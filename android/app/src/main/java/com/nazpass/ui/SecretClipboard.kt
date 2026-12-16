@@ -14,11 +14,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nazpass.engine.SHA_256
+import com.nazpass.engine.VaultSettings
+import com.nazpass.engine.CLIPBOARD_CLEAR_SECONDS_RANGE
 import java.security.MessageDigest
 import java.util.UUID
 
 internal const val SECOND = 1_000L
-internal const val CLIP_SECONDS = 20
+internal val CLIP_SECONDS = VaultSettings().clipboardClearSeconds
 internal const val CLIPBOARD_EXPIRY_HOLD_MILLIS = 600L
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val HASH_ALGORITHM = SHA_256
@@ -29,7 +31,9 @@ internal class SecretClipboard(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private var token: String? = null
     private var digest: ByteArray? = null
-    private var expires = 0L
+    private var copiedAt: Long? = null
+    var timeoutSeconds by mutableIntStateOf(CLIP_SECONDS)
+        private set
     private val tick = Runnable { refresh() }
     private val hideExpired = Runnable { showExpired = false }
     var seconds by mutableIntStateOf(0)
@@ -50,14 +54,19 @@ internal class SecretClipboard(context: Context) {
         digest?.fill(ERASED_BYTE)
         digest = digestOf(value)
         token = marker
-        expires = SystemClock.elapsedRealtime() + CLIP_SECONDS * SECOND
+        copiedAt = SystemClock.elapsedRealtime()
+        refresh()
+    }
+
+    fun configure(seconds: Int) {
+        timeoutSeconds = seconds.coerceIn(CLIPBOARD_CLEAR_SECONDS_RANGE)
         refresh()
     }
 
     fun refresh() {
         handler.removeCallbacks(tick)
         if (token == null) return
-        val remaining = expires - SystemClock.elapsedRealtime()
+        val remaining = copiedAt?.let { it + timeoutSeconds * SECOND - SystemClock.elapsedRealtime() } ?: 0L
         if (remaining <= 0L) {
             val wasCountingDown = seconds > 0
             clear()
@@ -76,7 +85,7 @@ internal class SecretClipboard(context: Context) {
         resetExpiryDisplay()
         seconds = 0
         val owned = token ?: return
-        expires = 0L
+        copiedAt = null
         try {
             val description = manager.primaryClipDescription ?: return
             if (description.extras?.getString(OWNER) == owned) {

@@ -41,10 +41,14 @@ internal class NoteDraft(val original: NoteNode) {
     val changed by derivedStateOf(structuralEqualityPolicy()) { text != original.content }
 }
 
+internal enum class WorkspaceTab(val label: String) {
+    Accounts(Ui.accounts), Notepad(Ui.notes), Settings(Ui.vaultSettings)
+}
+
 internal class WorkspaceState {
     val accounts = Browser()
     val notes = Browser()
-    var notepad by mutableStateOf(false)
+    var tab by mutableStateOf(WorkspaceTab.Accounts)
     var entry by mutableStateOf<EntryDraft?>(null)
     var noteDraft by mutableStateOf<NoteDraft?>(null)
 }
