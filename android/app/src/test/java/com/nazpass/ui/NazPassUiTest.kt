@@ -442,6 +442,7 @@ class NazPassUiTest : VaultUiFixture() {
     @Test fun generatorModesPresetsEntryGatingAndAccountCrud() {
         open()
         name(Ui.newFolder, WORK_FOLDER)
+        rowMenu(WORK_FOLDER)
         click(Ui.newEntry)
         type(Ui.label, MAIL)
         type(Ui.login, LOGIN)
@@ -505,8 +506,9 @@ class NazPassUiTest : VaultUiFixture() {
         assertTrue(stored.key2Profiles.isEmpty())
         click(Ui.delete)
         click(Ui.delete)
-        click(WORK_FOLDER)
+        rowMenu(WORK_FOLDER)
         name(Ui.rename, "Archive")
+        rowMenu("Archive")
         click(Ui.delete)
         click(Ui.delete)
         assertTrue(session.vault!!.accounts.children.isEmpty())
@@ -651,7 +653,17 @@ class NazPassUiTest : VaultUiFixture() {
         val branch = FolderNode(newId(), BRANCH_FOLDER, listOf(FolderNode(newId(), "Child")))
         val empty = emptyVault()
         open(empty.copy(accounts = empty.accounts.copy(children = listOf(chain, branch))))
-        click(BRANCH_FOLDER)
+        val before = session.vault
+        val deepest = before!!.accounts.locationIndex().values.single { it.parents.size == MAX_TREE_DEPTH }
+        ui.runOnIdle {
+            val tree = TreeController(session)
+            assertFalse(tree.move(branch.id, DropTarget(deepest.node.id, DropZone.Into)))
+            assertSame(before, session.vault)
+            assertEquals(SessionNotice(Ui.depth, NoticeSeverity.Warning), session.notice)
+            assertFalse(tree.create(deepest.node.id, FolderNode(newId(), "Too deep")))
+            assertSame(before, session.vault)
+        }
+        rowMenu(BRANCH_FOLDER)
         click(Ui.move)
         val candidates = (1 until MAX_TREE_DEPTH).map { "Level $it" }
         val tooDeep = (listOf(Ui.accounts) + candidates).joinToString(Ui.pathSeparator)
@@ -659,10 +671,14 @@ class NazPassUiTest : VaultUiFixture() {
         ui.onNodeWithText(tooDeep.substringBeforeLast(Ui.pathSeparator)).assertExists()
         ui.onNodeWithText(Ui.accounts + Ui.pathSeparator + "Level 1").assertExists()
         click(Ui.cancel)
-        click(Ui.back)
-        for (level in 1..MAX_TREE_DEPTH) click("Level $level")
+        for (level in 1 until MAX_TREE_DEPTH) click("Level $level")
+        rowMenu("Level $MAX_TREE_DEPTH")
+        ui.onNode(hasText(Ui.depth) and hasAnyAncestor(isDialog())).assertExists()
+        ui.onNodeWithText(Ui.newFolder).assertDoesNotExist()
+        button(Ui.newEntry).assertIsEnabled()
+        click(Ui.cancel)
         ui.onNodeWithContentDescription(Ui.addItem).performClick()
-        button(Ui.newFolder).assertIsNotEnabled()
+        button(Ui.newFolder).assertIsEnabled()
         button(Ui.newEntry).assertIsEnabled()
     }
 
@@ -720,6 +736,7 @@ class NazPassUiTest : VaultUiFixture() {
         open()
         click(Ui.notes)
         name(Ui.newFolder, "Journal")
+        rowMenu("Journal")
         name(Ui.newNote, "Draft")
         val beforeTyping = session.vault
         type(Ui.noteText, PRIVATE_NOTE)
@@ -755,7 +772,8 @@ class NazPassUiTest : VaultUiFixture() {
         val stored = VaultCrypto.loadVault(file, MASTER.toCharArray())
         assertEquals(note.copy(content = PRIVATE_NOTE), stored.notes.children.single())
         ui.onNode(hasSetTextAction() and hasContentDescription(Ui.noteText)).assertTextContains(PRIVATE_NOTE)
-        assertNull(session.navigation.noteDraft)
+        assertFalse(session.navigation.noteDraft!!.changed)
+        button(Ui.undo).assertIsEnabled()
     }
 
     @Test fun cancellingNoteActionsKeepsTheBufferAndConfirmedActionsKeepTheLatestText() {
@@ -784,23 +802,22 @@ class NazPassUiTest : VaultUiFixture() {
         name(Ui.rename, "Renamed")
         val renamed = session.vault!!.notes.locationIndex().getValue(note.id).node as NoteNode
         assertEquals(PRIVATE_NOTE, renamed.content)
-        assertNull(session.navigation.noteDraft)
+        assertFalse(session.navigation.noteDraft!!.changed)
 
         type(Ui.noteText, "Latest note")
         click(Ui.move)
         click(empty.notes.name)
         assertEquals("Latest note", (session.vault!!.notes.children.last() as NoteNode).content)
-        assertNull(session.navigation.noteDraft)
-        assertNull(session.navigation.notes.returnFolder)
+        assertFalse(session.navigation.noteDraft!!.changed)
         click(Ui.back)
-        assertEquals(empty.notes.id, session.navigation.notes.folder)
-        click(WORK_FOLDER)
+        assertNull(session.navigation.noteDraft)
         val browser = session.navigation.notes
-        assertTrue(folder.id in browser.scrollPositions)
+        assertTrue(folder.id in browser.expandedFolders)
+        rowMenu(WORK_FOLDER)
         click(Ui.delete)
         click(Ui.delete)
-        assertFalse(folder.id in browser.scrollPositions)
-        assertEquals(empty.notes.id, browser.folder)
+        assertFalse(folder.id in browser.expandedFolders)
+        assertNull(browser.selected)
     }
 
     @Test fun previewSelectionCopyRejectsTheSameStaleRecipeAsTheCopyButton() {
@@ -870,6 +887,9 @@ class NazPassUiTest : VaultUiFixture() {
     @Test fun workspaceShortcutsFocusSearchCreateEntriesSaveAndLock() {
         open()
         click(Ui.notes)
+        shortcut(Key.F)
+        ui.onNodeWithContentDescription(Ui.searchNotes).assertIsFocused()
+        click(Ui.vaultSettings)
         shortcut(Key.F)
         ui.onNodeWithContentDescription(Ui.search).assertIsFocused()
         shortcut(Key.N)

@@ -120,9 +120,19 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     }
 
     fun typeNote(note: NoteNode, text: String) {
-        if (busy || checkDeadline()) return
-        val draft = navigation.noteDraft ?: NoteDraft(note).also { navigation.noteDraft = it }
-        draft.text = text
+        if (busy || checkDeadline() || vault == null) return
+        val draft = navigation.draftFor(note)
+        draft.edit(text)
+        noteChanged(draft)
+    }
+
+    fun stepNote(forward: Boolean) {
+        if (busy || checkDeadline() || vault == null || navigation.tab != WorkspaceTab.Notepad) return
+        val draft = navigation.noteDraft ?: return
+        if (navigation.notes.selected == draft.id && draft.step(forward)) noteChanged(draft)
+    }
+
+    private fun noteChanged(draft: NoteDraft) {
         saves.deferNote(vault?.settings?.autoSave == true && draft.changed)
         if (pendingLock != null) commitNote()
     }
@@ -137,11 +147,16 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private fun flushNote(save: Boolean = true) {
         saves.deferNote(false)
         val draft = navigation.noteDraft ?: return
-        navigation.noteDraft = null
         val data = vault ?: return
         if (draft.changed) {
-            update(data.copy(notes = data.notes.replace(draft.original.copy(content = draft.text))), save = save)
+            val note = data.notes.locationIndex()[draft.id]?.node as? NoteNode ?: return
+            update(data.copy(notes = data.notes.replace(note.copy(content = draft.text))), save = save)
+            draft.markCommitted()
         }
+    }
+
+    fun warn(message: String) {
+        if (vault != null && !checkDeadline()) notice = SessionNotice(message, NoticeSeverity.Warning)
     }
 
     fun open(password: String, confirmation: String) {
@@ -342,6 +357,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     fun requestLock(confirm: () -> Unit) {
         if (vault == null || checkDeadline() || busy) return
+        navigation.drag.cancel()
         navigation.entry?.cancelGeneration()
         flushNote()
         when {

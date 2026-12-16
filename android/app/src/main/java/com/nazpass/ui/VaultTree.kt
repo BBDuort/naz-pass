@@ -42,9 +42,9 @@ private fun FolderNode.transform(target: String, change: (TreeNode) -> TreeNode?
     return visit(this) as FolderNode
 }
 
-internal fun FolderNode.put(parent: String, item: TreeNode) = transform(parent) {
+internal fun FolderNode.put(parent: String, item: TreeNode, index: Int? = null) = transform(parent) {
     val folder = it as FolderNode
-    folder.copy(children = folder.children + item)
+    folder.copy(children = folder.children.toMutableList().apply { add(index ?: size, item) })
 }
 
 internal fun FolderNode.replace(item: TreeNode) = transform(item.id) { item }
@@ -58,21 +58,57 @@ internal fun FolderNode.rename(id: String, name: String) = transform(id) {
     }
 }
 
-internal fun Collection<Located>.destinations(item: Located): List<Located> {
-    val parentId = item.parents.last().id
-    val depth = item.parents.size
-    var height = 0
-    val candidates = filter { location ->
-        when {
-            location.node !is FolderNode || location.node.id == parentId || location.node.id == item.node.id -> false
-            location.parents.getOrNull(depth)?.id == item.node.id -> {
-                height = maxOf(height, location.parents.size - depth)
-                false
-            }
-            else -> true
-        }
+private fun FolderNode.levels(): Int =
+    1 + (children.filterIsInstance<FolderNode>().maxOfOrNull { it.levels() } ?: 0)
+
+internal class MoveRules(private val item: Located) {
+    private val levels = (item.node as? FolderNode)?.levels() ?: 0
+
+    fun warning(destination: Located): String? = when {
+        destination.node.id == item.node.id || destination.parents.any { it.id == item.node.id } -> Ui.cycle
+        destination.parents.size + levels > MAX_TREE_DEPTH -> Ui.depth
+        else -> null
     }
-    return if (item.node is FolderNode) candidates.filter { it.parents.size + 1 + height <= MAX_TREE_DEPTH } else candidates
+
+    fun destinations(locations: Collection<Located>) = locations.filter {
+        it.node is FolderNode && it.node.id != item.parents.last().id && warning(it) == null
+    }
+}
+
+internal enum class DropZone { Before, Into, After }
+
+internal data class DropTarget(val id: String, val zone: DropZone)
+
+internal data class TreeMove(val id: String, val parent: String, val index: Int) {
+    fun apply(root: FolderNode): FolderNode {
+        val current = root.locationIndex().getValue(id)
+        return root.remove(id).put(parent, current.node, index)
+    }
+}
+
+internal fun Map<String, Located>.planMove(id: String, target: DropTarget, warn: (String) -> Unit): TreeMove? {
+    val source = get(id) ?: return null
+    val origin = source.parents.lastOrNull() ?: return null
+    val anchor = get(target.id) ?: return null
+    val destination = if (target.zone == DropZone.Into) anchor else get(anchor.parents.lastOrNull()?.id) ?: return null
+    val parent = destination.node as? FolderNode ?: return null
+    MoveRules(source).warning(destination)?.let {
+        warn(it)
+        return null
+    }
+    val siblings = parent.children
+    val anchorIndex = siblings.indexOfFirst { it.id == target.id }
+    var index = when (target.zone) {
+        DropZone.Before -> anchorIndex
+        DropZone.After -> anchorIndex + 1
+        DropZone.Into -> siblings.size
+    }
+    if (origin.id == parent.id) {
+        val old = siblings.indexOfFirst { it.id == id }
+        if (old < index) index--
+        if (old == index) return null
+    }
+    return TreeMove(id, parent.id, index)
 }
 
 internal fun AccountNode.matchesFoldedQuery(query: String): Boolean =

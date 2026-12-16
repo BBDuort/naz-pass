@@ -115,14 +115,21 @@ class ProfilesUiTest : VaultUiFixture() {
         assertEquals("", (session.vault!!.accounts.children.single() as AccountNode).key2ProfileId)
     }
 
-    @Test fun profileCountsRefreshAfterDeletingTheContainingFolder() {
+    @Test fun profileCountsRefreshAfterDeletingAnAccountAndTheContainingFolder() {
         val data = manualVault()
         val folder = FolderNode(newId(), "Work", listOf(account))
-        open(data.copy(accounts = data.accounts.copy(children = listOf(folder)), key2Profiles = listOf(profile)))
+        val other = account.copy(id = newId(), label = "Other")
+        open(data.copy(accounts = data.accounts.copy(children = listOf(folder, other)), key2Profiles = listOf(profile)))
+        click(Ui.vaultSettings)
+        ui.onNodeWithText("2 accounts").assertExists()
+        click(Ui.accounts)
+        rowMenu(other.label)
+        click(Ui.delete)
+        click(Ui.delete)
         click(Ui.vaultSettings)
         ui.onNodeWithText("1 account").assertExists()
         click(Ui.accounts)
-        click(folder.name)
+        rowMenu(folder.name)
         click(Ui.delete)
         click(Ui.delete)
         click(Ui.vaultSettings)

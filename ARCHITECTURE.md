@@ -81,7 +81,7 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | --- | --- | --- |
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `IdleTimer` |
 | Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `Settings`, `Key2Profiles`, `VaultSaves`, `VaultCommit`, `VaultDocuments` |
-| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `VaultTree`, `AccountDetail` |
+| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `ExplorerTree`, `TreeActions`, `TreeController`, `TreeDrag`, `VaultTree`, `AccountDetail`, `NoteSearch`, `NoteHistory` |
 | Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `Key2Source`, `AdvancedRules`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
 | Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `EditorTransitions` |
@@ -91,6 +91,18 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 `NazPass` reads the theme from the open vault. The Gate has no theme control. Done submits the master key, with Next moving to confirmation during creation. The SAF recent-document pointer and its clear action remain available without unlocking. Secure windows and the disabled Compose saveable state registry keep fields out of screenshots and saved UI state.
 
 `WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. The color editor validates its local text with `VaultJson.parse` and `readSettings`. Only Apply or Reset changes the stored overrides. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
+
+### Android trees and Notepad
+
+Accounts and Notepad each keep a rooted tree with independent expansion, scrolling, search and selection. Tapping a folder or its chevron toggles its children in place. The count includes all immediate children. Opening a leaf shows the detail beside the tree at 720 dp and wider. On narrower screens Back returns to the tree. Back handles an entry draft first, followed by the selected item, the query and finally a lock request.
+
+The top **+** creates at the root. A row’s **⋯** button and long press open the same actions as the detail header. Folder actions create inside that folder and explain the nesting limit at maximum depth. Account copy actions use `VaultSession.copy`. Settings counts profile references from the current account tree after each edit or deletion.
+
+Drag the grip to place an item before or after another row, or drop in the middle of a folder or on the root heading to append there. `TreeDrag` tracks the source and highlights the insertion edge or destination folder. Leaving the tree, switching tabs or locking cancels the gesture. **Move To...** offers Earlier, Later and eligible folders. Both paths use `VaultTree` to reject cycles, check the entire branch against the depth limit and adjust same-parent indices. `TreeController` commits pending note text before applying a move by ID to the latest tree, then expands the destination path.
+
+Ctrl+F focuses Notepad search on that tab and Accounts search elsewhere. Opening Accounts search asks before discarding a changed entry. `NoteSearch` folds case across titles, bodies and folder names. Matching folders include all descendants. Search uses temporary expansion state so clearing the query restores the original branches. A selected note remains visible during typing and background saves. Query changes check the live draft, committing it before hiding the editor. Closing or switching notes and changing the tree reapply the filter.
+
+`NoteDraft` keeps exact strings for up to 100 undo and redo steps combined, with a budget of two million UTF-16 code units. Saving updates the committed text while keeping the active history. Undo (Ctrl+Z) and Redo (Ctrl+Y or Ctrl+Shift+Z) interrupt the reveal and follow the same dirty-state and debounce rules as typing. Switching or closing notes, leaving Notepad and locking or timing out clear both stacks and release the draft. History stays in session memory.
 
 ### Android account details, editing and Key 2
 

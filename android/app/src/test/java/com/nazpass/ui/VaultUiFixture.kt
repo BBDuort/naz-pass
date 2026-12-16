@@ -48,6 +48,11 @@ abstract class VaultUiFixture {
 
     internal fun button(label: String) = ui.onAllNodes(hasText(label) and hasClickAction()).onLast()
 
+    internal fun rowMenu(title: String) {
+        ui.onNode(hasContentDescription(Ui.itemActions) and hasAnyAncestor(hasText(title)))
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     @OptIn(ExperimentalTestApi::class)
     internal fun shortcut(key: Key) {
         ui.onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(key) } }

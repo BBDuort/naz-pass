@@ -1,44 +1,52 @@
 package com.nazpass.ui
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.*
 import com.nazpass.engine.FolderNode
 import com.nazpass.engine.NoteNode
 import com.nazpass.engine.ROOT_FOLDER_ID
 import com.nazpass.engine.TreeNode
 
 internal class Browser {
-    val scrollPositions = mutableMapOf<String, ScrollState>()
-    val expandedFolders = mutableStateMapOf<String, Boolean>()
-    var folder by mutableStateOf(ROOT_FOLDER_ID)
-        private set
+    val scroll = ScrollState(0)
+    val expandedFolders = mutableStateSetOf(ROOT_FOLDER_ID)
+    private val collapsedResults = mutableStateSetOf<String>()
     var selected by mutableStateOf<String?>(null)
-        private set
-    var returnFolder: String? = null
-        private set
     var query by mutableStateOf("")
+        private set
+    val filtering get() = query.isNotBlank()
 
-    fun transition(folderId: String, selectedId: String? = null, returnFolderId: String? = null) {
-        folder = folderId
-        selected = selectedId
-        returnFolder = returnFolderId
+    fun search(value: String) {
+        query = value
+        collapsedResults.clear()
+    }
+
+    fun expanded(id: String) = if (filtering) id !in collapsedResults else id in expandedFolders
+
+    fun toggle(id: String) {
+        val changes = if (filtering) collapsedResults else expandedFolders
+        if (!changes.remove(id)) changes.add(id)
+    }
+
+    fun reveal(parents: List<FolderNode>) {
+        parents.forEach {
+            if (filtering) collapsedResults.remove(it.id) else expandedFolders.add(it.id)
+        }
     }
 
     fun evict(node: TreeNode) {
-        scrollPositions.remove(node.id)
-        expandedFolders.remove(node.id)
-        if (node is FolderNode) node.children.forEach(::evict)
+        if (node is FolderNode) {
+            expandedFolders.remove(node.id)
+            collapsedResults.remove(node.id)
+            node.children.forEach(::evict)
+        }
     }
-}
 
-internal class NoteDraft(val original: NoteNode) {
-    var text by mutableStateOf(original.content)
-    val changed by derivedStateOf(structuralEqualityPolicy()) { text != original.content }
+    fun clear() {
+        selected = null
+        search("")
+        expandedFolders.clear()
+    }
 }
 
 internal enum class WorkspaceTab(val label: String) {
@@ -48,12 +56,15 @@ internal enum class WorkspaceTab(val label: String) {
 internal class WorkspaceState {
     val accounts = Browser()
     val notes = Browser()
+    val drag = TreeDrag()
     private var activeTab by mutableStateOf(WorkspaceTab.Accounts)
     private var activeEntry by mutableStateOf<EntryDraft?>(null)
     var tab: WorkspaceTab
         get() = activeTab
         set(value) {
             if (activeTab != value) {
+                drag.cancel()
+                clearNote()
                 activeEntry?.cancelGeneration()
                 editProfile(null)
             }
@@ -66,8 +77,25 @@ internal class WorkspaceState {
             activeEntry = value
         }
     var noteDraft by mutableStateOf<NoteDraft?>(null)
+        private set
     var profileEditor by mutableStateOf<ProfileEditor?>(null)
         private set
+
+    fun draftFor(note: NoteNode): NoteDraft {
+        noteDraft?.takeIf { it.id == note.id }?.let { return it }
+        clearNote()
+        return NoteDraft(note).also { noteDraft = it }
+    }
+
+    fun select(browser: Browser, id: String?) {
+        if (browser === notes && id != notes.selected) clearNote()
+        browser.selected = id
+    }
+
+    private fun clearNote() {
+        noteDraft?.clear()
+        noteDraft = null
+    }
 
     fun editProfile(editor: ProfileEditor?) {
         profileEditor?.clear()
@@ -75,8 +103,11 @@ internal class WorkspaceState {
     }
 
     fun clear() {
+        drag.cancel()
+        accounts.clear()
+        notes.clear()
         entry = null
         editProfile(null)
-        noteDraft = null
+        clearNote()
     }
 }

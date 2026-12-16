@@ -14,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
@@ -70,22 +69,25 @@ class FolderBrowserTest {
         ui.onNodeWithText(note.name).assertExists()
         ui.onNodeWithContentDescription(Ui.folderDisclosure(folder.name, true)).performClick()
         ui.onNodeWithText(note.name).assertDoesNotExist()
-        ui.runOnIdle { assertEquals(data.notes.id, session.navigation.notes.folder) }
-        ui.onNodeWithContentDescription(Ui.folderDisclosure(folder.name, false)).performClick()
+        ui.runOnIdle { assertEquals(setOf(data.notes.id), session.navigation.notes.expandedFolders.toSet()) }
+        ui.onNodeWithText(data.notes.name).performClick()
+        ui.onNodeWithText(folder.name).assertDoesNotExist()
+        ui.onNodeWithContentDescription(Ui.folderDisclosure(data.notes.name, false)).performClick()
+        ui.onNodeWithText(folder.name).performClick()
         ui.onNodeWithText(note.name).performTouchInput { longClick() }
         ui.onNodeWithText(Ui.rename).performClick()
         ui.onNodeWithContentDescription(Ui.name).assertExists()
         ui.onNodeWithText(Ui.cancel).performClick()
         ui.onNodeWithText(note.name).performClick()
         ui.runOnIdle {
-            assertEquals(folder.id, session.navigation.notes.folder)
+            assertTrue(folder.id in session.navigation.notes.expandedFolders)
             assertEquals(note.id, session.navigation.notes.selected)
         }
         val field = ui.onNodeWithContentDescription(Ui.noteText)
         field.assertTextContains(note.content)
         ui.onNodeWithText(Ui.back).performClick()
-        ui.onNodeWithText(note.name).performClick()
-        field.performTextReplacement("Updated list")
-        ui.runOnIdle { assertEquals("Updated list", session.navigation.noteDraft?.text) }
+        ui.onNodeWithText(note.name).assertExists()
+        ui.onNodeWithText(folder.name).performClick()
+        ui.onNodeWithText(note.name).assertDoesNotExist()
     }
 }

@@ -64,6 +64,7 @@ internal fun Field(
     number: Boolean = false,
     readOnly: Boolean = false,
     revealOnOpen: Boolean = false,
+    revealInterrupted: Boolean = false,
     enabled: Boolean = true,
     fieldModifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Default,
@@ -96,7 +97,7 @@ internal fun Field(
     val masked = secret && !visible
     val transformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None
     val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
-    val showReveal = if (secret) visible else revealOnOpen
+    val showReveal = if (secret) visible else revealOnOpen && !revealInterrupted
     val elapsed = rememberRevealElapsed(showReveal && !interrupted, value.isNotEmpty())
     key(readOnly && masked) {
         BasicTextField(value, {
