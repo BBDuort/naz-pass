@@ -1,26 +1,37 @@
 package com.nazpass.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 
-private const val EDITOR_FADE_MS = 200
-private const val INITIAL_EDITOR_OPACITY = 0.45f
-private val editorEasing = Easing { fraction ->
-    val remaining = 1f - fraction
-    1f - remaining * remaining * remaining
+internal val LocalEntranceComplete = staticCompositionLocalOf { true }
+
+internal enum class Page { Explorer, Detail, Editor }
+
+internal data class Destination(val tab: WorkspaceTab, val page: Page, val selection: Any?) {
+    fun directionFrom(previous: Destination): Int = when {
+        tab != previous.tab -> tab.ordinal.compareTo(previous.tab.ordinal)
+        page < previous.page -> -1
+        else -> 1
+    }
 }
 
 @Composable
-internal fun Modifier.editorSectionEntrance(): Modifier {
-    val opacity = remember { Animatable(INITIAL_EDITOR_OPACITY) }
-    LaunchedEffect(opacity) {
-        opacity.animateTo(1f, tween(EDITOR_FADE_MS, easing = editorEasing))
+internal fun DestinationEntrance(destination: Destination, content: @Composable (Modifier) -> Unit) {
+    var previous by remember { mutableStateOf(destination) }
+    val direction = remember(destination) { destination.directionFrom(previous) }
+    SideEffect { previous = destination }
+    val progress = remember(destination) { Animatable(0f) }
+    var complete by remember(destination) { mutableStateOf(false) }
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, motion(PAGE_MS))
+        complete = true
     }
-    return graphicsLayer { alpha = opacity.value }
+    CompositionLocalProvider(LocalEntranceComplete provides complete) {
+        content(Modifier.graphicsLayer {
+            alpha = progress.value
+            translationX = direction * pageOffset.toPx() * (1f - alpha)
+        })
+    }
 }

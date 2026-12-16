@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.geometry.Offset
@@ -24,32 +23,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
 
-private const val ENTRANCE_MS = 180
 private const val SCRAMBLE_HOLD_MS = 120
 private const val REVEAL_SWEEP_MS = 720
 private const val REVEAL_MS = SCRAMBLE_HOLD_MS + REVEAL_SWEEP_MS
 private const val GLYPH_TICK_MS = 40
+private const val GLYPHS = "abcdefghjkmnpqrstuvwxyz23456789"
 private const val WAVE_WIDTH = 4
 private const val GLYPH_STRIDE = 17
-private const val HALF = 0.5f
-private const val GLYPHS = "abcdefghjkmnpqrstuvwxyz23456789"
-private val LocalEntranceComplete = staticCompositionLocalOf { true }
-
-@Composable
-internal fun DestinationEntrance(content: @Composable (Modifier) -> Unit) {
-    val progress = remember { Animatable(0f) }
-    var complete by remember { mutableStateOf(false) }
-    LaunchedEffect(progress) {
-        progress.animateTo(1f, tween(ENTRANCE_MS))
-        complete = true
-    }
-    CompositionLocalProvider(LocalEntranceComplete provides complete) {
-        content(Modifier.graphicsLayer {
-            alpha = progress.value
-            translationY = gap.toPx() * (1f - alpha)
-        })
-    }
-}
 
 @Composable
 internal fun RevealText(

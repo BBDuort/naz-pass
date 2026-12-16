@@ -1,8 +1,9 @@
-from PyQt6.QtCore import QMimeData, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QDrag
-from PyQt6.QtWidgets import QAbstractItemView, QStyle, QTreeWidget, QTreeWidgetItem
+from PyQt6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
 
 from . import engine
+from .tree_icons import ICON_SIZE, tree_icons
 
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -42,7 +43,8 @@ class MoveTree(QTreeWidget):
         super().__init__()
         self.nodes = {}
         self.items = {}
-        self.setAlternatingRowColors(True)
+        self.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+        self.refresh_icons()
         self.setHeaderHidden(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -57,10 +59,18 @@ class MoveTree(QTreeWidget):
         configure_item(item, node)
         if node["type"] == "folder":
             self.refresh_folder(item)
-        pixmap = QStyle.StandardPixmap
-        icon = pixmap.SP_DirIcon if node["type"] == "folder" else pixmap.SP_FileIcon
-        item.setIcon(0, self.style().standardIcon(icon))
+        item.setIcon(0, self.icons[node["type"]])
         return item
+
+    def refresh_icons(self):
+        self.icons = tree_icons(self.devicePixelRatioF())
+        for key, item in self.items.items():
+            item.setIcon(0, self.icons[self.nodes[key]["type"]])
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self.refresh_icons()
 
     def refresh_folder(self, item):
         node = self.node_for(item)

@@ -46,7 +46,7 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
             Key2Profiles(session, data)
             HorizontalDivider()
             Heading(Ui.security)
-            Action(Ui.rotate, session.canRotate, rotate)
+            Action(Ui.rotate, session.canRotate, act = rotate)
         }
     }
 }

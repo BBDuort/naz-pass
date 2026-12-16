@@ -11,6 +11,8 @@ from .account_detail import AccountDetailCard
 from .account_editor import AccountEditor
 from .accounts_tree import AccountsTree
 from .banner import NotificationBanner
+from .controls import SaveStatus
+from .motion import Shake, stop_motion
 from .notepad import Notepad
 from .recipe_presentation import describe_recipe
 from .settings import SettingsView
@@ -19,9 +21,6 @@ from .transitions import FadeStack, FadeTabs
 from .tree_move import item_ancestors
 from .vault_saves import VaultSaves, clear_containers
 from .widgets import SecretField, add_button, confirm, size_explorer_splitter
-
-
-ACCOUNT_SPLITTER_SIZES = (255, 565)
 
 
 def matches_key(text, master):
@@ -52,6 +51,9 @@ class Workspace(QWidget):
         self.accounts = self.build_accounts()
         self.tabs.addTab(self.accounts, "Accounts")
         self.notes = Notepad(vault["notes"], window.copy_password)
+        self.accounts.splitterMoved.connect(lambda: self.sync_splitter(self.accounts))
+        self.notes.splitterMoved.connect(lambda: self.sync_splitter(self.notes))
+        self.tabs.currentChanged.connect(self.align_explorers)
         self.notes.changed.connect(self.mark_dirty)
         self.notes.edited.connect(self.note_edited)
         self.notes.switching.connect(self.saves.flush_notes)
@@ -71,15 +73,21 @@ class Workspace(QWidget):
             shortcut.activated.connect(action)
         self.load_form(None)
 
+    def sync_splitter(self, source):
+        target = self.accounts if source is self.notes else self.notes
+        target.setSizes(source.sizes())
+
+    def align_explorers(self):
+        page = self.tabs.currentWidget()
+        if page in (self.accounts, self.notes):
+            self.sync_splitter(self.notes if page is self.accounts else self.accounts)
+
     def build_toolbar(self):
         toolbar = QWidget()
         bar = QHBoxLayout(toolbar)
         bar.setContentsMargins(*TOKENS["no_margins"])
         bar.setSpacing(TOKENS["toolbar_spacing"])
-        self.indicator = QLabel()
-        self.indicator.setMinimumWidth(TOKENS["status_width"])
-        self.indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.indicator.setObjectName("saveStatus")
+        self.indicator = SaveStatus()
         bar.addWidget(self.indicator, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.save_button = add_button(bar, "Save Vault", self.save)
         self.save_button.setProperty("primary", True)
@@ -113,10 +121,10 @@ class Workspace(QWidget):
 
         self.panes = FadeStack()
         empty = QFrame()
-        empty.setProperty("card", True)
         placeholder = QVBoxLayout(empty)
         placeholder.addStretch()
         prompt = QLabel("Select an account to view its details.")
+        prompt.setProperty("muted", True)
         prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         placeholder.addWidget(prompt)
         placeholder.addStretch()
@@ -135,7 +143,7 @@ class Workspace(QWidget):
         self.editor.entry_ready.connect(self.save_entry)
         self.panes.addWidget(self.editor)
         splitter.addWidget(self.panes)
-        size_explorer_splitter(splitter, ACCOUNT_SPLITTER_SIZES)
+        size_explorer_splitter(splitter)
         return splitter
 
     @property
@@ -155,11 +163,7 @@ class Workspace(QWidget):
             status, state = "Entry draft", "pending"
         else:
             status, state = "Saved", "saved"
-        if self.indicator.text() != status:
-            self.indicator.setText(status)
-            self.indicator.setProperty("state", state)
-            self.indicator.style().unpolish(self.indicator)
-            self.indicator.style().polish(self.indicator)
+        self.indicator.display(status, state)
 
     def profiles_changed(self, profile_id, key_changed):
         self.editor.refresh_profiles(profile_id, key_changed)
@@ -200,7 +204,7 @@ class Workspace(QWidget):
             self.panes.setCurrentIndex(0)
         else:
             self.refresh_detail()
-            self.panes.setCurrentWidget(self.detail)
+            self.panes.show_page(self.detail)
             self.detail.start_reveal()
         self.update_indicator()
 
@@ -291,6 +295,7 @@ class Workspace(QWidget):
         form.addRow("New master key", new)
         form.addRow("Confirm new master key", repeat)
         layout.addLayout(form)
+        shake = Shake(current)
         feedback = NotificationBanner()
         layout.addWidget(feedback)
 
@@ -305,6 +310,8 @@ class Workspace(QWidget):
                 feedback.notify("The new Key 1 must differ from the current Key 1.", "warning")
             else:
                 dialog.accept()
+                return
+            shake.trigger()
 
         actions = QHBoxLayout()
         add_button(actions, "Cancel", dialog.reject)
@@ -335,13 +342,14 @@ class Workspace(QWidget):
 
     def dispose(self):
         self.saves.debounce.stop()
+        stop_motion(self)
         self.settings.colors.clear()
         self.settings.profiles.tree.clear()
         self.detail.clear()
         self.editor.dispose()
         self.explorer.dispose()
         self.notes.dispose()
-        self.banner.clear()
+        self.banner.reset()
         self.indicator.clear()
         clear_containers(self.vault)
         self.selected = None

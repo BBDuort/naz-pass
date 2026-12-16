@@ -5,7 +5,6 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
@@ -63,6 +62,7 @@ internal fun Field(
     multiline: Boolean = false,
     number: Boolean = false,
     readOnly: Boolean = false,
+    animateReveal: Boolean = true,
     revealOnOpen: Boolean = false,
     revealInterrupted: Boolean = false,
     enabled: Boolean = true,
@@ -73,7 +73,8 @@ internal fun Field(
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = colors.surfaceContainerLowest,
+        focusedContainerColor = colors.surface,
+        unfocusedBorderColor = colors.edge,
         unfocusedContainerColor = colors.surfaceContainerLowest,
     )
     val options = KeyboardOptions(imeAction = imeAction, autoCorrectEnabled = false, keyboardType = when {
@@ -97,7 +98,7 @@ internal fun Field(
     val masked = secret && !visible
     val transformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None
     val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
-    val showReveal = if (secret) visible else revealOnOpen && !revealInterrupted
+    val showReveal = if (secret) visible && animateReveal else revealOnOpen && !revealInterrupted
     val elapsed = rememberRevealElapsed(showReveal && !interrupted, value.isNotEmpty())
     key(readOnly && masked) {
         BasicTextField(value, {
@@ -138,28 +139,12 @@ internal fun Field(
 }
 
 @Composable
-internal fun Action(label: String, enabled: Boolean = true, act: () -> Unit) {
-    val touch = LocalTouch.current
-    OutlinedButton({ if (touch()) act() }, enabled = enabled, shape = MaterialTheme.shapes.small,
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = panelBorder(), contentPadding = PaddingValues(horizontal = inset, vertical = gap)) { Text(label) }
-}
-
-@Composable
-internal fun Primary(label: String, enabled: Boolean = true, act: () -> Unit) {
-    val touch = LocalTouch.current
-    Button({ if (touch()) act() }, Modifier.fillMaxWidth(), enabled, shape = MaterialTheme.shapes.small) {
-        Text(label)
-    }
-}
-
-@Composable
 internal fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
     val touch = LocalTouch.current
     Row(Modifier.fillMaxWidth().heightIn(min = touchTarget).clip(MaterialTheme.shapes.small)
-        .background(MaterialTheme.colorScheme.surfaceContainer).toggleable(value, role = Role.Checkbox) { if (touch()) change(it) }.padding(horizontal = inset),
+        .background(MaterialTheme.colorScheme.surfaceContainer).toggleable(value, role = Role.Switch) { if (touch()) change(it) }.padding(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
-        Checkbox(value, null)
+        ToggleSwitch(value)
         Text(label, modifier = Modifier.padding(vertical = gap))
     }
 }
@@ -171,7 +156,7 @@ internal fun panelBorder() = BorderStroke(edgeWidth, MaterialTheme.colorScheme.o
 internal fun Pill(label: String, accent: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.extraSmall,
-        color = if (accent) colors.tertiaryContainer else colors.surfaceContainerHigh,
+        color = if (accent) colors.primaryContainer else colors.surfaceContainerHigh,
         contentColor = if (accent) colors.onTertiaryContainer else colors.onSurfaceVariant,
         border = if (accent) BorderStroke(edgeWidth, colors.tertiary) else panelBorder()) {
         Text(label, Modifier.padding(horizontal = gap, vertical = tight), style = MaterialTheme.typography.labelMedium)
@@ -190,28 +175,21 @@ internal fun Pane(modifier: Modifier = Modifier, scroll: ScrollState = rememberS
 internal fun Heading(title: String) = Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
 @Composable
-internal fun SectionTab(label: String, selected: Boolean, modifier: Modifier, select: () -> Unit) {
-    val touch = LocalTouch.current
-    val colors = MaterialTheme.colorScheme
-    Surface(modifier, shape = MaterialTheme.shapes.small, border = panelBorder(),
-        color = if (selected) colors.primaryContainer else colors.surfaceContainer) {
-        Tab(selected, { if (touch()) select() }, text = { Text(label) },
-            selectedContentColor = colors.onPrimaryContainer, unselectedContentColor = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
 internal fun Choice(label: String, value: String, options: List<String>, revealOptions: Boolean = false, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
     Column(verticalArrangement = Arrangement.spacedBy(tight)) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
-            OutlinedButton({ if (touch()) expanded = true }, enabled = options.isNotEmpty(),
-                shape = MaterialTheme.shapes.small, border = panelBorder(),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Text(value, Modifier.weight(1f, fill = false))
-                Icon(Icons.Outlined.ArrowDropDown, null)
+            val source = remember { MutableInteractionSource() }
+            val colors = MaterialTheme.colorScheme
+            OutlinedButton({ if (touch()) expanded = true }, Modifier.fillMaxWidth().pressFeedback(source),
+                enabled = options.isNotEmpty(), interactionSource = source, shape = MaterialTheme.shapes.small,
+                border = BorderStroke(edgeWidth, if (expanded) colors.primary else colors.edge),
+                contentPadding = PaddingValues(horizontal = inset, vertical = gap),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.background, contentColor = colors.onSurface)) {
+                Text(value, Modifier.weight(1f))
+                Chevron(expanded)
             }
             DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
                 options.forEachIndexed { index, item ->

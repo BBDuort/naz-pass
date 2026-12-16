@@ -2,10 +2,11 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .buttons import CopyButton
 from .key2_source import KEY_TITLE, source_name
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
 from .theme import TOKENS
@@ -55,6 +56,7 @@ class ReadOnlyFields(QTableWidget):
         super().__init__(0, FIELD_COLUMN_COUNT)
         self.copy = copy
         self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def sizeHint(self):
@@ -73,8 +75,8 @@ class AccountDetailCard(QFrame):
     def __init__(self, copy, edit, delete):
         super().__init__()
         self.copy = copy
-        self.setProperty("card", True)
         card = QVBoxLayout(self)
+        card.setContentsMargins(*TOKENS["form_margins"])
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         card.addWidget(self.scroll, 1)
@@ -94,16 +96,12 @@ class AccountDetailCard(QFrame):
         self.login_label = QLabel("Primary login")
         form.addWidget(self.login_label, 0, FORM_LABEL_COLUMN)
         form.addWidget(self.login, 0, FORM_VALUE_COLUMN)
-        self.copy_login = QPushButton("Copy")
-        self.copy_login.setAccessibleName("Copy primary login")
-        self.copy_login.clicked.connect(lambda: copy(self.login.value))
+        self.copy_login = CopyButton(lambda: copy(self.login.value), "Copy primary login")
         form.addWidget(self.copy_login, 0, FORM_ACTION_COLUMN)
         form.addWidget(QLabel("Stored password"), 1, FORM_LABEL_COLUMN)
         form.addWidget(self.password, 1, FORM_VALUE_COLUMN)
-        button = QPushButton("Copy")
-        button.setAccessibleName("Copy stored password")
-        button.clicked.connect(lambda: copy(self.password.entry.text()))
-        form.addWidget(button, 1, FORM_ACTION_COLUMN)
+        self.copy_password = CopyButton(lambda: copy(self.password.entry.text()), "Copy stored password")
+        form.addWidget(self.copy_password, 1, FORM_ACTION_COLUMN)
         form.setColumnStretch(FORM_VALUE_COLUMN, 1)
         layout.addLayout(form)
         self.recipe = CollapsibleSection(RECIPE_TITLE)
@@ -146,16 +144,26 @@ class AccountDetailCard(QFrame):
         self.spacer = QWidget()
         layout.addWidget(self.spacer, 1)
         self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().rangeChanged.connect(self.show_recipe)
+        self.recipe.opened.connect(self.show_recipe)
+        self.account = None
         actions = QHBoxLayout()
-        add_button(actions, "Edit / Rotate", edit).setProperty("primary", True)
+        add_button(actions, "Edit", edit).setProperty("primary", True)
         actions.addStretch(1)
         add_button(actions, "Delete", delete).setProperty("danger", True)
         card.addLayout(actions)
 
-    def show_recipe(self, _minimum, maximum):
-        if self.recipe.toggle.isChecked():
-            self.scroll.verticalScrollBar().setValue(maximum)
+    def hideEvent(self, event):
+        self.password.reset()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.account is not None:
+            self.password.entry.setText(self.account["password"])
+
+    def show_recipe(self):
+        self.scroll.widget().layout().activate()
+        self.scroll.ensureWidgetVisible(self.recipe)
 
     def show_source(self, account, profiles):
         generated = account["mode"] != engine.MANUAL
@@ -163,6 +171,9 @@ class AccountDetailCard(QFrame):
         self.key_source.setVisible(generated)
 
     def show_account(self, account, path, recipe, profiles):
+        self.copy_password.reset()
+        self.copy_login.reset()
+        self.account = account
         self.show_source(account, profiles)
         self.title.display(account["label"] or "(untitled)")
         self.path.display(" / ".join(path))
@@ -191,9 +202,8 @@ class AccountDetailCard(QFrame):
             self.fields.insertRow(i)
             self.fields.setItem(i, FIELD_KEY_COLUMN, QTableWidgetItem(field["key"]))
             self.fields.setItem(i, FIELD_VALUE_COLUMN, QTableWidgetItem(field["value"]))
-            button = QPushButton("Copy")
-            button.setAccessibleName(f"Copy {field['key'] or 'custom field'}")
-            button.clicked.connect(lambda _, row=i: self.copy(self.fields.item(row, FIELD_VALUE_COLUMN).text()))
+            button = CopyButton(lambda row=i: self.copy(self.fields.item(row, FIELD_VALUE_COLUMN).text()),
+                                f"Copy {field['key'] or 'custom field'}")
             self.fields.setCellWidget(i, FIELD_COPY_COLUMN, button)
 
     def start_reveal(self):
@@ -205,6 +215,7 @@ class AccountDetailCard(QFrame):
             self.field_reveal.play(delay=delay)
 
     def clear(self):
+        self.account = None
         self.recipe.set_expanded(False)
         self.password.reset()
         self.field_reveal.cancel()

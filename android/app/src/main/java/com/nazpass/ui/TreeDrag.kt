@@ -5,9 +5,13 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DragIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +33,8 @@ import com.nazpass.engine.ROOT_FOLDER_ID
 import com.nazpass.engine.TreeNode
 import kotlinx.coroutines.delay
 
+private val liftElevation = 6.dp
+private const val LIFT_SCALE = 1.02f
 private const val FOLDER_EDGE_FRACTION = 0.25f
 private const val LEAF_MIDPOINT = 0.5f
 private const val SCROLL_INTERVAL_MS = 16L
@@ -124,37 +130,62 @@ internal fun Modifier.dropRow(surface: DragSurface, node: TreeNode): Modifier {
     val id = node.id
     DisposableEffect(surface, id) { onDispose { surface.remove(id) } }
     val row = onGloballyPositioned { surface.register(node, it) }
-    val zone = surface.drag.target?.takeIf { it.id == id }?.zone
+    val lifted = surface.drag.source == id
+    val zone = surface.drag.target?.takeIf { !lifted && it.id == id }?.zone
     val color = MaterialTheme.colorScheme.primary
-    if (surface.drag.source == id) return row.drawWithContent {
-        drawContent()
-        drawRect(color, alpha = DRAG_TINT)
-    }
-    if (zone == null) return row
+    val corners = MaterialTheme.shapes.small
+    val lift by dragFraction(lifted)
+    val frame by dragFraction(zone == DropZone.Into)
+    val before by dragFraction(zone == DropZone.Before)
+    val after by dragFraction(zone == DropZone.After)
     val label = when (zone) {
         DropZone.Before -> Ui.before(node.title)
         DropZone.After -> Ui.after(node.title)
         DropZone.Into -> Ui.into(node.title)
+        null -> null
     }
-    return row.semantics { stateDescription = label }.drawWithContent {
+    return row.zIndex(if (lifted) 1f else 0f).graphicsLayer {
+        shape = corners
+        scaleX = 1f + (LIFT_SCALE - 1f) * lift
+        scaleY = scaleX
+        shadowElevation = liftElevation.toPx() * lift
+    }.semantics { if (label != null) stateDescription = label }.drawWithContent {
         drawContent()
         val width = dragIndicator.toPx()
-        if (zone == DropZone.Into) {
-            drawRect(color, style = Stroke(width))
-        } else {
-            val y = if (zone == DropZone.Before) 0f else size.height - width
-            drawRect(color, topLeft = Offset(0f, y), size = size.copy(height = width))
+        val radius = CornerRadius(controlRadius.toPx())
+        if (lift > 0f) drawRoundRect(color, cornerRadius = radius, alpha = DRAG_TINT * lift)
+        if (frame > 0f) drawRoundRect(color, Offset(width, width) * HALF,
+            size.copy(width = size.width - width, height = size.height - width),
+            cornerRadius = radius, style = Stroke(width), alpha = frame)
+        fun bar(y: Float, amount: Float) {
+            if (amount <= 0f) return
+            val length = size.width * amount
+            drawRoundRect(color, Offset((size.width - length) * HALF, y), size.copy(width = length, height = width),
+                cornerRadius = CornerRadius(width * HALF), alpha = amount)
         }
+        bar(0f, before)
+        bar(size.height - width, after)
     }
 }
 
 @Composable
-internal fun DragHandle(surface: DragSurface, node: TreeNode, move: (String, DropTarget) -> Unit) {
+private fun dragFraction(active: Boolean) = animateFloatAsState(if (active) 1f else 0f, motion(DRAG_MS), label = "drag")
+
+@Composable
+internal fun DragHandle(
+    surface: DragSurface,
+    node: TreeNode,
+    expanded: Boolean,
+    selected: Boolean,
+    open: () -> Unit,
+    move: (String, DropTarget) -> Unit,
+) {
     val touch = LocalTouch.current
     val drag = surface.drag
     val id = node.id
     var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    Box(Modifier.size(touchTarget).semantics(mergeDescendants = true) {}.onGloballyPositioned { handle = it }
+    Box(Modifier.size(touchTarget).semantics { contentDescription = Ui.drag(node.title) }
+        .clickable(onClick = open).onGloballyPositioned { handle = it }
         .pointerInput(surface, id) {
             detectDragGestures(
                 onDragStart = { if (touch()) drag.start(id) },
@@ -176,6 +207,6 @@ internal fun DragHandle(surface: DragSurface, node: TreeNode, move: (String, Dro
                 }
             }
         }, contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.DragIndicator, Ui.drag(node.title), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        TreeIcon(node, expanded, selected)
     }
 }

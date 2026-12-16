@@ -1,5 +1,6 @@
 package com.nazpass.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -101,7 +102,9 @@ private fun MoveSheet(target: Located, locations: Map<String, Located>, cancel: 
 private fun ItemAction(label: String, icon: ImageVector, destructive: Boolean = false, choose: () -> Unit) {
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = { if (touch()) choose() }, modifier = Modifier.fillMaxWidth(),
+    val source = remember { MutableInteractionSource() }
+    Surface(onClick = { if (touch()) choose() }, modifier = Modifier.fillMaxWidth().pressFeedback(source),
+        interactionSource = source,
         shape = MaterialTheme.shapes.small, color = colors.surfaceContainer,
         contentColor = if (destructive) colors.error else colors.onSurface) {
         Row(Modifier.heightIn(min = touchTarget).padding(horizontal = inset),

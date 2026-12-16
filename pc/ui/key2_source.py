@@ -1,9 +1,9 @@
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from . import engine
 from .theme import TOKENS
-from .widgets import SecretField, StyledComboBox
+from .widgets import SecretField, StyledComboBox, editor_row
 
 
 SOURCE_TITLE = "Key 2 Source"
@@ -52,22 +52,21 @@ class Key2Source(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
         layout.setSpacing(TOKENS["form_spacing"])
-        row = QHBoxLayout()
-        row.addWidget(QLabel(SOURCE_TITLE))
+        row, _ = editor_row(layout, SOURCE_TITLE)
         self.selector = StyledComboBox()
         self.selector.setAccessibleName(SOURCE_TITLE)
         self.selector.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         row.addWidget(self.selector, 1)
         self.fingerprint = FingerprintBadge()
         row.addWidget(self.fingerprint)
-        layout.addLayout(row)
+        key_row, self.key_label = editor_row(layout, KEY_TITLE)
         self.custom = SecretField(copy=copy)
         self.session = SecretField(copy=copy)
         for field, title in ((self.custom, CUSTOM_TITLE), (self.session, SESSION_TITLE)):
             field.entry.setAccessibleName(f"{KEY_TITLE} · {title}")
             field.entry.setPlaceholderText(KEY_TITLE)
             field.entry.textChanged.connect(self.input_changed)
-            layout.addWidget(field)
+            key_row.addWidget(field, 1)
         self.selector.currentIndexChanged.connect(self.source_changed)
 
     def default_source(self):
@@ -122,6 +121,8 @@ class Key2Source(QWidget):
 
     def resolved(self):
         source = self.selector.currentData()
+        if source is None:
+            return ""
         if source == CUSTOM:
             return self.custom.entry.text()
         if source == SESSION:
@@ -156,6 +157,7 @@ class Key2Source(QWidget):
     def display(self):
         self.conceal()
         source = self.selector.currentData()
+        self.key_label.setVisible(source in (CUSTOM, SESSION))
         self.custom.setVisible(source == CUSTOM)
         self.session.setVisible(source == SESSION)
         self.fingerprint.show_key(self.resolved())

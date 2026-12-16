@@ -1,10 +1,12 @@
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (
-    QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QPushButton, QVBoxLayout,
+    QWidget, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QVBoxLayout,
 )
 
 from . import engine
+from .buttons import CopyButton
 from .reveal_dialogs import rename_text
+from .theme import TOKENS
 from .tree_actions import ADD_FOLDER, COPY_LOGIN, COPY_PASSWORD, ItemActions
 from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_ancestors, item_depth
 from .widgets import add_button, confirm, make_line_edit
@@ -19,12 +21,14 @@ LABEL_COLUMN = 0
 ACTION_COLUMN = 1
 
 
-class AccountsTree(QGroupBox):
+class AccountsTree(QWidget):
     def __init__(self, workspace, root):
-        super().__init__("Saved Accounts")
+        super().__init__()
         self.workspace = workspace
         self.root = root
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(*TOKENS["no_margins"])
+        layout.setSpacing(TOKENS["explorer_spacing"])
         self.search = make_line_edit(placeholder="Search by label, identifier, or field")
         self.search.setAccessibleName(self.search.placeholderText())
         layout.addWidget(self.search)
@@ -69,10 +73,9 @@ class AccountsTree(QGroupBox):
                     if node["identifier"]:
                         item.setText(LABEL_COLUMN, f"{name} · {node['identifier']}")
                     item.setToolTip(LABEL_COLUMN, f"{item.text(LABEL_COLUMN)} · v{node['version']}")
-                    copy = QPushButton("Copy")
-                    copy.setAccessibleName(f"Copy password for {item.text(LABEL_COLUMN)}")
+                    copy = CopyButton(lambda entry=node: self.workspace.window.copy_password(entry["password"]),
+                                      f"Copy password for {item.text(LABEL_COLUMN)}")
                     copy.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                    copy.clicked.connect(lambda _, entry=node: self.workspace.window.copy_password(entry["password"]))
                     self.tree.setItemWidget(item, ACTION_COLUMN, copy)
 
             add(self.tree, self.root)

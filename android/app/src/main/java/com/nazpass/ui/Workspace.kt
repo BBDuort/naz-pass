@@ -93,16 +93,22 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
         var rotating by remember { mutableStateOf(false) }
         WorkspaceBar(session, requestLock) { rotating = true }
         if (rotating) Rotation(session) { rotating = false }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tight)) {
-            WorkspaceTab.entries.forEach { tab ->
-                SectionTab(tab.label, nav.tab == tab, Modifier.weight(1f)) { switch(tab) }
-            }
+        SlidingTabBar(nav.tab) { switch(it) }
+        val destination = when {
+            nav.tab == WorkspaceTab.Settings -> Destination(nav.tab, Page.Explorer, null)
+            nav.tab == WorkspaceTab.Accounts && nav.entry != null -> Destination(nav.tab, Page.Editor, nav.entry)
+            selection != null -> Destination(nav.tab, Page.Detail, selection)
+            else -> Destination(nav.tab, Page.Explorer, null)
         }
-        key(nav.tab) {
-            if (nav.tab == WorkspaceTab.Settings) {
-                BackHandler { if (touch()) switch(WorkspaceTab.Accounts) }
-                Settings(session, data) { rotating = true }
-            } else Explorer(session, data, wide, searchFocus, { searchFocused = it }, requestLock)
+        DestinationEntrance(destination) { entrance ->
+            Box(Modifier.weight(1f).fillMaxWidth().then(entrance)) {
+                key(nav.tab) {
+                    if (nav.tab == WorkspaceTab.Settings) {
+                        BackHandler { if (touch()) switch(WorkspaceTab.Accounts) }
+                        Settings(session, data) { rotating = true }
+                    } else Explorer(session, data, wide, searchFocus, { searchFocused = it }, requestLock)
+                }
+            }
         }
     }
     pendingShortcut?.let { shortcut ->
@@ -146,36 +152,27 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
         Editor(session, data, draft, ::back) { tree.saveEntry(draft) }
     } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
         if (wide || selected == null) {
-            DestinationEntrance { entrance ->
-                val size = if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()
-                ExplorerTree(size.then(entrance), session, tree, root, searchFocus, searchFocused, { folder ->
-                    when {
-                        folder -> operation = Operation(TreeAction.CreateFolder, root.id)
-                        tree.notes -> operation = Operation(TreeAction.CreateNote, root.id)
-                        else -> nav.entry = EntryDraft(null, root.id, data.key2Profiles)
-                    }
-                }, ::menu)
-            }
-        }
-        if (wide || selected != null) key(selected?.node?.id) {
-            DestinationEntrance { entrance ->
-                Pane(Modifier.weight(1f).fillMaxHeight().then(entrance)) {
-                    val item = selected?.node as? LeafNode
-                    if (selected == null || item == null) EmptyState(Ui.selectItem) else {
-                        Action(Ui.back, act = ::back)
-                        Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                RevealText(item.title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
-                            }
-                            IconButton({ if (touch()) menu(item.id) }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
-                        }
-                        when (item) {
-                            is NoteNode -> NoteEditor(session, item)
-                            is AccountNode -> AccountDetail(item, data, session::copy)
-                        }
-                    }
+            val size = if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()
+            ExplorerTree(size, session, tree, root, searchFocus, searchFocused, { folder ->
+                when {
+                    folder -> operation = Operation(TreeAction.CreateFolder, root.id)
+                    tree.notes -> operation = Operation(TreeAction.CreateNote, root.id)
+                    else -> nav.entry = EntryDraft(null, root.id, data.key2Profiles)
                 }
+            }, ::menu)
+        }
+        if (wide || selected != null) key(nav.tab, selected?.node?.id) {
+            val pane = Modifier.weight(1f).fillMaxHeight()
+            when (val item = selected?.node) {
+                is AccountNode -> AccountDetail(item, data, pane,
+                    header = { DetailHeader(selected, ::back, ::menu) }, copy = session::copy,
+                    edit = { nav.entry = EntryDraft(item, selected.parents.last().id, data.key2Profiles) },
+                    delete = { operation = Operation(TreeAction.Delete, item.id) })
+                is NoteNode -> Pane(pane) {
+                    DetailHeader(selected, ::back, ::menu)
+                    NoteEditor(session, item)
+                }
+                else -> Pane(pane) { EmptyState(Ui.selectItem) }
             }
         }
     }
@@ -185,6 +182,24 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
             nav.entry = null
             discard = false
         }
+    }
+}
+
+@Composable
+private fun DetailHeader(selected: Located, back: () -> Unit, menu: (String) -> Unit) {
+    val touch = LocalTouch.current
+    val item = selected.node
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(inset)) {
+        Action(Ui.back, act = back)
+        Text(selected.parents.joinToString(Ui.pathSeparator) { it.name }, style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            if (item is NoteNode) Heading(item.title)
+            else RevealText(item.title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+        }
+        IconButton({ if (touch()) menu(item.id) }) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
     }
 }
 

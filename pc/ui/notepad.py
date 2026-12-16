@@ -13,7 +13,6 @@ from .widgets import PrivateNoteEdit, add_button, confirm, size_explorer_splitte
 
 
 ADD_NOTE = "+ Note"
-NOTEPAD_SPLITTER_SIZES = (300, 520)
 
 
 class Notepad(QSplitter):
@@ -29,6 +28,7 @@ class Notepad(QSplitter):
         explorer = QWidget()
         layout = QVBoxLayout(explorer)
         layout.setContentsMargins(*TOKENS["no_margins"])
+        layout.setSpacing(TOKENS["explorer_spacing"])
         self.tree = MoveTree()
         self.filter = NoteSearch(self.tree)
         self.search = self.filter.search
@@ -53,7 +53,7 @@ class Notepad(QSplitter):
         self.editor.setPlaceholderText("Select or create a note")
         self.editor.setUndoRedoEnabled(True)
         self.addWidget(self.editor)
-        size_explorer_splitter(self, NOTEPAD_SPLITTER_SIZES)
+        size_explorer_splitter(self)
 
         self.tree.currentItemChanged.connect(self.select_item)
         self.editor.textChanged.connect(self.sync_content)

@@ -19,10 +19,12 @@ internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit)
     val confirmFocus = remember { FocusRequester() }
     val ready = session.document != null && master.isNotEmpty() && !session.busy
     val touch = LocalTouch.current
+    var blocked by remember { mutableIntStateOf(0) }
     fun submit() {
-        if (ready && touch()) session.open(master, confirmation)
+        if (!touch()) return
+        if (ready) session.open(master, confirmation) else blocked++
     }
-    Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
+    Pane(Modifier.shake(session.errorTick + blocked).widthIn(max = formWidth).fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(inset)) {
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
                 Icon(Icons.Outlined.Lock, null, Modifier.padding(inset))
@@ -35,14 +37,14 @@ internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit)
             if (session.hasRecentDocument) Action(Ui.forgetRecent, act = session::forgetRecent)
         }
         Pill(session.document?.name ?: Ui.noFile, accent = session.document != null)
-        Field(Ui.master, master, { master = it }, secret = true,
+        Field(Ui.master, master, { master = it }, secret = true, animateReveal = false,
             imeAction = if (session.creating) ImeAction.Next else ImeAction.Done,
             keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }, onDone = { submit() }))
         if (session.creating) {
-            Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true,
+            Field(Ui.confirmKey, confirmation, { confirmation = it }, secret = true, animateReveal = false,
                 fieldModifier = Modifier.focusRequester(confirmFocus), imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(onDone = { submit() }))
         }
-        Primary(if (session.creating) Ui.createVault else Ui.unlock, ready, ::submit)
+        Primary(if (session.creating) Ui.createVault else Ui.unlock, ready, act = ::submit)
     }
 }

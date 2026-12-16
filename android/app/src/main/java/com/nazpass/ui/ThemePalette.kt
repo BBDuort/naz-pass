@@ -1,11 +1,14 @@
 package com.nazpass.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -23,7 +26,7 @@ internal val gap = 8.dp
 internal val inset = 12.dp
 internal val gutter = 16.dp
 internal val edgeWidth = 1.dp
-internal val paneElevation = 2.dp
+internal val paneElevation = 0.dp
 internal val touchTarget = 48.dp
 internal val formWidth = 520.dp
 internal val paneWidth = 320.dp
@@ -36,12 +39,19 @@ internal const val DRAG_TINT = 0.22f
 internal const val createMenuAngle = 45f
 internal const val folderAngle = 180f
 internal const val closedAngle = 0f
+internal val controlRadius = 8.dp
+private val badgeRadius = 6.dp
+private val paneRadius = 12.dp
+private val dialogRadius = 16.dp
+private const val EDGE_MIX = 0.22f
 private val vaultShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    extraSmall = RoundedCornerShape(badgeRadius),
+    small = RoundedCornerShape(controlRadius),
+    medium = RoundedCornerShape(paneRadius),
+    large = RoundedCornerShape(dialogRadius),
 )
+
+internal val ColorScheme.edge get() = lerp(outline, onSurface, EDGE_MIX)
 
 internal val LocalPalette = staticCompositionLocalOf { Palette(null) }
 
@@ -49,7 +59,7 @@ internal fun Palette.scheme() = lightColorScheme(
     primary = this[Token.Accent], onPrimary = this[Token.AccentText],
     secondary = this[Token.Accent], onSecondary = this[Token.AccentText],
     tertiary = this[Token.Accent], onTertiary = this[Token.AccentText],
-    primaryContainer = this[Token.SurfaceAlt], onPrimaryContainer = this[Token.Accent],
+    primaryContainer = lerp(this[Token.SurfaceAlt], this[Token.Accent], EDGE_MIX), onPrimaryContainer = this[Token.Accent],
     secondaryContainer = this[Token.SurfaceAlt], onSecondaryContainer = this[Token.Text],
     tertiaryContainer = this[Token.SurfaceAlt], onTertiaryContainer = this[Token.Accent],
     background = this[Token.Background], onBackground = this[Token.Text],
@@ -68,7 +78,10 @@ internal fun Palette.scheme() = lightColorScheme(
 
 @Composable
 internal fun VaultTheme(settings: VaultSettings? = null, content: @Composable () -> Unit) {
-    val palette = remember(settings?.theme, settings?.customColors) { Palette(settings) }
+    val target = remember(settings?.theme, settings?.customColors) { Palette(settings) }
+    val palette = if (settings == null) target else Palette(Token.entries.associateWith { token ->
+        animateColorAsState(target[token], motion(THEME_MS), label = token.field).value
+    })
     val scheme = remember(palette) { palette.scheme() }
     MaterialTheme(colorScheme = scheme, shapes = vaultShapes) {
         Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().imePadding()) {

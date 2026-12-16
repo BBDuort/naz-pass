@@ -1,6 +1,7 @@
-from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtCore import QEvent, QObject
 from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit
 
+from .motion import MotionTimer
 from .reveal_widgets import LineReveal
 
 
@@ -15,17 +16,16 @@ class RenameReveal(QObject):
                 and watched.parentWidget() is self.parent_widget and watched.windowTitle() == self.title):
             entry = watched.findChild(QLineEdit)
             if entry is not None and entry.text():
-                entry.scramble = LineReveal(entry)
-                initial_text = entry.text()
-                after_focus = QTimer(entry)
-                after_focus.setSingleShot(True)
-                after_focus.timeout.connect(lambda: self.start_if_unchanged(entry, initial_text))
-                after_focus.timeout.connect(after_focus.deleteLater)
-                after_focus.start()
+                if not hasattr(entry, "scramble"):
+                    entry.scramble = LineReveal(entry)
+                    entry.after_focus = MotionTimer(entry)
+                    entry.after_focus.timeout.connect(lambda: self.start_if_unchanged(entry))
+                entry.initial_text = entry.text()
+                entry.after_focus.start()
         return super().eventFilter(watched, event)
 
-    def start_if_unchanged(self, entry, initial_text):
-        if entry.isVisible() and entry.text() == initial_text:
+    def start_if_unchanged(self, entry):
+        if entry.isVisible() and entry.text() == entry.initial_text:
             entry.scramble.play()
 
 

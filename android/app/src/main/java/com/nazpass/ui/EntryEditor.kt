@@ -14,49 +14,52 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
     val presentation = remember(recipe.mode, recipe.config, presets, draft.presetChoice) {
         describeRecipe(recipe.mode, recipe.config, presets, draft.presetChoice)
     }
-    val validSettings = presentation.estimate != null && draft.numericError == null
+    val estimate = presentation.estimate?.takeIf { draft.numericError == null }
+    val validSettings = estimate != null
     val fingerprint = if (draft.manual) null else keyFingerprint(draft.keys.resolved)
     val canGenerate = !draft.generating && validSettings && draft.versionValid &&
         fingerprint != null && draft.keys.resolved.isNotEmpty()
     val needsGeneration = draft.needsGeneration
     val width = Modifier.widthIn(max = formWidth).fillMaxWidth()
     DisposableEffect(draft) { onDispose { draft.cancelGeneration() } }
-    DestinationEntrance { entrance ->
-        Column(Modifier.fillMaxSize().then(entrance), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(gap)) {
-            Row(width, horizontalArrangement = Arrangement.spacedBy(inset), verticalAlignment = Alignment.CenterVertically) {
-                Action(Ui.back, act = back)
-                Heading(if (draft.original == null) Ui.newEntry else Ui.edit)
-            }
-            Pane(Modifier.weight(1f).then(width)) {
-                Identity(session, data, draft)
-                Choice(Ui.mode, modes.getValue(recipe.mode), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
-                PasswordBlock(session, draft)
-                if (!draft.manual) {
-                    Key2Selector(draft.keys, fingerprint)
-                    Choice(Ui.preset, presentation.preset?.name ?: Ui.custom, presets.map { it.name }) { index ->
-                        val preset = presets[index]
-                        draft.use(preset.mode, preset.config)
-                        draft.presetChoice = preset.name
-                    }
-                    Text(draft.versionError ?: draft.numericError ?: presentation.editorEntropy,
-                        color = if (validSettings && draft.versionValid) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.error)
-                    Action(if (draft.generating) Ui.generating else Ui.generate, canGenerate) {
-                        session.generate(draft, draft.keys.resolved.toCharArray())
-                    }
-                    Disclosure(Ui.advancedRules, draft.advanced, { draft.advanced = !draft.advanced }) {
-                        AdvancedRules(session, data, draft, presets, presentation.preset, validSettings)
-                    }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap)) {
+        Row(width, horizontalArrangement = Arrangement.spacedBy(inset), verticalAlignment = Alignment.CenterVertically) {
+            Action(Ui.back, act = back)
+            Heading(if (draft.original == null) Ui.newEntry else Ui.edit)
+        }
+        Pane(Modifier.weight(1f).then(width)) {
+            Identity(session, data, draft)
+            Choice(Ui.mode, modes.getValue(recipe.mode), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
+            if (!draft.manual) {
+                Key2Selector(draft.keys, fingerprint)
+                Choice(Ui.preset, presentation.preset?.name ?: Ui.custom, presets.map { it.name }) { index ->
+                    val preset = presets[index]
+                    draft.use(preset.mode, preset.config)
+                    draft.presetChoice = preset.name
                 }
-                Disclosure(Ui.extraDetails, draft.extra, { draft.extra = !draft.extra }) { ExtraDetails(draft) }
+                Text(draft.versionError ?: draft.numericError ?: presentation.editorEntropy,
+                    color = if (validSettings && draft.versionValid) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error)
+                EntropyGauge(estimate?.takeIf { draft.versionValid }?.bits ?: 0.0)
             }
-            Surface(width, shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
-                Box(Modifier.padding(gap)) {
-                    if (needsGeneration) Primary(Ui.generateAndSave, canGenerate) {
-                        session.generate(draft, draft.keys.resolved.toCharArray(), save)
-                    } else Primary(Ui.saveEntry, !draft.generating && draft.canSave, save)
+            PasswordBlock(session, draft)
+            if (!draft.manual) {
+                Disclosure(Ui.advancedRules, draft.advanced, { draft.advanced = !draft.advanced }) {
+                    AdvancedRules(session, data, draft, presets, presentation.preset, validSettings)
                 }
+            }
+            Disclosure(Ui.extraDetails, draft.extra, { draft.extra = !draft.extra }) { ExtraDetails(draft) }
+        }
+        Surface(width, shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+            Row(Modifier.fillMaxWidth().padding(gap).shake(session.errorTick),
+                horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                if (!draft.manual) Action(if (draft.generating) Ui.generating else Ui.generate, canGenerate) {
+                    session.generate(draft, draft.keys.resolved.toCharArray())
+                }
+                if (needsGeneration) Primary(Ui.generateAndSave, canGenerate, Modifier.weight(1f)) {
+                    session.generate(draft, draft.keys.resolved.toCharArray(), save)
+                } else Primary(Ui.saveEntry, !draft.generating && draft.canSave, Modifier.weight(1f), save)
             }
         }
     }
@@ -65,24 +68,25 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
 @Composable
 private fun PasswordBlock(session: VaultSession, draft: EntryDraft) {
     val allowed = { session.navigation.entry === draft && session.navigation.tab == WorkspaceTab.Accounts && draft.canCopy }
-    key(draft.recipe.mode, if (draft.manual) null else draft.password) {
-        ClipboardWrites(allowed) {
-            Field(if (draft.manual) Ui.manualPassword else Ui.password, draft.password, draft::editManual, secret = true, readOnly = !draft.manual)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        key(draft.recipe.mode, if (draft.manual) null else draft.password) {
+            ClipboardWrites(allowed) {
+                Field(if (draft.manual) Ui.manualPassword else Ui.password, draft.password, draft::editManual,
+                    secret = true, readOnly = !draft.manual, fieldModifier = Modifier.weight(1f))
+            }
+            CopyButton(draft.password, allowed()) { allowed() && session.copy(draft.password) }
         }
     }
-    Action(Ui.copy, allowed()) { if (allowed()) session.copy(draft.password) }
 }
 
 @Composable
 private fun Key2Selector(keys: Key2Source, fingerprint: String?) {
     val options = keys.options
-    EditorGroup {
-        Choice(Ui.key2Source, keys.title(keys.selected), options.map(keys::title)) { keys.select(options[it]) }
-        if (keys.selected !is KeySource.Profile) key(keys.selected) {
-            Field(Ui.key2, keys.resolved, keys::input, secret = true)
-        }
-        Pill(Ui.fingerprint(fingerprint ?: Ui.invalidKey))
+    Choice(Ui.key2Source, keys.title(keys.selected), options.map(keys::title)) { keys.select(options[it]) }
+    if (keys.selected !is KeySource.Profile) key(keys.selected) {
+        Field(Ui.key2, keys.resolved, keys::input, secret = true)
     }
+    Pill(Ui.fingerprint(fingerprint ?: Ui.invalidKey))
 }
 
 @Composable

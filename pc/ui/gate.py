@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QFrame, QHBoxLa
 
 from . import engine
 from .banner import NotificationBanner
+from .motion import Shake
 from .system import check_vault_path, create_vault
 from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
 
@@ -20,6 +21,7 @@ class Gate(QWidget):
         super().__init__()
         self.window = window
         panel = QFrame()
+        self.shake = Shake(panel)
         panel.setProperty("card", True)
         panel.setMinimumWidth(PANEL_MIN_WIDTH)
         form = QVBoxLayout(panel)
@@ -42,8 +44,8 @@ class Gate(QWidget):
         self.path_field.setAccessibleName("Selected vault path")
         form.addWidget(self.path_field)
 
-        self.key = SecretField(copy=window.copy_password)
-        self.confirm_key = SecretField(copy=window.copy_password)
+        self.key = SecretField(copy=window.copy_password, animate=False)
+        self.confirm_key = SecretField(copy=window.copy_password, animate=False)
         keys = QFormLayout()
         keys.addRow("Vault Master Key (Key 1)", self.key)
         keys.addRow("Confirm Vault Master Key", self.confirm_key)
@@ -94,9 +96,13 @@ class Gate(QWidget):
         try:
             check_vault_path(path)
         except engine.VaultError as exc:
-            self.banner.notify(str(exc), "error")
+            self.invalid(str(exc), "error")
             return
         self.set_path(path, creating=True)
+
+    def invalid(self, message, severity):
+        self.banner.notify(message, severity)
+        self.shake.trigger()
 
     def submit(self):
         if self.window.thread is not None:
@@ -104,10 +110,10 @@ class Gate(QWidget):
         path = self.path
         key = self.key.entry.text()
         if not path or not key:
-            self.banner.notify("Choose a vault file and enter the Vault Master Key (Key 1).", "warning")
+            self.invalid("Choose a vault file and enter the Vault Master Key (Key 1).", "warning")
             return
         if self.creating and self.confirm_key.entry.text() != key:
-            self.banner.notify("The vault master keys do not match.", "warning")
+            self.invalid("The vault master keys do not match.", "warning")
             return
 
         creating = self.creating
@@ -116,15 +122,15 @@ class Gate(QWidget):
             try:
                 check_vault_path(path)
             except engine.VaultError as exc:
-                self.banner.notify(str(exc), "error")
+                self.invalid(str(exc), "error")
                 return
             replace = os.path.isfile(path)
             if not replace and os.path.lexists(path):
-                self.banner.notify("Choose a regular filename.", "warning")
+                self.invalid("Choose a regular filename.", "warning")
                 return
             if replace and not self.replace.isChecked():
                 self.replace.show()
-                self.banner.notify("Confirm replacement or choose a different filename.", "warning")
+                self.invalid("Confirm replacement or choose a different filename.", "warning")
                 return
 
         if replace:
@@ -132,7 +138,7 @@ class Gate(QWidget):
         try:
             revision = engine.vault_revision(path) if replace else None
         except engine.VaultError as exc:
-            self.banner.notify(str(exc), "error")
+            self.invalid(str(exc), "error")
             return
         if replace and not confirm(
             self, "Confirm file replacement",

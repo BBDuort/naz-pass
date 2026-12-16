@@ -141,6 +141,7 @@ internal object Ui {
     const val delete = "Delete"
     const val clear = "Clear clipboard"
     const val copy = "Copy"
+    const val copied = "Copied"
     const val back = "Back"
     const val cancel = "Cancel"
     const val discard = "Discard"

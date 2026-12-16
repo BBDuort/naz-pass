@@ -2,10 +2,11 @@ import json
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .controls import ToggleSwitch
 from .key2_profiles import ProfileManager
 from .palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, supported_color
 from .theme import TOKENS
@@ -70,7 +71,7 @@ class SettingsView(QScrollArea):
         self.colors.setAccessibleName(title)
         self.colors.setProperty("mono", True)
         self.colors.setFixedHeight(TOKENS["settings_editor_height"])
-        self.colors.setPlainText(json.dumps(self.settings["custom_colors"], separators=(",", ":")))
+        self.colors.setPlainText(json.dumps(self.settings["custom_colors"], ensure_ascii=False, separators=(",", ":")))
         layout.addWidget(self.colors)
         self.feedback = hint(layout, "")
         actions = QHBoxLayout()
@@ -86,7 +87,7 @@ class SettingsView(QScrollArea):
 
     def build_session(self, layout, change_key):
         section(layout, "Saving")
-        self.auto_save = QCheckBox("Auto-Save")
+        self.auto_save = ToggleSwitch("Auto-Save")
         self.auto_save.setChecked(self.settings["auto_save"])
         self.auto_save.toggled.connect(lambda enabled: self.update_setting("auto_save", enabled))
         layout.addWidget(self.auto_save)

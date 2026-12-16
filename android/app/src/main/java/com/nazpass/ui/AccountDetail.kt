@@ -1,5 +1,7 @@
 package com.nazpass.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -10,14 +12,49 @@ import com.nazpass.engine.MANUAL
 import com.nazpass.engine.VaultData
 
 @Composable
-internal fun AccountDetail(item: AccountNode, data: VaultData, copy: (String) -> Unit) {
-    var expanded by remember(item.id) { mutableStateOf(false) }
+internal fun AccountDetail(
+    item: AccountNode,
+    data: VaultData,
+    modifier: Modifier,
+    header: @Composable () -> Unit,
+    copy: (String) -> Boolean,
+    edit: () -> Unit,
+    delete: () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Surface(modifier, shape = MaterialTheme.shapes.medium, border = panelBorder(), shadowElevation = paneElevation) {
+        Column {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(gutter),
+                verticalArrangement = Arrangement.spacedBy(inset)) {
+                header()
+                AccountValues(item, copy)
+                RecipeDetails(item, data) { scroll.animateScrollTo(scroll.maxValue, motion(SECTION_MS)) }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = gap),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Primary(Ui.edit, modifier = Modifier, act = edit)
+                Action(Ui.delete, danger = true, act = delete)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountValues(item: AccountNode, copy: (String) -> Boolean) {
     if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
-    Field(Ui.storedPassword, item.password, {}, secret = true, readOnly = true)
-    Action(Ui.copy) { copy(item.password) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Field(Ui.storedPassword, item.password, {}, secret = true, readOnly = true, fieldModifier = Modifier.weight(1f))
+        CopyButton(item.password) { copy(item.password) }
+    }
     item.customFields.forEach { DetailValue(it.key, it.value, copy, revealLabel = true) }
     if (item.note.isNotEmpty()) DetailValue(Ui.accountNote, item.note, copy)
-    Disclosure(Ui.recipeDetails, expanded, { expanded = !expanded }) {
+}
+
+@Composable
+private fun RecipeDetails(item: AccountNode, data: VaultData, onOpened: suspend () -> Unit) {
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    Disclosure(Ui.recipeDetails, expanded, { expanded = !expanded }, onOpened) {
         val presentation = remember(item.mode, item.config, data.presets) {
             describeRecipe(item.mode, settingsFor(item.mode, item.config), builtins + data.presets)
         }
@@ -39,7 +76,7 @@ internal fun AccountDetail(item: AccountNode, data: VaultData, copy: (String) ->
 }
 
 @Composable
-private fun DetailValue(label: String, value: String, copy: (String) -> Unit, revealLabel: Boolean = false) {
+private fun DetailValue(label: String, value: String, copy: (String) -> Boolean, revealLabel: Boolean = false) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
@@ -47,6 +84,6 @@ private fun DetailValue(label: String, value: String, copy: (String) -> Unit, re
             if (revealLabel) RevealText(label, labelStyle) else Text(label, style = labelStyle)
             RevealText(value, MaterialTheme.typography.bodyLarge)
         }
-        Action(Ui.copy) { copy(value) }
+        CopyButton(value) { copy(value) }
     }
 }

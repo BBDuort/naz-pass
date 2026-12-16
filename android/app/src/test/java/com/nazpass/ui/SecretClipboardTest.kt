@@ -26,6 +26,18 @@ import org.robolectric.shadows.ShadowClipboardManager
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.BAKLAVA], shadows = [BackgroundClipboardShadow::class])
 class SecretClipboardTest {
+    @Test fun progressMovesBetweenSecondTicksAndResetsOnRecopy() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        clipboard.copy(TEST_SECRET)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(SECOND / 2))
+        assertEquals(CLIP_SECONDS, clipboard.seconds)
+        assertEquals(1f - HALF / CLIP_SECONDS, clipboard.remainingFraction, PROGRESS_TOLERANCE)
+        clipboard.copy(TEST_SECRET)
+        assertEquals(1f, clipboard.remainingFraction, PROGRESS_TOLERANCE)
+        clipboard.clear()
+        assertEquals(0f, clipboard.remainingFraction, PROGRESS_TOLERANCE)
+    }
+
     @Test fun naturalExpiryBrieflyShowsZeroAndManualClearHidesImmediately() {
         val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
         val looper = shadowOf(Looper.getMainLooper())
@@ -94,6 +106,7 @@ class SecretClipboardTest {
     }
 
     private companion object {
+        const val PROGRESS_TOLERANCE = 0.0001f
         const val EXPIRED = 0
         const val TEST_SECRET = "test clipboard secret"
         const val OTHER_CLIP_OWNER = "another app"

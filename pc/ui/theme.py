@@ -6,28 +6,33 @@ from .palettes import control_colors, resolve_colors
 
 
 TOKENS = {
-    "fade_ms": 200, "fade_start_opacity": 0.45,
+    "fade_ms": 220, "slide_offset": 18, "tab_ms": 220, "theme_ms": 220,
+    "tab_indicator": 3, "tab_inset": 10, "section_ms": 200, "toggle_ms": 165,
+    "hover_ms": 145, "press_ms": 85, "copy_ms": 185, "copy_hold_ms": 1100,
+    "status_ms": 210, "pulse_ms": 1500, "banner_ms": 175, "banner_offset": 10,
+    "gauge_ms": 230, "gauge_height": 5, "editor_label_width": 118,
+    "explorer_sizes": (270, 550), "explorer_spacing": 8,
     "expiry_hold_ms": 600,
     "no_margins": (0, 0, 0, 0),
     "banner_margins": (10, 5, 10, 5), "form_margins": (6, 4, 6, 4), "form_spacing": 5,
     "workspace_margins": (12, 10, 12, 10), "workspace_spacing": 8,
     "disclosure_arrow_width": 30, "fields_min_height": 102,
-    "toolbar_spacing": 8, "status_width": 94, "status_radius": 10, "overflow_size": 30, "overflow_font_size": 18,
+    "toolbar_spacing": 10, "status_width": 102, "status_radius": 14, "overflow_size": 32, "overflow_font_size": 18,
     "settings_margins": (12, 10, 12, 10), "settings_spacing": 10, "settings_column_spacing": 16,
     "profiles_min_height": 136, "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
     "text_size": 13, "heading_size": 23, "semibold_weight": 600,
     "card_radius": 11, "control_radius": 7, "badge_radius": 6, "small_radius": 5,
     "progress_radius": 3, "track_radius": 2,
-    "border_width": 1, "accent_border_width": 2,
-    "pane_padding": 7,
+    "border_width": 1,
+    "pane_padding": 10,
     "group_margin_top": 9, "group_padding_top": 6, "group_title_left": 11,
     "group_title_padding": "0 3px",
     "control_padding": "4px 8px", "label_pill_padding": "2px 7px",
     "combo_padding_right": 3, "spin_padding_vertical": 3, "spin_padding_right": 21,
     "subcontrol_width": 17, "checkbox_spacing": 6,
-    "item_min_height": 22, "header_padding": "3px 6px",
-    "tab_margin": "0 4px 3px 0", "tab_padding": "5px 11px",
-    "splitter_handle_margin": "9px 1px", "splitter_handle_width": 6,
+    "item_min_height": 30, "header_padding": "3px 6px",
+    "tab_padding": "8px 14px", "bar_bottom": 7,
+    "splitter_handle_margin": "9px 5px", "splitter_handle_width": 12,
 }
 
 CHECKBOX_SIZE = 20
@@ -47,7 +52,7 @@ QWidget#vaultWindow, QDialog, QMessageBox {{ background: {background}; }}
 QFrame[card="true"], QGroupBox, QTabWidget::pane {{
     background: {surface}; border: {border_width}px solid {border}; border-radius: {card_radius}px;
 }}
-QTabWidget::pane {{ padding: {pane_padding}px; }}
+QTabWidget::pane {{ padding: {pane_padding}px; margin-top: {bar_bottom}px; }}
 QGroupBox {{ margin-top: {group_margin_top}px; padding-top: {group_padding_top}px; }}
 QGroupBox::title {{
     subcontrol-origin: margin; left: {group_title_left}px; padding: {group_title_padding};
@@ -58,7 +63,7 @@ QLabel[heading="true"] {{ font-size: {heading_size}px; font-weight: {semibold_we
 QWidget[mono="true"] {{ font-family: "Consolas", "Cascadia Mono", monospace; }}
 
 QPushButton, QToolButton, QLineEdit, QComboBox, QSpinBox {{
-    border: {border_width}px solid {edge}; border-bottom-width: {accent_border_width}px;
+    border: {border_width}px solid {edge};
     border-radius: {control_radius}px; padding: {control_padding};
 }}
 QPushButton, QToolButton {{ background: {surface_alt}; }}
@@ -68,21 +73,17 @@ QPushButton[primary="true"] {{
     background: {accent}; border-color: {accent}; color: {accent_text}; font-weight: {semibold_weight};
 }}
 QPushButton[danger="true"] {{ background: {surface_alt}; border-color: {danger}; color: {danger}; }}
-QPushButton:hover, QToolButton:hover {{ background: {control_hover}; border-color: {accent}; }}
-QPushButton:pressed, QToolButton:pressed {{ background: {background}; }}
-QPushButton[primary="true"]:hover {{ background: {accent_hover}; }}
-QPushButton[primary="true"]:pressed {{ background: {accent}; }}
-QPushButton[danger="true"]:hover {{ background: {surface}; }}
-QPushButton[danger="true"]:pressed {{ background: {background}; }}
+QToolButton:hover {{ background: {control_hover}; border-color: {accent}; }}
+QToolButton:pressed {{ background: {background}; }}
 QPushButton:focus, QToolButton:focus {{ border-color: {accent}; }}
-QPushButton[primary="true"]:focus, QPushButton[danger="true"]:focus {{ border-color: {accent}; }}
+QPushButton[primary="true"]:focus {{ border-color: {text}; }}
 
 QLineEdit, QComboBox, QSpinBox {{
-    background: {background}; border-top-width: {accent_border_width}px;
-    border-bottom-width: {border_width}px; placeholder-text-color: {text_muted};
+    background: {background};
+    placeholder-text-color: {text_muted};
 }}
 QPlainTextEdit {{
-    background: {background}; border: {border_width}px solid {edge}; border-top-width: {accent_border_width}px;
+    background: {background}; border: {border_width}px solid {edge};
     border-radius: {control_radius}px; placeholder-text-color: {text_muted};
     selection-background-color: {accent}; selection-color: {accent_text};
 }}
@@ -110,12 +111,6 @@ QLabel[badge="true"] {{
     color: {text}; background: {badge}; border: {border_width}px solid {accent};
     border-radius: {badge_radius}px; padding: {label_pill_padding};
 }}
-QLabel#saveStatus {{
-    background: {surface_alt}; color: {accent}; border: {border_width}px solid {border}; border-radius: {status_radius}px;
-    padding: {label_pill_padding}; font-weight: {semibold_weight};
-}}
-QLabel#saveStatus[state="saved"] {{ color: {success}; }}
-QLabel#saveStatus[state="pending"] {{ color: {warning}; }}
 QCheckBox {{ spacing: {checkbox_spacing}px; }}
 QCheckBox:hover, QCheckBox:focus {{ color: {accent}; }}
 QWidget:disabled {{ color: {disabled_text}; }}
@@ -128,10 +123,12 @@ QTreeWidget, QTableWidget, QAbstractItemView, QMenu {{
     alternate-background-color: {surface_alt}; selection-background-color: {accent}; selection-color: {accent_text};
 }}
 QAbstractItemView:focus {{ border-color: {accent}; }}
+MoveTree {{ border-color: transparent; }}
+MoveTree:focus {{ border-color: {accent}; }}
 QTreeWidget::item, QListView::item {{ min-height: {item_min_height}px; }}
 QAbstractItemView::item:hover:!selected {{ background: {control_hover}; }}
 QTableWidget {{ gridline-color: {border}; }}
-QHeaderView::section {{ background: {surface_alt}; padding: {header_padding}; border: {border_width}px solid {border}; }}
+QHeaderView::section {{ background: {surface_alt}; padding: {header_padding}; border: none; }}
 QMenu::item {{ padding: {menu_padding}; }}
 QToolButton#overflow {{ font-size: {overflow_font_size}px; padding: 0; }}
 QToolButton#overflow::menu-indicator {{ image: none; }}
@@ -140,12 +137,12 @@ QScrollArea, QWidget#settingsBody, QWidget#entryBody {{ background: transparent;
 QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
 
 QTabBar::tab {{
-    background: {background}; color: {text_muted}; border: {border_width}px solid {border};
-    border-bottom-width: {accent_border_width}px; border-radius: {control_radius}px;
-    margin: {tab_margin}; padding: {tab_padding};
+    background: transparent; color: {text_muted}; border: none;
+    font-weight: {semibold_weight}; padding: {tab_padding};
 }}
-QTabBar::tab:hover, QTabBar::tab:focus {{ background: {control_hover}; color: {text}; border-color: {accent}; }}
-QTabBar::tab:selected {{ background: {badge}; color: {text}; border-color: {accent}; }}
+QTabBar::tab:hover {{ color: {accent}; }}
+QTabBar::tab:selected {{ color: {text}; }}
+QTabBar::tab:focus {{ color: {accent}; }}
 
 QSplitter::handle {{ background: {border}; margin: {splitter_handle_margin}; border-radius: {track_radius}px; }}
 QSplitter::handle:hover {{ background: {accent}; }}
@@ -218,6 +215,11 @@ class VaultStyle(QProxyStyle):
                 painter.drawLine(QLineF(x + x1, y + y1, x + x2, y + y2))
                 painter.drawLine(QLineF(x + x2, y + y2, x + x3, y + y3))
         painter.restore()
+
+
+def theme_colors():
+    style = QApplication.instance().findChild(VaultStyle)
+    return style.colors if style else control_colors(resolve_colors())
 
 
 def apply_theme(window, settings):

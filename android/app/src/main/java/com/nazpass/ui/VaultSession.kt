@@ -47,6 +47,8 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     var navigation = WorkspaceState()
         private set
 
+    var errorTick by mutableIntStateOf(0)
+        private set
     var generation by mutableIntStateOf(0)
         private set
     var document by mutableStateOf(documents.recent())
@@ -82,6 +84,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             generation++
             notice = if (create) null else documents.writeNotice(document)
         } catch (_: Exception) {
+            errorTick++
             notice = SessionNotice(Ui.fileError, NoticeSeverity.Error)
         }
     }
@@ -164,6 +167,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (busy || vault != null || password.isEmpty()) return
         val create = creating
         if (create && password != confirmation) {
+            errorTick++
             notice = SessionNotice(Ui.mismatch, NoticeSeverity.Warning)
             return
         }
@@ -208,8 +212,10 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (confirm != null && !savePaused) requestLock(confirm)
     }
 
-    fun copy(value: String) {
-        if (vault != null && touch()) clipboard.copy(value)
+    fun copy(value: String): Boolean {
+        if (value.isEmpty() || vault == null || !touch()) return false
+        clipboard.copy(value)
+        return true
     }
 
     fun rotate(current: String, replacement: String, confirm: String): String? {
@@ -267,6 +273,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                 }
             } catch (failure: VaultError) {
                 ensureActive()
+                errorTick++
                 notice = SessionNotice(failure.message ?: Ui.invalidKey, NoticeSeverity.Error)
                 return@launch
             } finally {
@@ -339,6 +346,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                             is IllegalStateException -> if (failure.message == Ui.chooseEmpty) Ui.chooseEmpty else Ui.fileError
                             else -> Ui.fileError
                         }
+                        errorTick++
                         notice = SessionNotice(message, NoticeSeverity.Error)
                     } finally {
                         busy = false

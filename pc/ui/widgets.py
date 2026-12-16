@@ -1,11 +1,13 @@
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QVBoxLayout, QWidget,
+    QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .buttons import ActionButton
+from .disclosure import CollapsibleSection, draw_chevron
 from .note_separators import PARAGRAPH_SEPARATOR, NoteSeparators
 from .reveal import RevealAnimation
 from .reveal_widgets import LabelReveal, LineReveal, paint_note_reveal
@@ -27,16 +29,13 @@ CLIPBOARD_TICK_MS = 100
 CLIPBOARD_RETRY_MS = 200
 FIELD_HEADERS = ("Field Name", "Value")
 ACCOUNT_NOTE_MAX_HEIGHT = 76
-CHEVRON_HALF_WIDTH = 3
-CHEVRON_HALF_HEIGHT = 2
-CHEVRON_STROKE_WIDTH = 1.5
 EXPLORER_SPLITTER_STRETCH = (1, 2)
 
 
-def size_explorer_splitter(splitter, sizes):
+def size_explorer_splitter(splitter):
     for index, stretch in enumerate(EXPLORER_SPLITTER_STRETCH):
         splitter.setStretchFactor(index, stretch)
-    splitter.setSizes(sizes)
+    splitter.setSizes(TOKENS["explorer_sizes"])
 
 
 def make_line_edit(text="", *, placeholder="", mono=False):
@@ -48,59 +47,21 @@ def make_line_edit(text="", *, placeholder="", mono=False):
     return entry
 
 
+def editor_row(layout, title):
+    row = QHBoxLayout()
+    row.setSpacing(TOKENS["workspace_spacing"])
+    label = QLabel(title)
+    label.setFixedWidth(TOKENS["editor_label_width"])
+    row.addWidget(label)
+    layout.addLayout(row)
+    return row, label
+
+
 def add_button(layout, text, action):
-    button = QPushButton(text)
+    button = ActionButton(text)
     button.clicked.connect(action)
     layout.addWidget(button)
     return button
-
-
-def _draw_chevron(painter, rect, color, *, up=False):
-    center = QRectF(rect).center()
-    rise = -CHEVRON_HALF_HEIGHT if up else CHEVRON_HALF_HEIGHT
-    pen = QPen(color, CHEVRON_STROKE_WIDTH)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(pen)
-    painter.drawPolyline(QPolygonF([
-        center + QPointF(-CHEVRON_HALF_WIDTH, -rise), center + QPointF(0, rise),
-        center + QPointF(CHEVRON_HALF_WIDTH, -rise),
-    ]))
-
-
-class DisclosureButton(QPushButton):
-    def __init__(self, title):
-        super().__init__(title.replace("&", "&&"))
-        self.setAccessibleName(title)
-        self.setCheckable(True)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        rect = self.rect()
-        rect.setLeft(rect.right() - TOKENS["disclosure_arrow_width"])
-        with QPainter(self) as painter:
-            _draw_chevron(painter, rect, self.palette().color(QPalette.ColorRole.ButtonText), up=self.isChecked())
-
-
-class CollapsibleSection(QWidget):
-    def __init__(self, title):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(*TOKENS["no_margins"])
-        layout.setSpacing(TOKENS["form_spacing"])
-        self.toggle = DisclosureButton(title)
-        self.body = QWidget()
-        self.content = QVBoxLayout(self.body)
-        self.content.setContentsMargins(*TOKENS["form_margins"])
-        self.content.setSpacing(TOKENS["form_spacing"])
-        layout.addWidget(self.toggle)
-        layout.addWidget(self.body)
-        self.body.hide()
-        self.toggle.toggled.connect(self.body.setVisible)
-
-    def set_expanded(self, expanded):
-        self.toggle.setChecked(expanded)
 
 
 class StyledComboBox(QComboBox):
@@ -112,7 +73,7 @@ class StyledComboBox(QComboBox):
             QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxArrow, self,
         )
         painter = QPainter(self)
-        _draw_chevron(painter, rect, option.palette.color(QPalette.ColorRole.Text))
+        draw_chevron(painter, rect, option.palette.color(QPalette.ColorRole.Text))
         painter.end()
 
 
@@ -130,7 +91,7 @@ class StyledSpinBox(QSpinBox):
             group = QPalette.ColorGroup.Disabled
             if self.isEnabled() and option.stepEnabled & step:
                 group = QPalette.ColorGroup.Active
-            _draw_chevron(painter, rect, option.palette.color(group, QPalette.ColorRole.Text), up=up)
+            draw_chevron(painter, rect, option.palette.color(group, QPalette.ColorRole.Text), up=up)
         painter.end()
 
 
@@ -263,8 +224,9 @@ class AccountNoteEdit(PrivateNoteEdit):
             self.setPlaceholderText("Optional notes, Key 2 reminders, or recovery info...")
 
 class SecretField(QWidget):
-    def __init__(self, *, copy, readonly=False, can_copy=None):
+    def __init__(self, *, copy, readonly=False, can_copy=None, animate=True):
         super().__init__()
+        self.animate = animate
         self.entry = PrivateLineEdit(copy, can_copy=can_copy)
         self.entry.scramble = LineReveal(self.entry)
         self.entry.setProperty("mono", True)
@@ -281,7 +243,7 @@ class SecretField(QWidget):
         self.entry.scramble.cancel()
         self.entry.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
         self.reveal.setText("Hide" if visible else "Show")
-        if visible:
+        if visible and self.animate:
             self.entry.scramble.play(delay=remaining_page_fade(self.entry))
 
     def conceal(self):

@@ -10,19 +10,29 @@ from unittest.mock import patch
 from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
 from PyQt6.QtGui import QContextMenuEvent, QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QMenu, QPushButton, QStyle, QStyleOptionButton, QTabWidget
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QTabWidget, QWidget, QWIDGETSIZE_MAX,
+)
 
 from pc import engine
 from pc.ui.account_editor import AccountEditor
 from pc.ui.key2_profiles import ProfileDialog, REFERENCES_COLUMN
-from pc.ui.key2_source import CUSTOM, SESSION
+from pc.ui.key2_source import CUSTOM, SESSION, Key2Source
 from pc.ui.tree_actions import FolderPicker
 from pc.ui.banner import NotificationBanner
+from pc.ui.buttons import COPIED, COPY, CopyButton
+from pc.ui.controls import TOGGLE_WIDTH
+from pc.ui.motion import MotionTimer
+from pc.ui.reveal_dialogs import RenameReveal
+from pc.ui.reveal_widgets import LineReveal
+from pc.ui.settings import SettingsView
 from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
 from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
 from pc.ui.system import PROTECTED_NAMES, _source_filenames, check_vault_path
 from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
 from pc.ui.theme import TOKENS
+from pc.ui.transitions import remaining_page_fade
 from pc.ui.vault_saves import NOTEPAD_DEBOUNCE_MS
 from pc.ui.widgets import (
     CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS, MILLISECONDS_PER_MINUTE, MILLISECONDS_PER_SECOND, SecretField,
@@ -32,6 +42,8 @@ from pc.ui.window import VaultWindow
 
 WORKER_TIMEOUT_SECONDS = 10
 EVENT_POLL_MS = 10
+MODAL_TIMEOUT_MS = 5000
+ANIMATION_TIMEOUT_SECONDS = 3
 DEBOUNCE_MARGIN_MS = 200
 CUSTOM_BACKGROUND = "#192a38"
 CUSTOM_ACCENT = "#7DBBCA"
@@ -139,9 +151,9 @@ class DesktopTests(unittest.TestCase):
         return w.notes.editor
 
     def await_fade(self, widget):
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + ANIMATION_TIMEOUT_SECONDS
         while widget.graphicsEffect() is not None and time.monotonic() < deadline:
-            QTest.qWait(20)
+            QTest.qWait(EVENT_POLL_MS)
         self.assertIsNone(widget.graphicsEffect())
 
     def click_editor_button(self, text):
@@ -377,6 +389,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(detail.entropy_summary.isVisible())
         self.assertIn("bits", detail.pills[-1].value)
         detail.recipe.toggle.click()
+        self.await_fade(detail.recipe.body)
         self.assertFalse(detail.recipe.body.isVisible())
         detail.recipe.toggle.click()
         w.explorer.tree.setCurrentItem(w.explorer.tree.items[manual["id"]])
@@ -424,6 +437,7 @@ class DesktopTests(unittest.TestCase):
         pattern.setText("UU-dd")
         self.assertTrue(editor.primary.isEnabled())
         panel.advanced.toggle.click()
+        self.await_fade(panel.advanced.body)
         self.assertFalse(pattern.isVisible())
         editor.extra.toggle.click()
         self.click_editor_button("Add Field")
@@ -964,32 +978,142 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(editor.scramble.pending)
         self.assertIsNone(editor.scramble.reveal_text)
 
-    def test_native_rename_and_delete_dialogs_reveal_their_prefilled_values(self):
-        w = self.w
-        tree = w.explorer.tree
-        tree.setCurrentItem(tree.items[self.group["id"]])
+    def inspect_modal_reveal(self, action, dialog_type, field_type):
         observations = []
+        poll = QTimer()
+        fallback = QTimer()
 
-        def inspect_rename():
+        def inspect():
             dialog = self.app.activeModalWidget()
+            if not isinstance(dialog, dialog_type):
+                return
+            field = next((widget for widget in dialog.findChildren(field_type)
+                          if hasattr(widget, "scramble") and widget.scramble.active), None)
+            if field is None:
+                return
+            poll.stop()
+            try:
+                observations.append(field.text())
+                if isinstance(field, QLineEdit):
+                    QTest.keyClicks(field, "X")
+                    observations.append(field.scramble.active)
+            finally:
+                dialog.reject()
+
+        def reject():
+            poll.stop()
+            for dialog in self.win.findChildren(QDialog):
+                if dialog.isVisible():
+                    dialog.reject()
+
+        poll.timeout.connect(inspect)
+        fallback.timeout.connect(reject)
+        poll.start(EVENT_POLL_MS)
+        fallback.start(MODAL_TIMEOUT_MS)
+        try:
+            with patch("pc.ui.reveal.REVEAL_MS", MODAL_TIMEOUT_MS + REVEAL_MS):
+                action()
+        finally:
+            poll.stop()
+            fallback.stop()
+        self.assertTrue(observations, "Dialog never showed an active reveal")
+        return observations
+
+    def test_native_rename_and_delete_dialogs_reveal_their_prefilled_values(self):
+        explorer = self.w.explorer
+        explorer.tree.setCurrentItem(explorer.tree.items[self.group["id"]])
+        rename = self.inspect_modal_reveal(explorer.rename, QInputDialog, QLineEdit)
+        delete = self.inspect_modal_reveal(explorer.delete, QMessageBox, QLabel)
+        self.assertEqual(rename, [self.group["name"], False])
+        self.assertEqual(delete, ["Accounts / Gaming"])
+        self.assertIn(self.group["id"], explorer.tree.items)
+
+    def test_reshowing_rename_dialog_reuses_line_filter(self):
+        explorer = self.w.explorer
+        dialog = QInputDialog(explorer)
+        dialog.setWindowTitle("Rename folder")
+        dialog.setTextValue(self.group["name"])
+        reveal = RenameReveal(explorer, dialog.windowTitle())
+        dialog.installEventFilter(reveal)
+        try:
+            dialog.show()
+            self.app.processEvents()
             field = dialog.findChild(QLineEdit)
-            observations.append((field.text(), field.scramble.active))
-            QTest.keyClicks(field, "X")
-            observations.append(field.scramble.active)
+            first = field.scramble
+            dialog.hide()
+            dialog.show()
+            self.app.processEvents()
+            self.assertIs(field.scramble, first)
+            self.assertEqual(field.findChildren(LineReveal), [first])
+        finally:
             dialog.reject()
 
-        def inspect_delete():
-            dialog = self.app.activeModalWidget()
-            path = next(label for label in dialog.findChildren(QLabel) if hasattr(label, "scramble"))
-            observations.append((path.text(), path.scramble.active))
-            dialog.reject()
+    def test_unloaded_key_source_with_profiles_resolves_empty(self):
+        profiles = [dict(id=engine.new_id(), name="Default", key="value")]
+        source = Key2Source(profiles, self.win.copy_password)
+        self.assertEqual(source.resolved(), "")
+        source.load(None)
+        self.assertEqual(source.resolved(), profiles[0]["key"])
+        source.reset()
+        self.assertEqual(source.resolved(), "")
 
-        QTimer.singleShot(GLYPH_TICK_MS, inspect_rename)
-        w.explorer.rename()
-        QTimer.singleShot(GLYPH_TICK_MS, inspect_delete)
-        w.explorer.delete()
-        self.assertEqual(observations, [(self.group["name"], True), False, ("Accounts / Gaming", True)])
-        self.assertIn(self.group["id"], tree.items)
+    def test_color_editor_displays_unicode_keys(self):
+        vault = engine.empty_vault()
+        colors = {"azúl色": CUSTOM_ACCENT}
+        vault["settings"]["custom_colors"] = colors
+        settings = SettingsView(vault, self.win.copy_password, self.w.change_master_key)
+        self.assertIn("azúl色", settings.colors.toPlainText())
+        self.assertEqual(settings.validate_colors(), colors)
+
+    def test_failed_write_after_close_and_idle_lock_keeps_gate_open(self):
+        error = "Failed to replace file."
+        with patch.object(engine, "save_vault", side_effect=engine.VaultError(error)):
+            self.w.mark_dirty()
+            self.win.close()
+            self.assertTrue(self.win.close_pending)
+            self.win.auto_lock()
+            self.assertIsNone(self.win.workspace)
+            self.assertFalse(any(self.win.appkey))
+            self.await_worker()
+        self.assertFalse(self.win.close_pending)
+        self.assertTrue(self.win.isVisible() and self.win.gate.isEnabled())
+        self.assertEqual(self.win.gate.banner.badge.property("severity"), "error")
+        self.assertIn(error, self.win.gate.banner.message.text())
+
+    def test_minimized_gate_reports_clipboard_expiry(self):
+        self.win.lock()
+        banner = self.win.gate.banner
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+            self.win.copy_password("sample")
+            self.win.showMinimized()
+            with patch.object(banner.clip, "isVisible", return_value=False):
+                self.win.clipboard_timeout_ms = 0
+                self.win.tick_clipboard()
+            self.assertEqual(banner.message.text(), "Clipboard cleared.")
+            self.assertFalse(self.win.clipboard_timer.isActive())
+
+    def test_detail_hides_password_and_only_scrolls_on_expansion(self):
+        w = self.w
+        detail = w.detail
+        w.load_form(self.entry)
+        detail.password.toggle()
+        w.tabs.setCurrentWidget(w.notes)
+        self.assertFalse(detail.password.entry.text())
+        self.assertEqual(detail.password.entry.echoMode(), QLineEdit.EchoMode.Password)
+        w.tabs.setCurrentWidget(w.accounts)
+        self.assertEqual(detail.password.entry.text(), self.entry["password"])
+        self.assertEqual(detail.password.reveal.text(), "Show")
+        with patch.object(detail.scroll, "ensureWidgetVisible") as scroll:
+            detail.recipe.toggle.click()
+            self.await_fade(detail.recipe.body)
+            scroll.assert_called_once_with(detail.recipe)
+            bar = detail.scroll.verticalScrollBar()
+            bar.setValue(bar.minimum())
+            bar.rangeChanged.emit(bar.minimum(), bar.maximum() + 1)
+            self.win.resize(self.win.minimumSize())
+            self.app.processEvents()
+            self.assertEqual(bar.value(), bar.minimum())
+            scroll.assert_called_once()
 
     def test_stale_workspace_save_keeps_external_revision_and_local_edits(self):
         external = engine.empty_vault()
@@ -1304,7 +1428,8 @@ class DesktopTests(unittest.TestCase):
         banner.countdown(0)
         self.assertEqual(banner.animation.state(), QAbstractAnimation.State.Stopped)
         self.assertEqual(banner.progress.value(), banner.progress.minimum())
-        QTest.qWait(TOKENS["expiry_hold_ms"] + 100)
+        QTest.qWait(TOKENS["expiry_hold_ms"] + DEBOUNCE_MARGIN_MS)
+        self.await_fade(banner)
         self.assertFalse(banner.isVisible())
         self.w.explorer.tree.setCurrentItem(self.w.explorer.tree.items[self.entry["id"]])
         self.assertIsNotNone(self.w.detail.graphicsEffect())
@@ -1316,6 +1441,7 @@ class DesktopTests(unittest.TestCase):
         self.win.gate.banner.notify("Choose a vault")
         self.assertTrue(self.win.gate.banner.isVisible())
         self.win.gate.banner.clear()
+        self.await_fade(self.win.gate.banner)
         self.assertFalse(self.win.gate.banner.isVisible())
         QTest.qWait(TOKENS["fade_ms"] + 100)
         self.assertIsNone(self.win.gate.graphicsEffect())
@@ -1475,6 +1601,131 @@ class DesktopTests(unittest.TestCase):
             confirm.assert_called_once()
         self.assertIs(self.win.workspace, w)
 
+    def test_explorer_and_editor_alignment_survives_switches_and_resize(self):
+        w = self.w
+        for size in (self.win.size(), self.win.minimumSize()):
+            self.win.resize(size)
+            self.app.processEvents()
+            search = w.explorer.search
+            origin = search.mapTo(self.win, QPoint())
+            width = search.width()
+            w.tabs.setCurrentWidget(w.notes)
+            self.app.processEvents()
+            self.assertEqual(w.notes.search.mapTo(self.win, QPoint()), origin)
+            self.assertEqual(w.notes.search.width(), width)
+            w.tabs.setCurrentWidget(w.accounts)
+        w.new_entry()
+        self.app.processEvents()
+        editor = w.editor
+        for field in (editor.identifier, editor.generator.mode, editor.keys.selector,
+                      editor.keys.session.entry, editor.generator.preset, editor.password.entry):
+            self.assertEqual(field.mapTo(editor, QPoint()).x(), editor.label.mapTo(editor, QPoint()).x())
+
+    def test_interrupt_slide_disclosure_and_gauge_then_idle_lock(self):
+        w = self.w
+        bar = w.tabs.tabBar()
+        w.tabs.setCurrentWidget(w.notes)
+        self.assertGreater(remaining_page_fade(w.notes.editor), 0)
+        self.assertGreater(w.notes.graphicsEffect().offset.x(), 0)
+        bar.slide.setCurrentTime(bar.slide.duration() // 2)
+        midway = bar.pill
+        w.tabs.setCurrentWidget(w.accounts)
+        self.assertEqual(bar.pill, midway)
+        self.assertLess(w.accounts.graphicsEffect().offset.x(), 0)
+        self.win.resize(self.win.minimumSize())
+        self.app.processEvents()
+        bar.slide.settle()
+        self.assertEqual(bar.pill, bar.target())
+        w.new_entry()
+        generator = w.editor.generator
+        section = generator.advanced
+        section.toggle.click()
+        section.slide.setCurrentTime(section.slide.duration() // 2)
+        self.assertTrue(0 < section.fraction < 1)
+        self.assertLess(section.body.maximumHeight(), QWIDGETSIZE_MAX)
+        angle = section.toggle.angle
+        section.toggle.click()
+        self.assertEqual(section.toggle.angle, angle)
+        section.toggle.click()
+        section.slide.settle()
+        self.assertTrue(section.body.isVisible())
+        self.assertIsNone(section.body.graphicsEffect())
+        self.assertEqual(section.body.maximumHeight(), QWIDGETSIZE_MAX)
+        self.set_mode("pin")
+        self.assertEqual(generator.gauge.token, "danger")
+        self.assertTrue(generator.gauge.fill.running)
+        self.set_mode("password")
+        section.toggle.click()
+        self.win.auto_lock()
+        self.assertFalse(any(self.win.appkey))
+        self.assertEqual(section.body.maximumHeight(), QWIDGETSIZE_MAX)
+        self.assertFalse(section.body.isVisible())
+        self.assert_no_motion()
+
+    def assert_no_motion(self):
+        self.assertFalse(any(a.state() != QAbstractAnimation.State.Stopped
+                             for a in self.win.findChildren(QAbstractAnimation)))
+        self.assertFalse(any(timer.isActive() for timer in self.win.findChildren(MotionTimer)))
+        self.assertFalse(any(widget.graphicsEffect() is not None for widget in self.win.findChildren(QWidget)))
+        self.assertTrue(self.win.morph.image.isNull())
+
+    def test_copy_feedback_restarts_only_on_success_and_stops_on_close(self):
+        w = self.w
+        item = w.explorer.tree.items[self.entry["id"]]
+        w.explorer.tree.setCurrentItem(item)
+        quick = w.explorer.tree.itemWidget(item, 1)
+        buttons = [quick, *w.detail.findChildren(CopyButton)]
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+            for button in buttons:
+                width = button.sizeHint().width()
+                button.click()
+                button.morph.setCurrentTime(button.morph.duration() // 2)
+                self.assertTrue(0 < button.fraction < 1)
+                button.click()
+                self.assertEqual(button.text(), COPIED)
+                self.assertEqual(button.sizeHint().width(), width)
+                self.assertTrue(button.hold.isActive())
+            with patch.object(quick, "action", return_value=False):
+                quick.click()
+            self.assertFalse(quick.hold.isActive())
+            self.assertEqual(quick.text(), COPY)
+            w.edit_entry()
+            button = w.editor.copy_password
+            button.click()
+            self.assertEqual(button.text(), COPIED)
+            self.assertEqual(w.banner.animation.state(), QAbstractAnimation.State.Running)
+            self.win.close()
+        self.assertFalse(any(self.win.appkey))
+        self.assert_no_motion()
+
+    def test_theme_crossfade_recolors_tree_and_clears_on_lock(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.settings)
+        w.settings.auto_save.click()
+        item = w.explorer.tree.items["root"]
+        original = item.icon(0).cacheKey()
+        w.settings.theme.setCurrentIndex(w.settings.theme.findData(engine.vault_fields.THEME_CARBON))
+        self.assertTrue(self.win.morph.fade.running)
+        self.assertNotEqual(item.icon(0).cacheKey(), original)
+        w.settings.colors.setPlainText(json.dumps(dict(accent=CUSTOM_ACCENT)))
+        w.settings.apply.click()
+        self.assertTrue(self.win.morph.fade.running)
+        image = item.icon(0).pixmap(w.explorer.tree.iconSize()).toImage()
+        colors = {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
+        self.assertIn(CUSTOM_ACCENT.lower(), colors)
+        self.win.auto_lock()
+        self.assert_no_motion()
+
+    def test_gate_validation_shake_does_not_delay_reset(self):
+        self.win.lock()
+        gate = self.win.gate
+        gate.submit()
+        self.assertTrue(gate.shake.running)
+        self.assertTrue(gate.banner.message.text())
+        gate.submit()
+        self.win.reset()
+        self.assert_no_motion()
+
     def test_tab_fades_follow_visible_pages_and_clean_up(self):
         w = self.w
         bar = w.tabs.tabBar()
@@ -1503,9 +1754,9 @@ class DesktopTests(unittest.TestCase):
         check = self.w.settings.auto_save
 
         def indicator_colors():
-            option = QStyleOptionButton()
-            check.initStyleOption(option)
-            rect = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
+            check.slide.setCurrentTime(check.slide.duration())
+            rect = check.rect()
+            rect.setWidth(TOGGLE_WIDTH)
             image = check.grab(rect).toImage()
             return {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
 

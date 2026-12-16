@@ -1,17 +1,19 @@
 from PyQt6.QtCore import QEvent, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (
-    QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .buttons import CopyButton
 from .entry_password import PASSWORD_TITLE, EntryPassword
 from .extra_details import ExtraDetails
 from .generator_panel import GeneratorPanel
 from .key2_source import Key2Source
+from .motion import Shake
 from .reveal_widgets import LineReveal
 from .theme import TOKENS
 from .transitions import remaining_page_fade
-from .widgets import PrivateLineEdit, StyledComboBox, StyledSpinBox, add_button, make_line_edit
+from .widgets import PrivateLineEdit, StyledComboBox, StyledSpinBox, add_button, editor_row, make_line_edit
 
 
 SERVICE_TITLE = "Service / Label"
@@ -21,7 +23,6 @@ REMOVE_LOGIN = "Remove"
 VERSION_TITLE = "Version"
 CHANGE_VERSION = "Change Version"
 COPY_PASSWORD = "Copy password"
-COPY = "Copy"
 BACK = "Back to Details"
 CANCEL = "Cancel"
 GENERATE = "Generate"
@@ -75,11 +76,13 @@ class AccountEditor(QWidget):
         actions.addStretch()
         self.generate_button = add_button(actions, GENERATE, self.generate)
         self.primary = add_button(actions, SAVE_ENTRY, self.submit)
+        self.shake = Shake(self.primary)
         self.primary.setProperty("primary", True)
         layout.addLayout(actions)
 
         self.label.textChanged.connect(self.form_changed)
         self.extra.changed.connect(self.form_changed)
+        self.password.entry.textChanged.connect(self.copy_password.reset)
         self.password.entry.textChanged.connect(self.form_changed)
         self.version.valueChanged.connect(self.form_changed)
         self.identifier.editTextChanged.connect(self.form_changed)
@@ -89,24 +92,22 @@ class AccountEditor(QWidget):
         self.keys.changed.connect(self.key_changed)
 
     def build_identity(self, layout):
-        form = QFormLayout()
-        layout.addLayout(form)
+        service, _ = editor_row(layout, SERVICE_TITLE)
         self.label = make_line_edit()
         self.label.scramble = LineReveal(self.label)
-        form.addRow(SERVICE_TITLE, self.label)
+        service.addWidget(self.label, 1)
         self.identifier = StyledComboBox()
         self.identifier.setEditable(True)
         self.identifier.setLineEdit(PrivateLineEdit(self.copy))
         self.identifier.lineEdit().scramble = LineReveal(self.identifier.lineEdit())
         self.identifier.setInsertPolicy(StyledComboBox.InsertPolicy.NoInsert)
         self.identifier.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        identifiers = QHBoxLayout()
+        identifiers, _ = editor_row(layout, LOGIN_TITLE)
         identifiers.addWidget(self.identifier, 1)
         for adding, title in ((True, SAVE_LOGIN), (False, REMOVE_LOGIN)):
             button = add_button(identifiers, title, lambda _, save=adding: self.change_identifier(save))
             button.setToolTip(f"{title} login in the vault suggestion list")
             button.setAccessibleName(f"{title} login suggestion")
-        form.addRow(LOGIN_TITLE, identifiers)
 
     def build_version(self, layout):
         self.version = StyledSpinBox()
@@ -122,13 +123,11 @@ class AccountEditor(QWidget):
         layout.insertLayout(0, row)
 
     def build_password(self, layout):
-        output = QHBoxLayout()
-        output.addWidget(QLabel(PASSWORD_TITLE))
+        output, _ = editor_row(layout, PASSWORD_TITLE)
         self.password = EntryPassword(self.copy)
         output.addWidget(self.password, 1)
-        self.copy_password = add_button(output, COPY, self.copy_preview)
-        self.copy_password.setAccessibleName(COPY_PASSWORD)
-        layout.addLayout(output)
+        self.copy_password = CopyButton(self.copy_preview, COPY_PASSWORD)
+        output.addWidget(self.copy_password)
 
     def show_entry(self, has_account):
         self.back.setText(BACK if has_account else CANCEL)
@@ -168,6 +167,8 @@ class AccountEditor(QWidget):
         self.password.show_recipe(self.params())
         matching = self.password.usable()
         can_generate = not manual and self.generator.valid and bool(self.keys.resolved())
+        if not matching:
+            self.copy_password.reset()
         self.copy_password.setEnabled(matching)
         self.generate_button.setEnabled(can_generate)
         self.primary.setText(SAVE_ENTRY if manual or matching else GENERATE_AND_SAVE)
@@ -175,7 +176,7 @@ class AccountEditor(QWidget):
 
     def copy_preview(self):
         if self.password.usable():
-            self.copy(self.password.entry.text())
+            return self.copy(self.password.entry.text())
 
     def snapshot(self):
         return self.params(), self.extra.custom_fields(), self.password.snapshot(), self.extra.note.vault_text()
@@ -287,6 +288,9 @@ class AccountEditor(QWidget):
                       lambda: engine.generate_secret(key2, **params, derivation=derivation), generated)
 
     def submit(self):
+        if not self.primary.isEnabled():
+            self.shake.trigger()
+            return
         if self.generator.manual or self.password.usable():
             self.save_entry()
         else:

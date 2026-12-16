@@ -5,10 +5,11 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
+from .controls import EntropyGauge, ToggleSwitch
 from .recipe_presentation import BUILTINS, CUSTOM_PRESET_INDEX, MODE_NAMES, describe_recipe, preset_options
 from .theme import TOKENS
 from .transitions import FadeStack
-from .widgets import CollapsibleSection, StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
+from .widgets import CollapsibleSection, StyledComboBox, StyledSpinBox, add_button, confirm, editor_row, make_line_edit
 
 
 USER_PRESET_START = CUSTOM_PRESET_INDEX + 1 + len(BUILTINS)
@@ -17,7 +18,7 @@ POOL_PAIRS_PER_ROW = 2
 POOL_PAIR_COLUMNS = 2
 ADVANCED_TITLE = "Advanced Rules"
 MODE_TITLE = "Mode"
-PRESET_TITLE = "Quick Preset"
+PRESET_TITLE = "Preset"
 SAVE_PRESET = "Save Preset"
 DELETE_PRESET = "Delete Preset"
 
@@ -36,23 +37,20 @@ class GeneratorPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
         layout.setSpacing(TOKENS["form_spacing"])
-        row = QHBoxLayout()
-        row.addWidget(QLabel(MODE_TITLE))
+        row, _ = editor_row(layout, MODE_TITLE)
         self.mode = StyledComboBox()
         self.mode.setAccessibleName(MODE_TITLE)
         self.mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for mode, name in MODE_NAMES.items():
             self.mode.addItem(name, mode)
         row.addWidget(self.mode)
-        self.preset_label = QLabel(PRESET_TITLE)
-        row.addWidget(self.preset_label)
+        row, self.preset_label = editor_row(layout, PRESET_TITLE)
         self.preset = StyledComboBox()
         self.preset.setProperty("badge", True)
         self.preset.setAccessibleName(PRESET_TITLE)
         self.preset.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.preset.setMinimumContentsLength(PRESET_MIN_CONTENTS_LENGTH)
         row.addWidget(self.preset, 1)
-        layout.addLayout(row)
         self.entropy = QLabel()
         self.entropy.setProperty("mono", True)
         self.entropy.setTextFormat(Qt.TextFormat.PlainText)
@@ -60,6 +58,8 @@ class GeneratorPanel(QWidget):
         self.entropy.setToolTip("Theoretical pool-size estimate. Password minima, starting-letter rules "
                                 "and byte-mapping bias can reduce the effective entropy.")
         layout.addWidget(self.entropy)
+        self.gauge = EntropyGauge()
+        layout.addWidget(self.gauge)
         self.advanced = CollapsibleSection(ADVANCED_TITLE)
         self.advanced.setParent(self)
         self.advanced.content.setContentsMargins(*TOKENS["no_margins"])
@@ -127,7 +127,7 @@ class GeneratorPanel(QWidget):
             self.stack.addWidget(page)
 
     def show_mode(self, index):
-        for widget in (self.preset_label, self.preset, self.entropy, self.advanced):
+        for widget in (self.preset_label, self.preset, self.entropy, self.gauge, self.advanced):
             widget.setVisible(not self.manual)
         if self.manual:
             return
@@ -144,7 +144,7 @@ class GeneratorPanel(QWidget):
     def make_control(self, mode, key, label, limits=None):
         default = engine.DEFAULTS[mode][key]
         if isinstance(default, bool):
-            widget = QCheckBox()
+            widget = ToggleSwitch()
             widget.setChecked(default)
             signal = widget.toggled
         elif limits:
@@ -217,6 +217,7 @@ class GeneratorPanel(QWidget):
         presentation = describe_recipe(mode, config, self.options, self.preset.currentIndex())
         self.valid = presentation.bits is not None
         self.entropy.setText(presentation.editor_entropy)
+        self.gauge.set_bits(presentation.bits)
         self.preset.setCurrentIndex(presentation.preset_index)
         self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))
         self.changed.emit()

@@ -2,7 +2,6 @@ package com.nazpass.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -56,7 +55,7 @@ internal fun ExplorerTree(
         when {
             matches != null && matches.isEmpty() -> EmptyState(if (tree.notes) Ui.noMatchingNotes else Ui.noResults)
             root.children.isEmpty() -> EmptyState(if (tree.notes) Ui.emptyNotes else Ui.emptyAccounts)
-            expanded -> Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            else -> ExpandSection(expanded) {
                 Branch(root, ROOT_LEVEL, matches, tree, surface, session::copy, menu)
             }
         }
@@ -73,62 +72,71 @@ private fun Branch(
     matches: Set<String>?,
     tree: TreeController,
     surface: DragSurface,
-    copy: (String) -> Unit,
+    copy: (String) -> Boolean,
     menu: (String) -> Unit,
 ) {
     val browser = tree.browser
-    folder.children.forEach { node ->
-        if (matches != null && node.id !in matches) return@forEach
-        key(node.id) {
-            val expanded = node is FolderNode && browser.expanded(node.id)
-            val touch = LocalTouch.current
-            val colors = MaterialTheme.colorScheme
-            val shape = MaterialTheme.shapes.small
-            val background = when {
-                browser.selected == node.id -> colors.primaryContainer
-                node is FolderNode -> colors.surfaceContainerHigh
-                else -> colors.surfaceContainer
-            }
-            val open = {
-                if (touch()) {
-                    if (node is FolderNode) browser.toggle(node.id) else tree.select(node.id)
-                }
-            }
-            val actions = { if (touch()) menu(node.id) }
-            Row(Modifier.fillMaxWidth().padding(start = minOf(gap * level, maxTreeIndent))
-                .clip(shape).background(background).border(panelBorder(), shape).dropRow(surface, node)
-                .combinedClickable(onLongClickLabel = Ui.itemActions, onLongClick = actions, onClick = open)
-                .heightIn(min = touchTarget), verticalAlignment = Alignment.CenterVertically) {
-                DragHandle(surface, node) { id, target -> tree.move(id, target) }
-                Column(Modifier.weight(1f).padding(vertical = gap)) {
-                    if (node is FolderNode) {
-                        Text(node.name, style = MaterialTheme.typography.titleSmall, color = colors.primary)
-                        ItemCount(node)
-                    } else {
-                        RevealText(node.title, MaterialTheme.typography.titleSmall)
-                        if (node is AccountNode && node.identifier.isNotEmpty()) {
-                            RevealText(node.identifier, MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant),
-                                maxLines = SUBTITLE_LINES, overflow = TextOverflow.Ellipsis)
-                        }
+    Column {
+        folder.children.forEach { node ->
+            if (matches != null && node.id !in matches) return@forEach
+            key(node.id) {
+                val expanded = node is FolderNode && browser.expanded(node.id)
+                val touch = LocalTouch.current
+                val open = {
+                    if (touch()) {
+                        if (node is FolderNode) browser.toggle(node.id) else tree.select(node.id)
                     }
                 }
-                if (node is FolderNode) FolderChevron(node, expanded, open)
-                if (node is AccountNode) IconButton({ if (touch()) copy(node.password) }) {
-                    Icon(Icons.Outlined.ContentCopy, Ui.copy)
+                TreeRow(node, level, expanded, browser.selected == node.id, surface, open,
+                    actions = { if (touch()) menu(node.id) },
+                    move = { id, target -> tree.move(id, target) }, copy = copy)
+                if (node is FolderNode) ExpandSection(expanded) {
+                    Branch(node, level + 1, matches, tree, surface, copy, menu)
                 }
-                IconButton(actions) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions) }
             }
-            if (node is FolderNode && expanded) Branch(node, level + 1, matches, tree, surface, copy, menu)
         }
     }
 }
 
 @Composable
-private fun FolderChevron(folder: FolderNode, expanded: Boolean, toggle: () -> Unit) {
-    val angle by animateFloatAsState(if (expanded) folderAngle else closedAngle, label = "folderChevron")
-    IconButton(toggle) {
-        Icon(Icons.Outlined.ExpandMore, Ui.folderDisclosure(folder.name, expanded), Modifier.rotate(angle))
+private fun TreeRow(
+    node: TreeNode,
+    level: Int,
+    expanded: Boolean,
+    selected: Boolean,
+    surface: DragSurface,
+    open: () -> Unit,
+    actions: () -> Unit,
+    move: (String, DropTarget) -> Unit,
+    copy: (String) -> Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (selected) colors.onPrimary else colors.onSurface
+    val secondary = if (selected) colors.onPrimary else colors.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(start = minOf(gap * level, maxTreeIndent))
+        .dropRow(surface, node).clip(MaterialTheme.shapes.small)
+        .background(if (selected) colors.primary else colors.surface)
+        .combinedClickable(onLongClickLabel = Ui.itemActions, onLongClick = actions, onClick = open)
+        .heightIn(min = touchTarget), verticalAlignment = Alignment.CenterVertically) {
+        DragHandle(surface, node, expanded, selected, open, move)
+        Column(Modifier.weight(1f).padding(vertical = gap)) {
+            Text(node.title, style = MaterialTheme.typography.titleSmall, color = foreground,
+                maxLines = SUBTITLE_LINES, overflow = TextOverflow.Ellipsis)
+            if (node is FolderNode) ItemCount(node)
+            if (node is AccountNode && node.identifier.isNotEmpty()) {
+                Text(node.identifier, style = MaterialTheme.typography.bodySmall, color = secondary,
+                    maxLines = SUBTITLE_LINES, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (node is FolderNode) FolderChevron(node, expanded, open)
+        if (node is AccountNode) CopyIconButton(node.password, foreground) { copy(node.password) }
+        IconButton(actions) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions, tint = foreground) }
     }
+}
+
+@Composable
+private fun FolderChevron(folder: FolderNode, expanded: Boolean, toggle: () -> Unit) {
+    IconButton(toggle) { Chevron(expanded, Ui.folderDisclosure(folder.name, expanded)) }
 }
 
 @Composable
@@ -141,7 +149,7 @@ private fun ItemCount(folder: FolderNode) {
 private fun CreateMenu(notes: Boolean, create: (Boolean) -> Unit) {
     val touch = LocalTouch.current
     var expanded by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(if (expanded) createMenuAngle else closedAngle, label = "createMenu")
+    val angle by animateFloatAsState(if (expanded) createMenuAngle else closedAngle, motion(SECTION_MS), label = "createMenu")
     Box {
         FilledIconButton({ if (touch()) expanded = !expanded }) {
             Icon(Icons.Outlined.Add, Ui.addItem, Modifier.rotate(angle))

@@ -45,12 +45,11 @@ private const val OPAQUE = 0xFF000000
 private val hexColor = Regex("#[0-9a-fA-F]{6}")
 private val fields = Token.entries.map { it.field }.toSet()
 
-internal class Palette(settings: VaultSettings?) {
-    private val preset = Preset.display(settings?.theme)
-    private val colors = preset.colors.mapValues { (token, default) ->
+internal class Palette(private val colors: Map<Token, Color>) {
+    constructor(settings: VaultSettings?) : this(Preset.display(settings?.theme).colors.mapValues { (token, default) ->
         val rgb = settings?.customColors?.get(token.field)?.takeIf(hexColor::matches) ?: default
         Color(OPAQUE or rgb.removePrefix("#").toLong(HEX_RADIX))
-    }
+    })
     operator fun get(token: Token) = colors.getValue(token)
 }
 

@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 
 from . import engine
 from .key2_source import FINGERPRINT_TITLE, KEY_TITLE, FingerprintBadge, find_profile
+from .motion import Shake
 from .theme import TOKENS
 from .widgets import SecretField, add_button, confirm, make_line_edit
 
@@ -50,6 +51,7 @@ class ProfileDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.name = make_line_edit(profile["name"] if profile else "")
+        self.shake = Shake(self.name)
         form.addRow(PROFILE_NAME, self.name)
         self.key = SecretField(copy=manager.copy)
         self.key.entry.setAccessibleName(KEY_TITLE)
@@ -76,6 +78,8 @@ class ProfileDialog(QDialog):
     def accept(self):
         if self.name.text().strip():
             super().accept()
+        else:
+            self.shake.trigger()
 
     def done(self, result):
         super().done(result)

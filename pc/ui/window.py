@@ -2,13 +2,15 @@ import os
 
 from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSlot
 from PyQt6.QtGui import QDrag
-from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
 from .gate import Gate
 from . import engine
 from .system import VaultWorker, windows_clipboard
 from .theme import TOKENS, apply_theme
-from .transitions import FadeStack
+from .theme_morph import ThemeMorph
+from .motion import stop_motion
+from .vault_commit import WRITE_CANCELLED
 from .widgets import (
     APP_TITLE, CLIPBOARD_RETRY_MS, CLIPBOARD_TICK_MS, CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS,
     MILLISECONDS_PER_MINUTE, MILLISECONDS_PER_SECOND,
@@ -56,7 +58,7 @@ class VaultWindow(QWidget):
         self.idle_timer.setInterval(IDLE_LOCK_MS)
         self.idle_timer.timeout.connect(self.auto_lock)
         self.pending_key = None
-        self.stack = FadeStack()
+        self.stack = QStackedWidget()
         self.gate = Gate(self)
         self.workspace = None
         self.stack.addWidget(self.gate)
@@ -64,11 +66,17 @@ class VaultWindow(QWidget):
         layout.setContentsMargins(*TOKENS["no_margins"])
         layout.addWidget(self.stack)
 
+        self.morph = ThemeMorph(self)
         QApplication.instance().installEventFilter(self)
 
     def apply_settings(self, settings, key=None):
         if key in (None, "theme", "custom_colors"):
+            if key is not None and self.workspace is not None and self.workspace.settings.isVisible():
+                self.morph.capture()
             apply_theme(self, settings)
+            if self.workspace is not None:
+                self.workspace.explorer.tree.refresh_icons()
+                self.workspace.notes.tree.refresh_icons()
         if key in (None, "idle_lock_minutes"):
             self.idle_timer.setInterval(settings["idle_lock_minutes"] * MILLISECONDS_PER_MINUTE)
         if key in (None, "clipboard_clear_seconds"):
@@ -146,6 +154,7 @@ class VaultWindow(QWidget):
             else:
                 if screen is self.gate:
                     self.wipe_key()
+                    self.gate.shake.trigger()
                 elif self.commit is not None:
                     screen.saves.failure(result)
                     self.close_pending = self.lock_pending = False
@@ -184,14 +193,16 @@ class VaultWindow(QWidget):
                 return
             write.clear()
         self.gate.setEnabled(True)
-        if self.commit is not None and not self.write_cancelled:
+        if self.commit is not None and not (self.write_cancelled and result == WRITE_CANCELLED):
             message = self.commit.outcome(success, result == engine.vault_crypto.KEY_STATE_UNVERIFIED)
             if not success:
+                self.close_pending = False
                 message = f"{message} {result}"
             self.gate.banner.notify(f"{self.lock_notice} {message}", "success" if success else "error")
 
     def open_vault(self, path, vault, revision=None):
         self.workspace = Workspace(self, path, vault, revision)
+        self.workspace.tabs.currentChanged.connect(self.morph.clear)
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.setWindowTitle(f"{APP_TITLE} — {os.path.basename(path)}")
@@ -242,13 +253,15 @@ class VaultWindow(QWidget):
         self.reset()
         if timed_out or self.thread is not None:
             self.gate.set_path(path, creating=False)
-            self.gate.banner.notify(notice)
+            self.gate.banner.notify(notice, animate=False)
 
     def reset(self):
         self.idle_timer.stop()
         self.wipe_pending_key()
         self.wipe_key()
         self.gate.reset()
+        self.gate.banner.reset()
+        stop_motion(self)
         self.stack.setCurrentWidget(self.gate)
         self.setWindowTitle(APP_TITLE)
         if self.workspace is not None:
@@ -298,7 +311,7 @@ class VaultWindow(QWidget):
 
     def clear_clipboard(self):
         self.clipboard_timer.stop()
-        report = self.workspace is not None or self.gate.banner.clip.isVisible()
+        report = self.workspace is not None or not self.gate.banner.clip.isHidden()
         self.active_banner.countdown(None)
         self.gate.banner.countdown(None)
         if self.clipboard_sequence is None and self.clipboard_text is None:
