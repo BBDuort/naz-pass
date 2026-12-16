@@ -9,7 +9,7 @@ NazPass has two offline clients. They exchange one encrypted vault file and shar
 | `spec/` | Shared test vectors and Python side of the live vault exchange |
 | `web/` | Empty placeholder |
 | `scripts/` | Source hygiene checks |
-| `build_apps.py` | Packages the PyInstaller desktop executable and Android debug APK into `apps/` |
+| `build_apps.py` | Packages the PyInstaller desktop executable and Android debug APK into `app/` with versioned filenames; reads the desktop version without importing the UI and verifies the Android version matches |
 
 ## Shared engine contracts
 

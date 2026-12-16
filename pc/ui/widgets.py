@@ -14,7 +14,7 @@ from .transitions import remaining_page_fade
 
 
 APP_NAME = "NazPass"
-APP_VERSION = "3.1.0"
+APP_VERSION = "4.0.0"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 FILE_FILTER = "All Files (*)"
 PRIVATE_DIALOG = QFileDialog.Option.DontUseNativeDialog
