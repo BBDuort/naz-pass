@@ -23,7 +23,6 @@ internal const val SECOND = 1_000L
 internal val CLIP_SECONDS = VaultSettings().clipboardClearSeconds
 internal const val CLIPBOARD_EXPIRY_HOLD_MILLIS = 600L
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
-private const val HASH_ALGORITHM = SHA_256
 private const val ERASED_BYTE: Byte = 0
 
 internal class SecretClipboard(context: Context) {
@@ -115,7 +114,7 @@ internal class SecretClipboard(context: Context) {
 
     private fun digestOf(text: String): ByteArray {
         val bytes = text.toByteArray()
-        return try { MessageDigest.getInstance(HASH_ALGORITHM).digest(bytes) } finally { bytes.fill(ERASED_BYTE) }
+        return try { MessageDigest.getInstance(SHA_256).digest(bytes) } finally { bytes.fill(ERASED_BYTE) }
     }
 
     companion object {

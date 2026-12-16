@@ -19,14 +19,14 @@ TOKENS = {
     "card_radius": 11, "control_radius": 7, "badge_radius": 6, "small_radius": 5,
     "progress_radius": 3, "track_radius": 2,
     "border_width": 1, "accent_border_width": 2,
-    "pane_padding": 7, "compact_pane_padding": 2,
+    "pane_padding": 7,
     "group_margin_top": 9, "group_padding_top": 6, "group_title_left": 11,
     "group_title_padding": "0 3px",
     "control_padding": "4px 8px", "label_pill_padding": "2px 7px",
     "combo_padding_right": 3, "spin_padding_vertical": 3, "spin_padding_right": 21,
     "subcontrol_width": 17, "checkbox_spacing": 6,
     "item_min_height": 22, "header_padding": "3px 6px",
-    "tab_margin": "0 4px 3px 0", "tab_padding": "5px 11px", "compact_tab_padding": "3px 10px",
+    "tab_margin": "0 4px 3px 0", "tab_padding": "5px 11px",
     "splitter_handle_margin": "9px 1px", "splitter_handle_width": 6,
 }
 
@@ -48,7 +48,6 @@ QFrame[card="true"], QGroupBox, QTabWidget::pane {{
     background: {surface}; border: {border_width}px solid {border}; border-radius: {card_radius}px;
 }}
 QTabWidget::pane {{ padding: {pane_padding}px; }}
-QTabWidget[compact="true"]::pane {{ padding: {compact_pane_padding}px; }}
 QGroupBox {{ margin-top: {group_margin_top}px; padding-top: {group_padding_top}px; }}
 QGroupBox::title {{
     subcontrol-origin: margin; left: {group_title_left}px; padding: {group_title_padding};
@@ -107,7 +106,6 @@ QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover,
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ background: {surface}; }}
 QComboBox[badge="true"] {{ color: {text}; background: {badge}; border-color: {accent}; }}
-QComboBox[badge="true"]:hover, QComboBox[badge="true"]:focus {{ border-color: {accent}; }}
 QLabel[badge="true"] {{
     color: {text}; background: {badge}; border: {border_width}px solid {accent};
     border-radius: {badge_radius}px; padding: {label_pill_padding};
@@ -148,8 +146,6 @@ QTabBar::tab {{
 }}
 QTabBar::tab:hover, QTabBar::tab:focus {{ background: {control_hover}; color: {text}; border-color: {accent}; }}
 QTabBar::tab:selected {{ background: {badge}; color: {text}; border-color: {accent}; }}
-QTabBar::tab:selected:hover, QTabBar::tab:selected:focus {{ border-color: {accent}; }}
-QTabWidget[compact="true"] QTabBar::tab {{ padding: {compact_tab_padding}; }}
 
 QSplitter::handle {{ background: {border}; margin: {splitter_handle_margin}; border-radius: {track_radius}px; }}
 QSplitter::handle:hover {{ background: {accent}; }}

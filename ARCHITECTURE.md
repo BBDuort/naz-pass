@@ -7,15 +7,14 @@ NazPass has two offline clients. They exchange one encrypted vault file and shar
 | `pc/` | Python engine, PyQt6 UI and pytest suites under `tests/` |
 | `android/` | Gradle project with Kotlin engine and Compose UI under `app/src/main/java/com/nazpass/`, JVM and Robolectric tests under `app/src/test/` |
 | `spec/` | Shared test vectors and Python side of the live vault exchange |
-| `web/` | Empty placeholder |
 | `scripts/` | Source hygiene checks |
 | `build_apps.py` | Packages the PyInstaller desktop executable and Android debug APK into `app/` with versioned filenames; reads the desktop version without importing the UI and verifies the Android version matches |
 
 ## Shared engine contracts
 
-- **Vault data** — `vault_schema.py` and `VaultSchema.kt` validate the decrypted model and migrate older vaults in memory. `vault_json.py` and `VaultJson.kt` handle strict JSON. Android maps typed objects to JSON in `VaultData.kt`.
+- **Vault data** — `vault_schema.py` and `VaultSchema.kt` validate the decrypted model and migrate older vaults in memory. `vault_json.py` and `VaultJson.kt` handle strict JSON. Android maps typed objects to JSON in `VaultData.kt`, shares UTF-8 and PBKDF2 helpers in `Encoding.kt`, and defines `VaultError` in `VaultError.kt` (`vault_crypto.py` on desktop).
 - **Key 1** — `vault_crypto.py` and `VaultCrypto.kt` derive a 32-byte key with PBKDF2-HMAC-SHA256 (600,000 iterations). Each write uses a fresh 16-byte salt and 12-byte IV. AES-256-GCM encrypts compact UTF-8 JSON without additional authenticated data. The JSON envelope holds Base64 `salt`, `iv` and `data` (ciphertext followed by the 16-byte tag).
-- **Key 2** — `generator.py` and `Generator.kt` use PBKDF2-HMAC-SHA256 (100,000 iterations). Legacy salts encode `label|identifier|vN`. Format 2 starts with `NazPass recipe v2` and a NUL byte, then frames the label, identifier and decimal version with each field’s decimal UTF-8 byte length and a colon. Preserve the saved format, mode, settings and word-list order to reproduce passwords, patterns, passphrases and PINs.
+- **Key 2** — `generator.py` and `Generator.kt` use PBKDF2-HMAC-SHA256 (100,000 iterations) with the shared word list in `wordlist.py` and `Wordlist.kt`. Legacy salts encode `label|identifier|vN`. Format 2 starts with `NazPass recipe v2` and a NUL byte, then frames the label, identifier and decimal version with each field’s decimal UTF-8 byte length and a colon. Preserve the saved format, mode, settings and word-list order to reproduce passwords, patterns, passphrases and PINs.
 
 ## v4 vault contract
 
@@ -60,7 +59,7 @@ Both clients show the Gate in Midnight Slate. Unlock applies the vault's palette
 
 `key2_profiles` is an ordered list. Each entry has a unique UUID v4 `id`, a `name` and a UTF-8 string `key`. When the list is absent, a nonempty legacy `saved_key2` becomes one profile named `Default` with ID `00000000-0000-4000-8000-000000000001`. Empty or absent legacy keys yield an empty list. An explicit list takes precedence.
 
-`resolve_key2` and `VaultData.resolveKey2` use a nonempty account `custom_key2` first, followed by a matching `key2_profile_id`. A well-formed UUID with no match is detached. Only an explicit fallback request uses the deterministic default profile or, if absent, the first profile. An unresolved key returns empty text. Saving omits empty account overrides.
+`resolve_key2` (`vault_fields.py`) and `VaultData.resolveKey2` (`Key2Profiles.kt`) use a nonempty account `custom_key2` first, followed by a matching `key2_profile_id`. A well-formed UUID with no match is detached. Only an explicit fallback request uses the deterministic default profile or, if absent, the first profile. An unresolved key returns empty text. Saving omits empty account overrides.
 
 On desktop, Settings lists each profile's name, four-character fingerprint and account count. `key2_profiles.py` counts UUID references across the whole tree without regard to case, including references on manual accounts and accounts with a custom override. Add and Edit use a masked key field and trim the name. Edit updates the existing dictionary in place. The dialog clears its key on completion or cancellation.
 
@@ -72,8 +71,8 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 
 ## Write paths
 
-- **Desktop** — `vault_commit.py` coordinates cancellation. The engine flushes and syncs a temporary file in the destination directory, checks the expected SHA-256 revision under a lock, then calls `os.replace`. For new files, `system.py` publishes a staged vault using a non-overwriting rename or hard link.
-- **Android** — `VaultCrypto` syncs and atomically moves local files. For SAF documents, `VaultDocuments` checks the revision, journals the original and replacement encrypted bytes in `noBackupFilesDir`, then rechecks the document before commit. It reads the write back, verifies size and bytes including any padding, and attempts a verified restore on failure. The journal supports recovery after interruption.
+- **Desktop** — `vault_commit.py` coordinates cancellation. `vault_crypto.py` flushes and syncs a temporary file in the destination directory, checks the expected SHA-256 revision under a per-path `nazpass-<sha256>.lock` file in the OS temporary directory, then calls `os.replace`. For new files, `system.py` publishes a staged vault using a non-overwriting rename or hard link.
+- **Android** — `VaultCrypto` provides local-file syncing and atomic replacement (used by JVM engine and round-trip tests). In the Android app, all vault I/O goes through SAF via `VaultDocuments`, which checks the revision, journals the original and replacement encrypted bytes in `noBackupFilesDir`, then rechecks the document before commit. It reads the write back, verifies size and bytes including any padding, and attempts a verified restore on failure. The journal supports recovery after interruption.
 
 ## UI map
 
@@ -84,7 +83,7 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `ExplorerTree`, `TreeActions`, `TreeController`, `TreeDrag`, `VaultTree`, `AccountDetail`, `NoteSearch`, `NoteHistory` |
 | Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `Key2Source`, `AdvancedRules`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
-| Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `EditorTransitions` |
+| Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `Disclosure`, `EditorTransitions` |
 
 ### Android workspace and settings
 
@@ -100,7 +99,7 @@ The top **+** creates at the root. A row’s **⋯** button and long press open 
 
 Drag the grip to place an item before or after another row, or drop in the middle of a folder or on the root heading to append there. `TreeDrag` tracks the source and highlights the insertion edge or destination folder. Leaving the tree, switching tabs or locking cancels the gesture. **Move To...** offers Earlier, Later and eligible folders. Both paths use `VaultTree` to reject cycles, check the entire branch against the depth limit and adjust same-parent indices. `TreeController` commits pending note text before applying a move by ID to the latest tree, then expands the destination path.
 
-Ctrl+F focuses Notepad search on that tab and Accounts search elsewhere. Opening Accounts search asks before discarding a changed entry. `NoteSearch` folds case across titles, bodies and folder names. Matching folders include all descendants. Search uses temporary expansion state so clearing the query restores the original branches. A selected note remains visible during typing and background saves. Query changes check the live draft, committing it before hiding the editor. Closing or switching notes and changing the tree reapply the filter.
+Ctrl+S saves the vault, Ctrl+L requests lock, Ctrl+N creates an account or note in the active tree, and Ctrl+F focuses Notepad search on that tab and Accounts search elsewhere. Opening Accounts search asks before discarding a changed entry. `NoteSearch` folds case across titles, bodies and folder names. Matching folders include all descendants. Search uses temporary expansion state so clearing the query restores the original branches. A selected note remains visible during typing and background saves. Query changes check the live draft, committing it before hiding the editor. Closing or switching notes and changing the tree reapply the filter.
 
 `NoteDraft` keeps exact strings for up to 100 undo and redo steps combined, with a budget of two million UTF-16 code units. Saving updates the committed text while keeping the active history. Undo (Ctrl+Z) and Redo (Ctrl+Y or Ctrl+Shift+Z) interrupt the reveal and follow the same dirty-state and debounce rules as typing. Switching or closing notes, leaving Notepad and locking or timing out clear both stacks and release the draft. History stays in session memory.
 
@@ -108,7 +107,7 @@ Ctrl+F focuses Notepad search on that tab and Accounts search elsewhere. Opening
 
 `AccountDetail` opens each account with **Recipe & Details** collapsed. The breadcrumb, title, item actions, login and masked stored password are available above it, along with any custom fields and note. The drawer shows the version and mode. Generated accounts also show the preset, length, pools, entropy and Key 2 source name. Manual accounts show unavailable entropy. The drawer never displays a key.
 
-`EntryEditor` keeps Back and the primary action fixed around one scrolling form. The same `Disclosure` component opens **Advanced Rules** for generated modes and **Extra Details** for any mode. Notes or custom fields open Extra Details automatically. Drawer state does not affect the draft's change tracking. Manual mode accepts nonempty UTF-8 text in a separate masked buffer. Switching modes conceals the password.
+`EntryEditor` (composable `Editor`) keeps Back and the primary action fixed around one scrolling form. The same `Disclosure` component opens **Advanced Rules** for generated modes and **Extra Details** for any mode. Notes or custom fields open Extra Details automatically. Drawer state does not affect the draft's change tracking. Manual mode accepts nonempty UTF-8 text in a separate masked buffer. Switching modes conceals the password.
 
 `EntryDraft` matches generated previews against the active recipe and key, ignoring minimums for disabled pools. **Generate** previews the result. **Generate & Save** passes the result through the same account update as **Save Entry**. Each generation runs on a background dispatcher with a copied key that is wiped in a finally block. Recipe or source changes, leaving the editor and locking cancel pending work. The main thread checks the draft and idle deadline again before applying a result.
 
@@ -124,7 +123,7 @@ Generated entries retain the saved derivation at the original version, including
 
 The coordinator tracks the edited, active and saved versions. One follow-up snapshot can wait for the active write. New automatic edits replace that snapshot. Each write uses the previous verified revision and shares an I/O mutex with opening, creation and rotation. Those foreground operations block interaction. Saving leaves the workspace editable and disables rotation. A failed write drops the queue, shows Unsaved and pauses automatic writes until a manual retry or re-enabling Auto-Save.
 
-A requested lock waits for saves, stays open on failure and asks before discarding manual changes or an entry draft. Idle lock immediately removes the workspace, clears live keys and restores Gate defaults. An active automatic write and at most one final snapshot can finish behind the disabled Gate. Closing the activity or clearing the ViewModel also allows this work to finish. The coordinator wipes its copied key buffers and releases snapshot references on completion, replacement or failure. `VaultCommit` retains the cancellation boundary for manual saves and key rotation. `VaultDocuments` records the outcome of writes that finish after lock.
+A requested lock waits for saves, stays open on failure and asks before discarding manual changes or an entry draft. Idle lock immediately removes the workspace, clears live keys and restores Gate defaults. An active automatic write and at most one final snapshot can finish behind the disabled Gate. Closing the activity or clearing the ViewModel also allows this work to finish. The coordinator wipes its copied key buffers and releases snapshot references on completion, replacement or failure. `VaultCommit` retains the cancellation boundary for manual saves and key rotation. `VaultDocuments` records the outcome of writes that finish after lock in `SharedPreferences` alongside the recent-document pointer. `RevealNoteField` provides the shared scramble-reveal text/modifier animations and `DestinationEntrance` transitions across the UI.
 
 ### Desktop account lookup and editing
 

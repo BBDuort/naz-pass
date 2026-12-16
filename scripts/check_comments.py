@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_TREES = ("pc", "spec", "scripts", "android/app/src")
-IGNORED = {".venv", "build", "apps", ".gradle", ".pytest_cache", "__pycache__"}
+IGNORED = {".venv", "build", "app", "apps", ".gradle", ".pytest_cache", "__pycache__"}
 DOCSTRING_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 FIRST_LINE = 1
 

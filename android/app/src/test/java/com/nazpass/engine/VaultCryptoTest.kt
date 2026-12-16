@@ -144,7 +144,13 @@ class VaultCryptoTest {
             assertVaultError(invalidFile) { VaultCrypto.loadVault(jsonBytes(envelope + (SALT_FIELD to invalid)), key) }
         }
         assertVaultError(invalidFile) { VaultCrypto.loadVault(jsonBytes(envelope + (IV_FIELD to "${envelope[IV_FIELD]}====")), key) }
-        for ((field, size) in listOf(SALT_FIELD to 15, SALT_FIELD to 17, IV_FIELD to 11, IV_FIELD to 13, DATA_FIELD to 15)) {
+        for ((field, size) in listOf(
+            SALT_FIELD to VaultCrypto.SALT_BYTES - 1,
+            SALT_FIELD to VaultCrypto.SALT_BYTES + 1,
+            IV_FIELD to VaultCrypto.IV_BYTES - 1,
+            IV_FIELD to VaultCrypto.IV_BYTES + 1,
+            DATA_FIELD to VaultCrypto.AUTH_TAG_BYTES - 1,
+        )) {
             val changed = envelope + (field to encoder.encodeToString(ByteArray(size)))
             assertVaultError(invalidLength) { VaultCrypto.loadVault(jsonBytes(changed), key) }
         }
@@ -213,7 +219,7 @@ class VaultCryptoTest {
         val invalid = emptyVault().copy(savedKey2 = UNPAIRED_SURROGATE)
         assertVaultError(INVALID_UTF8_TEXT) { VaultCrypto.saveVault(target, key, invalid) }
         val oversizedVersion = AccountNode(
-            newId(), "Example", "", BigInteger.TEN.pow(4_300), PIN, emptyMap(), VALID_TEST_PIN,
+            newId(), "Example", "", BigInteger.TEN.pow(MAX_DECIMAL_DIGITS), PIN, emptyMap(), VALID_TEST_PIN,
         )
         val empty = emptyVault()
         val oversizedVault = empty.copy(accounts = empty.accounts.copy(children = listOf(oversizedVersion)))
@@ -242,8 +248,8 @@ class VaultCryptoTest {
     }
 
     private fun encryptIndependently(plaintext: ByteArray, password: String): ByteArray {
-        val salt = ByteArray(16) { it.toByte() }
-        val iv = ByteArray(12) { it.toByte() }
+        val salt = ByteArray(VaultCrypto.SALT_BYTES) { it.toByte() }
+        val iv = ByteArray(VaultCrypto.IV_BYTES) { it.toByte() }
         val data = cipher(Cipher.ENCRYPT_MODE, password, salt, iv).doFinal(plaintext)
         return jsonBytes(mapOf(SALT_FIELD to salt, IV_FIELD to iv, DATA_FIELD to data).mapValues {
             encoder.encodeToString(it.value)
@@ -251,10 +257,15 @@ class VaultCryptoTest {
     }
 
     private fun cipher(mode: Int, password: String, salt: ByteArray, iv: ByteArray): Cipher {
-        val spec = PBEKeySpec(password.toCharArray(), salt, 600_000, 256)
+        val spec = PBEKeySpec(
+            password.toCharArray(),
+            salt,
+            VaultCrypto.PBKDF2_ITERATIONS,
+            VaultCrypto.AES_KEY_BYTES * Byte.SIZE_BITS,
+        )
         val key = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM).generateSecret(spec).encoded
         return Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-            init(mode, SecretKeySpec(key, AES_ALGORITHM), GCMParameterSpec(128, iv))
+            init(mode, SecretKeySpec(key, AES_ALGORITHM), GCMParameterSpec(VaultCrypto.AUTH_TAG_BYTES * Byte.SIZE_BITS, iv))
         }
     }
 

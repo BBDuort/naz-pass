@@ -13,6 +13,7 @@ GLYPH_STRIDE = 17
 WAVE_WIDTH = 4
 GLYPHS = "abcdefghjkmnpqrstuvwxyz23456789"
 UTF16_UNIT_BYTES = 2
+REVEAL_EASING_EXPONENT = 3
 
 
 def revealable_graphemes(text):
@@ -28,7 +29,7 @@ def revealable_graphemes(text):
 
 def settled_count(count, elapsed):
     progress = max(0.0, min(1.0, (elapsed - SCRAMBLE_HOLD_MS) / REVEAL_SWEEP_MS))
-    return int(count * progress ** 3)
+    return int(count * progress ** REVEAL_EASING_EXPONENT)
 
 
 def substitute_glyph(index, elapsed):

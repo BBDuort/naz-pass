@@ -299,14 +299,7 @@ private fun password(config: Settings, pools: Map<String, IntArray>, alphabet: I
     return codePointString(points)
 }
 
-fun fingerprint(key2: String): String {
-    val chars = key2.toCharArray()
-    try {
-        return fingerprint(chars)
-    } finally {
-        Arrays.fill(chars, '\u0000')
-    }
-}
+fun fingerprint(key2: String): String = withChars(key2) { fingerprint(it) }
 
 fun fingerprint(key2: CharArray): String {
     if (key2.isEmpty()) return DASH.repeat(FINGERPRINT_LENGTH)
@@ -346,14 +339,7 @@ fun generateSecret(
     mode: Any?,
     config: Any? = emptyMap<String, Any>(),
     derivation: Int = LEGACY_DERIVATION,
-): String {
-    val chars = key2.toCharArray()
-    try {
-        return generateSecret(chars, label, identifier, version, mode, config, derivation)
-    } finally {
-        Arrays.fill(chars, '\u0000')
-    }
-}
+): String = withChars(key2) { generateSecret(it, label, identifier, version, mode, config, derivation) }
 
 fun generateSecret(
     key2: CharArray,

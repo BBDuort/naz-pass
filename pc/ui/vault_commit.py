@@ -4,6 +4,9 @@ from threading import Lock
 from . import engine
 
 
+WRITE_CANCELLED = "Vault write cancelled before commit."
+
+
 class CommitPhase(Enum):
     PENDING = auto()
     COMMITTING = auto()
@@ -26,12 +29,12 @@ class VaultCommit:
     def check_active(self):
         with self.guard:
             if self.phase is CommitPhase.CANCELLED:
-                raise engine.VaultError("Vault write cancelled before commit.")
+                raise engine.VaultError(WRITE_CANCELLED)
 
     def begin(self):
         with self.guard:
             if self.phase is CommitPhase.CANCELLED:
-                raise engine.VaultError("Vault write cancelled before commit.")
+                raise engine.VaultError(WRITE_CANCELLED)
             self.phase = CommitPhase.COMMITTING
 
     @property

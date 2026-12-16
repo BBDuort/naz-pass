@@ -11,9 +11,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 
-private const val OPEN_ANGLE = 180f
-private const val CLOSED_ANGLE = 0f
-
 @Composable
 internal fun Disclosure(
     title: String,
@@ -28,7 +25,7 @@ internal fun Disclosure(
         modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (expanded) Ui.expanded else Ui.collapsed }) {
         Row(Modifier.heightIn(min = touchTarget).padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Icon(Icons.Outlined.ExpandMore, null, Modifier.rotate(if (expanded) OPEN_ANGLE else CLOSED_ANGLE))
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.rotate(if (expanded) folderAngle else closedAngle))
         }
     }
     if (expanded) {

@@ -14,6 +14,9 @@ ADD_ACCOUNT = "+ Account"
 EDIT = "Edit"
 RENAME_MANUAL = "Edit the service label, then save the entry."
 RENAME_GENERATED = "Edit the service label, then generate and save the entry."
+TREE_COLUMN_COUNT = 2
+LABEL_COLUMN = 0
+ACTION_COLUMN = 1
 
 
 class AccountsTree(QGroupBox):
@@ -34,10 +37,10 @@ class AccountsTree(QGroupBox):
         layout.addLayout(create)
         self.tree.moved.connect(self.after_move)
         self.tree.warning.connect(lambda message: self.workspace.banner.notify(message, "warning"))
-        self.tree.setColumnCount(2)
+        self.tree.setColumnCount(TREE_COLUMN_COUNT)
         self.tree.header().setStretchLastSection(False)
-        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.header().setSectionResizeMode(LABEL_COLUMN, QHeaderView.ResizeMode.Stretch)
+        self.tree.header().setSectionResizeMode(ACTION_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.setAccessibleName("Account folders and entries")
         layout.addWidget(self.tree, 1)
         self.empty_state = QLabel()
@@ -64,13 +67,13 @@ class AccountsTree(QGroupBox):
                     item.setExpanded(key == "root" or key in expanded)
                 else:
                     if node["identifier"]:
-                        item.setText(0, f"{name} · {node['identifier']}")
-                    item.setToolTip(0, f"{item.text(0)} · v{node['version']}")
+                        item.setText(LABEL_COLUMN, f"{name} · {node['identifier']}")
+                    item.setToolTip(LABEL_COLUMN, f"{item.text(LABEL_COLUMN)} · v{node['version']}")
                     copy = QPushButton("Copy")
-                    copy.setAccessibleName(f"Copy password for {item.text(0)}")
+                    copy.setAccessibleName(f"Copy password for {item.text(LABEL_COLUMN)}")
                     copy.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                     copy.clicked.connect(lambda _, entry=node: self.workspace.window.copy_password(entry["password"]))
-                    self.tree.setItemWidget(item, 1, copy)
+                    self.tree.setItemWidget(item, ACTION_COLUMN, copy)
 
             add(self.tree, self.root)
             current = self.tree.items[select_id]

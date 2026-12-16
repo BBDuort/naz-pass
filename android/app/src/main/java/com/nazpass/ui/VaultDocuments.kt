@@ -21,6 +21,7 @@ internal const val TRUNCATE_WRITE_MODE = "rwt"
 internal const val WRITE_MODE = "w"
 private const val STREAM_EOF = -1
 private const val BUFFER_START = 0
+private const val ZERO_BYTE: Byte = 0
 private const val JSON_PADDING: Byte = 0x20
 private const val MIN_ENVELOPE_SIZE = 0
 
@@ -266,7 +267,7 @@ private class PendingWrite(val original: ByteArray, val replacement: ByteArray) 
     fun looksInterrupted(actual: ByteArray): Boolean =
         actual.isEmpty() || actual.indices.all { index ->
             actual[index] == replacement.getOrElse(index) { JSON_PADDING } ||
-                (index < original.size && actual[index] == original[index]) || actual[index] == BUFFER_START.toByte()
+                (index < original.size && actual[index] == original[index]) || actual[index] == ZERO_BYTE
         }
 }
 

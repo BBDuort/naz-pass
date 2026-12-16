@@ -1,6 +1,7 @@
 package com.nazpass.ui
 
 import androidx.compose.ui.graphics.Color
+import com.nazpass.engine.CUSTOM_COLORS_FIELD
 import com.nazpass.engine.DUPLICATE_JSON_FIELD
 import com.nazpass.engine.INVALID_VAULT_FILE
 import com.nazpass.engine.THEME_CARBON
@@ -39,7 +40,6 @@ internal enum class Preset(val id: String, val title: String, vararg rgb: String
     }
 }
 
-private const val CUSTOM_COLORS = "custom_colors"
 private const val HEX_RADIX = 16
 private const val OPAQUE = 0xFF000000
 private val hexColor = Regex("#[0-9a-fA-F]{6}")
@@ -57,7 +57,7 @@ internal class Palette(settings: VaultSettings?) {
 internal data class ColorInput(val colors: Map<String, String>?, val feedback: String)
 
 internal fun parseColors(json: String): ColorInput = try {
-    val colors = readSettings(mapOf(CUSTOM_COLORS to VaultJson.parse(json))).customColors
+    val colors = readSettings(mapOf(CUSTOM_COLORS_FIELD to VaultJson.parse(json))).customColors
     val ignored = colors.count { (name, value) -> name !in fields || !hexColor.matches(value) }
     ColorInput(colors, Ui.colorFeedback(ignored))
 } catch (failure: VaultError) {

@@ -55,7 +55,8 @@ class ExtraDetails(CollapsibleSection):
         self.fields.insertRow(row)
         for column, name in enumerate(("key", "value")):
             entry = PrivateLineEdit(self.copy)
-            entry.original_field = field
+            if column == 0:
+                entry.original_field = field
             entry.setText(field[name])
             entry.scramble = LineReveal(entry)
             entry.setPlaceholderText(FIELD_EXAMPLES[column])

@@ -5,18 +5,22 @@ const val THEME_CARBON = "carbon"
 const val THEME_COOL_SLATE_LIGHT = "cool_slate_light"
 const val THEME_WARM_PAPER = "warm_paper"
 val BUILTIN_THEMES = setOf(THEME_MIDNIGHT_SLATE, THEME_CARBON, THEME_COOL_SLATE_LIGHT, THEME_WARM_PAPER)
-val IDLE_LOCK_MINUTES_RANGE = 1..60
-val CLIPBOARD_CLEAR_SECONDS_RANGE = 5..300
+private const val MIN_IDLE_LOCK_MINUTES = 1
+private const val MAX_IDLE_LOCK_MINUTES = 60
+private const val MIN_CLIPBOARD_CLEAR_SECONDS = 5
+private const val MAX_CLIPBOARD_CLEAR_SECONDS = 300
+val IDLE_LOCK_MINUTES_RANGE = MIN_IDLE_LOCK_MINUTES..MAX_IDLE_LOCK_MINUTES
+val CLIPBOARD_CLEAR_SECONDS_RANGE = MIN_CLIPBOARD_CLEAR_SECONDS..MAX_CLIPBOARD_CLEAR_SECONDS
 private const val DEFAULT_AUTO_SAVE = true
 private const val DEFAULT_IDLE_LOCK_MINUTES = 5
 private const val DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
 internal const val SETTINGS_FIELD = "settings"
+internal const val CUSTOM_COLORS_FIELD = "custom_colors"
 private const val THEME = "theme"
-private const val CUSTOM_COLORS = "custom_colors"
 private const val AUTO_SAVE = "auto_save"
 private const val IDLE_LOCK_MINUTES = "idle_lock_minutes"
 private const val CLIPBOARD_CLEAR_SECONDS = "clipboard_clear_seconds"
-private val SETTINGS_FIELDS = setOf(THEME, CUSTOM_COLORS, AUTO_SAVE, IDLE_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS)
+private val SETTINGS_FIELDS = setOf(THEME, CUSTOM_COLORS_FIELD, AUTO_SAVE, IDLE_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS)
 
 data class VaultSettings(
     val theme: String = THEME_MIDNIGHT_SLATE,
@@ -29,7 +33,7 @@ data class VaultSettings(
 
 internal fun readSettings(raw: Any?): VaultSettings {
     val values = raw as? Map<*, *> ?: throw VaultError("Invalid vault settings.")
-    val colors = values.getOrDefault(CUSTOM_COLORS, emptyMap<String, String>()) as? Map<*, *>
+    val colors = values.getOrDefault(CUSTOM_COLORS_FIELD, emptyMap<String, String>()) as? Map<*, *>
         ?: throw VaultError("Invalid custom colors.")
     fun duration(key: String, default: Int, range: IntRange): Int {
         val value = values.getOrDefault(key, default)
@@ -48,6 +52,6 @@ internal fun readSettings(raw: Any?): VaultSettings {
 }
 
 internal fun VaultSettings.toJsonObject() = mapOf(
-    THEME to theme, CUSTOM_COLORS to customColors, AUTO_SAVE to autoSave,
+    THEME to theme, CUSTOM_COLORS_FIELD to customColors, AUTO_SAVE to autoSave,
     IDLE_LOCK_MINUTES to idleLockMinutes, CLIPBOARD_CLEAR_SECONDS to clipboardClearSeconds,
 ).withExtras(extras)

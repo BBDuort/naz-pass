@@ -167,7 +167,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             notice = SessionNotice(Ui.mismatch, NoticeSeverity.Warning)
             return
         }
-        run(password.toCharArray(), adoptKey = true, work = { key, active ->
+        run(password.toCharArray(), work = { key, active ->
             if (create) {
                 val data = emptyVault()
                 OpenedVault(data, documents.write(target, key, data, true, checkActive = active))
@@ -241,7 +241,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         val snapshot = vault ?: return
         val expectedRevision = saves.revision ?: return
         val writeCommit = VaultCommit(rotating = true)
-        run(replacement.toCharArray(), adoptKey = true, writeCommit = writeCommit, work = { key, active ->
+        run(replacement.toCharArray(), writeCommit = writeCommit, work = { key, active ->
             documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = writeCommit::begin, checkActive = active)
         }) { committed ->
             saves.rotated(committed)
@@ -283,7 +283,6 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun <T> run(
         key: CharArray,
-        adoptKey: Boolean = false,
         writeCommit: VaultCommit? = null,
         work: (CharArray, () -> Unit) -> T,
         done: (T) -> Unit,
@@ -306,7 +305,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     work(key, active)
                 }
                 active()
-                if (adoptKey) nextMaster = key.copyOf()
+                nextMaster = key.copyOf()
                 Result.success(value)
             } catch (failure: Exception) {
                 Result.failure(failure)

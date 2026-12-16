@@ -16,6 +16,16 @@ internal const val SHA_256 = "SHA-256"
 internal const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
 internal const val INVALID_UTF8_TEXT = "Invalid UTF-8 text in vault."
 internal const val INVALID_TEXT_FIELD = "Invalid text field in vault."
+private const val ERASED_CHAR = '\u0000'
+
+internal inline fun <T> withChars(text: String, action: (CharArray) -> T): T {
+    val chars = text.toCharArray()
+    try {
+        return action(chars)
+    } finally {
+        Arrays.fill(chars, ERASED_CHAR)
+    }
+}
 
 internal fun utf8(text: CharSequence): ByteArray {
     val encoder = UTF_8.newEncoder()

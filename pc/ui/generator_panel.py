@@ -5,12 +5,13 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .recipe_presentation import BUILTINS, MODE_NAMES, describe_recipe, preset_options
+from .recipe_presentation import BUILTINS, CUSTOM_PRESET_INDEX, MODE_NAMES, describe_recipe, preset_options
 from .theme import TOKENS
 from .transitions import FadeStack
 from .widgets import CollapsibleSection, StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
 
 
+USER_PRESET_START = CUSTOM_PRESET_INDEX + 1 + len(BUILTINS)
 PRESET_MIN_CONTENTS_LENGTH = 9
 POOL_PAIRS_PER_ROW = 2
 POOL_PAIR_COLUMNS = 2
@@ -248,7 +249,7 @@ class GeneratorPanel(QWidget):
         self.presets_changed.emit()
 
     def delete_preset(self):
-        index = self.preset.currentIndex() - len(BUILTINS) - 1
+        index = self.preset.currentIndex() - USER_PRESET_START
         if index >= 0 and confirm(self, "Delete preset?", f"Delete {self.preset.currentText()}?"):
             del self.presets[index]
             self.fill_presets()

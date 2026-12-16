@@ -35,6 +35,7 @@ internal val dragScrollStep = 6.dp
 internal const val DRAG_TINT = 0.22f
 internal const val createMenuAngle = 45f
 internal const val folderAngle = 180f
+internal const val closedAngle = 0f
 private val vaultShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),

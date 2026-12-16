@@ -125,7 +125,7 @@ private fun Branch(
 
 @Composable
 private fun FolderChevron(folder: FolderNode, expanded: Boolean, toggle: () -> Unit) {
-    val angle by animateFloatAsState(if (expanded) folderAngle else 0f, label = "folderChevron")
+    val angle by animateFloatAsState(if (expanded) folderAngle else closedAngle, label = "folderChevron")
     IconButton(toggle) {
         Icon(Icons.Outlined.ExpandMore, Ui.folderDisclosure(folder.name, expanded), Modifier.rotate(angle))
     }
@@ -141,7 +141,7 @@ private fun ItemCount(folder: FolderNode) {
 private fun CreateMenu(notes: Boolean, create: (Boolean) -> Unit) {
     val touch = LocalTouch.current
     var expanded by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(if (expanded) createMenuAngle else 0f, label = "createMenu")
+    val angle by animateFloatAsState(if (expanded) createMenuAngle else closedAngle, label = "createMenu")
     Box {
         FilledIconButton({ if (touch()) expanded = !expanded }) {
             Icon(Icons.Outlined.Add, Ui.addItem, Modifier.rotate(angle))

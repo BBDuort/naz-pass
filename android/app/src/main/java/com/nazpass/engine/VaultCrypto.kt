@@ -46,34 +46,28 @@ object VaultCrypto {
     private val firstBlockIndex = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(FIRST_PBKDF2_BLOCK).array()
     private val random = SecureRandom()
 
-    fun loadVault(envelope: ByteArray, key: String): VaultData = withPassword(key) { loadVault(envelope, it) }
+    fun loadVault(envelope: ByteArray, key: String): VaultData = withChars(key) { loadVault(envelope, it) }
     fun loadVault(envelope: ByteArray, key: CharArray): VaultData = decrypt(envelope, textKey(key, INVALID_VAULT_FILE))
     fun loadVault(envelope: ByteArray, key: ByteArray): VaultData = decrypt(envelope, rawKey(key))
 
-    fun loadVault(source: InputStream, key: String): VaultData = withPassword(key) { loadVault(source, it) }
+    fun loadVault(source: InputStream, key: String): VaultData = withChars(key) { loadVault(source, it) }
     fun loadVault(source: InputStream, key: CharArray): VaultData = loadVault(read(source), key)
-    fun loadVault(source: InputStream, key: ByteArray): VaultData = loadVault(read(source), key)
 
-    fun loadVault(file: File, key: String): VaultData = withPassword(key) { loadVault(file, it) }
+    fun loadVault(file: File, key: String): VaultData = withChars(key) { loadVault(file, it) }
     fun loadVault(file: File, key: CharArray): VaultData = loadVault(read(file), key)
-    fun loadVault(file: File, key: ByteArray): VaultData = loadVault(read(file), key)
 
-    fun saveVault(key: String, vault: VaultData): ByteArray = withPassword(key) { saveVault(it, vault) }
+    fun saveVault(key: String, vault: VaultData): ByteArray = withChars(key) { saveVault(it, vault) }
     fun saveVault(key: CharArray, vault: VaultData): ByteArray = encrypt(vault, textKey(key, VAULT_SAVE_ERROR))
     fun saveVault(key: ByteArray, vault: VaultData): ByteArray = encrypt(vault, rawKey(key))
 
     fun saveVault(destination: OutputStream, key: String, vault: VaultData) =
-        withPassword(key) { saveVault(destination, it, vault) }
+        withChars(key) { saveVault(destination, it, vault) }
 
     fun saveVault(destination: OutputStream, key: CharArray, vault: VaultData) =
         write(destination, saveVault(key, vault))
 
-    fun saveVault(destination: OutputStream, key: ByteArray, vault: VaultData) =
-        write(destination, saveVault(key, vault))
-
-    fun saveVault(file: File, key: String, vault: VaultData) = withPassword(key) { saveVault(file, it, vault) }
+    fun saveVault(file: File, key: String, vault: VaultData) = withChars(key) { saveVault(file, it, vault) }
     fun saveVault(file: File, key: CharArray, vault: VaultData) = writeAtomically(file, saveVault(key, vault))
-    fun saveVault(file: File, key: ByteArray, vault: VaultData) = writeAtomically(file, saveVault(key, vault))
 
     private fun decrypt(envelope: ByteArray, deriveKey: (ByteArray) -> ByteArray): VaultData {
         val fields = VaultJson.parse(envelope)
@@ -164,15 +158,6 @@ object VaultCrypto {
         } finally {
             Arrays.fill(current, 0)
             if (!derived) Arrays.fill(result, 0)
-        }
-    }
-
-    private inline fun <T> withPassword(password: String, action: (CharArray) -> T): T {
-        val chars = password.toCharArray()
-        try {
-            return action(chars)
-        } finally {
-            Arrays.fill(chars, '\u0000')
         }
     }
 

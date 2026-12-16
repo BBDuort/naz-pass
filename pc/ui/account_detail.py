@@ -16,6 +16,13 @@ from .widgets import FIELD_HEADERS, AccountNoteEdit, CollapsibleSection, SecretF
 RECIPE_PILL_COLUMNS = 3
 RECIPE_PILL_COUNT = 6
 RECIPE_TITLE = "Recipe & Details"
+FORM_LABEL_COLUMN = 0
+FORM_VALUE_COLUMN = 1
+FORM_ACTION_COLUMN = 2
+FIELD_KEY_COLUMN = 0
+FIELD_VALUE_COLUMN = 1
+FIELD_COPY_COLUMN = 2
+FIELD_COLUMN_COUNT = len(FIELD_HEADERS) + 1
 
 
 class CompactLabel(QLabel):
@@ -45,7 +52,7 @@ class CompactLabel(QLabel):
 
 class ReadOnlyFields(QTableWidget):
     def __init__(self, copy):
-        super().__init__(0, 3)
+        super().__init__(0, FIELD_COLUMN_COUNT)
         self.copy = copy
         self.setAlternatingRowColors(True)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -85,19 +92,19 @@ class AccountDetailCard(QFrame):
         self.login = CompactLabel(reveal=True)
         self.password = SecretField(readonly=True, copy=copy)
         self.login_label = QLabel("Primary login")
-        form.addWidget(self.login_label, 0, 0)
-        form.addWidget(self.login, 0, 1)
+        form.addWidget(self.login_label, 0, FORM_LABEL_COLUMN)
+        form.addWidget(self.login, 0, FORM_VALUE_COLUMN)
         self.copy_login = QPushButton("Copy")
         self.copy_login.setAccessibleName("Copy primary login")
         self.copy_login.clicked.connect(lambda: copy(self.login.value))
-        form.addWidget(self.copy_login, 0, 2)
-        form.addWidget(QLabel("Stored password"), 1, 0)
-        form.addWidget(self.password, 1, 1)
+        form.addWidget(self.copy_login, 0, FORM_ACTION_COLUMN)
+        form.addWidget(QLabel("Stored password"), 1, FORM_LABEL_COLUMN)
+        form.addWidget(self.password, 1, FORM_VALUE_COLUMN)
         button = QPushButton("Copy")
         button.setAccessibleName("Copy stored password")
         button.clicked.connect(lambda: copy(self.password.entry.text()))
-        form.addWidget(button, 1, 2)
-        form.setColumnStretch(1, 1)
+        form.addWidget(button, 1, FORM_ACTION_COLUMN)
+        form.setColumnStretch(FORM_VALUE_COLUMN, 1)
         layout.addLayout(form)
         self.recipe = CollapsibleSection(RECIPE_TITLE)
         recipe = QGridLayout()
@@ -133,7 +140,7 @@ class AccountDetailCard(QFrame):
         self.fields.verticalHeader().hide()
         header = self.fields.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(FIELD_COPY_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.fields, 1)
         layout.addWidget(self.recipe)
         self.spacer = QWidget()
@@ -146,7 +153,7 @@ class AccountDetailCard(QFrame):
         add_button(actions, "Delete", delete).setProperty("danger", True)
         card.addLayout(actions)
 
-    def show_recipe(self, minimum, maximum):
+    def show_recipe(self, _minimum, maximum):
         if self.recipe.toggle.isChecked():
             self.scroll.verticalScrollBar().setValue(maximum)
 
@@ -182,12 +189,12 @@ class AccountDetailCard(QFrame):
         self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().minimum())
         for i, field in enumerate(account["custom_fields"]):
             self.fields.insertRow(i)
-            self.fields.setItem(i, 0, QTableWidgetItem(field["key"]))
-            self.fields.setItem(i, 1, QTableWidgetItem(field["value"]))
+            self.fields.setItem(i, FIELD_KEY_COLUMN, QTableWidgetItem(field["key"]))
+            self.fields.setItem(i, FIELD_VALUE_COLUMN, QTableWidgetItem(field["value"]))
             button = QPushButton("Copy")
             button.setAccessibleName(f"Copy {field['key'] or 'custom field'}")
-            button.clicked.connect(lambda _, row=i: self.copy(self.fields.item(row, 1).text()))
-            self.fields.setCellWidget(i, 2, button)
+            button.clicked.connect(lambda _, row=i: self.copy(self.fields.item(row, FIELD_VALUE_COLUMN).text()))
+            self.fields.setCellWidget(i, FIELD_COPY_COLUMN, button)
 
     def start_reveal(self):
         delay = remaining_page_fade(self)
