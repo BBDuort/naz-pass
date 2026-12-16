@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.nazpass.engine.Key2Profile
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
 import kotlinx.coroutines.CoroutineScope
@@ -46,8 +45,6 @@ internal class VaultSaves(
     private val debounce = Runnable { flushNote() }
     private var version by mutableLongStateOf(INITIAL_VERSION)
     private var savedVersion by mutableLongStateOf(INITIAL_VERSION)
-    private var lastVaultEdit = INITIAL_VERSION
-    private var savedProfiles = emptyList<Key2Profile>()
     private var active by mutableStateOf<Snapshot?>(null)
     private var queued: Snapshot? = null
     private var worker: Job? = null
@@ -62,16 +59,11 @@ internal class VaultSaves(
 
     fun opened(opened: OpenedVault) {
         revision = opened.revision
-        savedProfiles = opened.data.key2Profiles
-        if (opened.recovered) {
-            version++
-            lastVaultEdit = version
-        }
+        if (opened.recovered) version++
     }
 
-    fun rotated(data: VaultData, committed: ByteArray) {
+    fun rotated(committed: ByteArray) {
         revision = committed
-        savedProfiles = data.key2Profiles
         savedVersion = version
         paused = false
     }
@@ -86,16 +78,12 @@ internal class VaultSaves(
         if (enabled && !paused) handler.postDelayed(debounce, NOTEPAD_DEBOUNCE_MS)
     }
 
-    fun changed(data: VaultData, reenabled: Boolean, keyOnly: Boolean = false) {
+    fun changed(data: VaultData, reenabled: Boolean) {
         version++
-        if (!keyOnly) lastVaultEdit = version
         if (reenabled) paused = false
         if (!data.settings.autoSave) {
             deferNote(false)
             if (queued?.manual == false) replaceQueue(null)
-        }
-        if (keyOnly && !saving && lastVaultEdit <= savedVersion && data.key2Profiles == savedProfiles) {
-            savedVersion = version
         }
     }
 
@@ -138,7 +126,6 @@ internal class VaultSaves(
                 if (failure == null) {
                     revision = result.getOrThrow()
                     savedVersion = write.version
-                    if (!detached) savedProfiles = checkNotNull(write.data).key2Profiles
                     val next = queued
                     queued = null
                     if (next != null) {
@@ -183,7 +170,6 @@ internal class VaultSaves(
         }
         detached = true
         timeoutMinutes = minutes
-        savedProfiles = emptyList()
         return SessionNotice(write.commit.finishing(minutes), NoticeSeverity.Info)
     }
 
@@ -191,10 +177,8 @@ internal class VaultSaves(
         detached = false
         timeoutMinutes = null
         revision = null
-        savedProfiles = emptyList()
         savedVersion = INITIAL_VERSION
         version = INITIAL_VERSION
-        lastVaultEdit = INITIAL_VERSION
         paused = false
     }
 }

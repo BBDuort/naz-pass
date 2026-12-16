@@ -48,7 +48,35 @@ internal enum class WorkspaceTab(val label: String) {
 internal class WorkspaceState {
     val accounts = Browser()
     val notes = Browser()
-    var tab by mutableStateOf(WorkspaceTab.Accounts)
-    var entry by mutableStateOf<EntryDraft?>(null)
+    private var activeTab by mutableStateOf(WorkspaceTab.Accounts)
+    private var activeEntry by mutableStateOf<EntryDraft?>(null)
+    var tab: WorkspaceTab
+        get() = activeTab
+        set(value) {
+            if (activeTab != value) {
+                activeEntry?.cancelGeneration()
+                editProfile(null)
+            }
+            activeTab = value
+        }
+    var entry: EntryDraft?
+        get() = activeEntry
+        set(value) {
+            if (activeEntry !== value) activeEntry?.clear()
+            activeEntry = value
+        }
     var noteDraft by mutableStateOf<NoteDraft?>(null)
+    var profileEditor by mutableStateOf<ProfileEditor?>(null)
+        private set
+
+    fun editProfile(editor: ProfileEditor?) {
+        profileEditor?.clear()
+        profileEditor = editor
+    }
+
+    fun clear() {
+        entry = null
+        editProfile(null)
+        noteDraft = null
+    }
 }

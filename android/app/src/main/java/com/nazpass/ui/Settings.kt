@@ -11,13 +11,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import com.nazpass.engine.CLIPBOARD_CLEAR_SECONDS_RANGE
 import com.nazpass.engine.IDLE_LOCK_MINUTES_RANGE
+import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultJson
 import com.nazpass.engine.VaultSettings
 
 private const val COLOR_EDITOR_ROWS = 3
 
 @Composable
-internal fun Settings(session: VaultSession, settings: VaultSettings, rotate: () -> Unit) {
+internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit) {
+    val settings = data.settings
     fun update(change: VaultSettings.() -> VaultSettings) {
         session.edit { it.copy(settings = it.settings.change()) }
     }
@@ -40,6 +42,8 @@ internal fun Settings(session: VaultSession, settings: VaultSettings, rotate: ()
             TimerField(Ui.clipboard, settings.clipboardClearSeconds, CLIPBOARD_CLEAR_SECONDS_RANGE) {
                 update { copy(clipboardClearSeconds = it) }
             }
+            HorizontalDivider()
+            Key2Profiles(session, data)
             HorizontalDivider()
             Heading(Ui.security)
             Action(Ui.rotate, session.canRotate, rotate)

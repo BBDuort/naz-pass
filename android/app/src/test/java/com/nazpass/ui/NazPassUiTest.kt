@@ -1,30 +1,23 @@
 package com.nazpass.ui
 
-import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipDescription
-import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
 import android.view.WindowManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
-import com.nazpass.MainActivity
 import com.nazpass.engine.*
 import org.junit.Assert.*
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,87 +32,7 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class NazPassUiTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
-    private lateinit var provider: TestDocumentProvider
-    private val file: File get() = provider.file
-    private lateinit var session: VaultSession
-
-    @Before fun setup() {
-        provider = TestDocumentProvider.install(ui.activity)
-        session = ViewModelProvider(ui.activity)[VaultSession::class.java]
-    }
-
-    private fun click(label: String) {
-        val matches = ui.onAllNodes(hasText(label) and hasClickAction())
-        if (matches.fetchSemanticsNodes().isEmpty()) {
-            val menu = when (label) {
-                Ui.newFolder, Ui.newEntry, Ui.newNote -> Ui.addItem
-                Ui.rename, Ui.delete, Ui.edit, Ui.move -> Ui.itemActions
-                else -> null
-            }
-            if (menu != null) ui.onAllNodesWithContentDescription(menu).onLast().performClick()
-        }
-        val button = matches.onLast()
-        button.performSemanticsAction(SemanticsActions.OnClick)
-    }
-
-    private fun type(label: String, value: String) {
-        ui.onNode(hasSetTextAction() and hasContentDescription(label)).performTextReplacement(value)
-    }
-
-    private fun button(label: String) = ui.onAllNodes(hasText(label) and hasClickAction()).onLast()
-
-    @OptIn(ExperimentalTestApi::class)
-    private fun shortcut(key: Key) {
-        ui.onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(key) } }
-    }
-
-    private fun finishWork() {
-        ui.waitUntil(WAIT_MS) {
-            shadowOf(Looper.getMainLooper()).idle()
-            !session.busy && !session.saving
-        }
-        ui.waitForIdle()
-    }
-
-    private fun pick(create: Boolean) {
-        click(if (create) Ui.create else Ui.open)
-        ui.runOnIdle {
-            val shadow = shadowOf(ui.activity)
-            val request = shadow.nextStartedActivityForResult
-            assertEquals(if (create) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
-            shadow.receiveResult(request.intent, Activity.RESULT_OK, Intent().setData(TestDocumentProvider.uri))
-        }
-        ui.onNodeWithText(file.name).assertExists()
-    }
-
-    private fun manualVault() = emptyVault().copy(settings = VaultSettings(autoSave = false))
-
-    private fun open(data: VaultData = emptyVault()) {
-        file.outputStream().use { VaultCrypto.saveVault(it, MASTER.toCharArray(), data) }
-        pick(false)
-        unlock(MASTER)
-        button(Ui.lock).assertExists()
-    }
-
-    private fun unlock(key: String) {
-        type(Ui.master, key)
-        click(Ui.unlock)
-        finishWork()
-    }
-
-    private fun name(action: String, value: String) {
-        click(action)
-        type(Ui.name, value)
-        click(action)
-    }
-
-    private fun advance(millis: Long) {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
-        ui.waitForIdle()
-    }
-
+class NazPassUiTest : VaultUiFixture() {
     @Test fun createUnlockAndRotateThroughDocumentPicker() {
         assertTrue(ui.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         pick(true)
@@ -533,21 +446,23 @@ class NazPassUiTest {
         type(Ui.label, MAIL)
         type(Ui.login, LOGIN)
         click(Ui.addLogin)
+        click(Ui.extraDetails)
         type(Ui.accountNote, RECOVERY_INFO)
         click(Ui.addField)
         type(Ui.fieldName, "Office")
         type(Ui.fieldValue, OFFICE_VALUE)
-        button(Ui.saveEntry).assertIsNotEnabled()
-        click(Ui.rules)
+        button(Ui.generateAndSave).assertIsNotEnabled()
+        click(Ui.temporaryKey)
+        click(Ui.customKey)
         type(Ui.key2, GENERATOR_KEY)
-        click(Ui.remember)
+
         assertEquals(STANDARD_PASSWORD_LENGTH, session.navigation.entry!!.recipe.config[LENGTH_KEY])
-        modes.keys.forEach { mode ->
+        DEFAULTS.keys.forEach { mode ->
             val draft = session.navigation.entry!!
             if (draft.recipe.mode != mode) {
                 click(modes.getValue(draft.recipe.mode))
                 click(modes.getValue(mode))
-                button(Ui.saveEntry).assertIsNotEnabled()
+                button(Ui.generateAndSave).assertIsEnabled()
             }
             click(Ui.generate)
             finishWork()
@@ -558,14 +473,14 @@ class NazPassUiTest {
         }
         click(builtins.single { it.mode == PIN }.name)
         click(maxEntropyPresetName)
-        click(Ui.settings)
+        click(Ui.advancedRules)
         type(settingLabels.getValue(LENGTH_KEY), CUSTOM_PASSWORD_LENGTH.toString())
         name(Ui.savePreset, WORK_PRESET)
         assertEquals(WORK_PRESET, session.vault!!.presets.single().name)
         click(Ui.generate)
         finishWork()
         type(Ui.key2, NEW_GENERATOR_KEY)
-        button(Ui.saveEntry).assertIsNotEnabled()
+        button(Ui.generateAndSave).assertIsEnabled()
         click(Ui.generate)
         finishWork()
         click(Ui.saveEntry)
@@ -573,8 +488,8 @@ class NazPassUiTest {
         ui.onNodeWithText(OFFICE_VALUE).assertExists()
         click(Ui.edit)
         type(Ui.label, WORK_MAIL)
-        button(Ui.saveEntry).assertIsNotEnabled()
-        click(Ui.rules)
+        button(Ui.generateAndSave).assertIsEnabled()
+        click(Ui.advancedRules)
         click(Ui.deletePreset)
         click(Ui.delete)
         click(Ui.generate)
@@ -586,7 +501,8 @@ class NazPassUiTest {
         val stored = VaultCrypto.loadVault(file, MASTER.toCharArray())
         assertEquals(WORK_MAIL, stored.accounts.children.filterIsInstance<AccountNode>().single().label)
         assertTrue(stored.presets.isEmpty())
-        assertEquals(NEW_GENERATOR_KEY, stored.savedKey2)
+        assertEquals(NEW_GENERATOR_KEY, stored.accounts.children.filterIsInstance<AccountNode>().single().customKey2)
+        assertTrue(stored.key2Profiles.isEmpty())
         click(Ui.delete)
         click(Ui.delete)
         click(WORK_FOLDER)
@@ -599,9 +515,8 @@ class NazPassUiTest {
     @Test fun invalidNumericSettingsBlockGenerationUntilCorrectedOrResetByAPreset() {
         open()
         click(Ui.newEntry)
-        click(Ui.rules)
         type(Ui.key2, GENERATOR_KEY)
-        click(Ui.settings)
+        click(Ui.advancedRules)
         val label = settingLabels.getValue(LENGTH_KEY)
         val field = ui.onNode(hasSetTextAction() and hasContentDescription(label))
         val error = ui.onNodeWithText("Enter a valid integer for $label.")
@@ -611,11 +526,10 @@ class NazPassUiTest {
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         error.assertExists()
         button(Ui.generate).assertIsNotEnabled()
-        click(Ui.details)
-        click(Ui.rules)
+        click(Ui.advancedRules)
         error.assertExists()
         button(Ui.generate).assertIsNotEnabled()
-        click(Ui.settings)
+        click(Ui.advancedRules)
         type(label, INTEGER_OVERFLOW)
         field.assertTextContains(INTEGER_OVERFLOW)
         error.assertExists()
@@ -634,21 +548,20 @@ class NazPassUiTest {
     @Test fun disablingPoolsClearsInvalidMinimumsAndInactiveModesCanBeSaved() {
         open()
         click(Ui.newEntry)
-        click(Ui.rules)
         type(Ui.key2, GENERATOR_KEY)
-        click(Ui.settings)
-        click(Ui.symbolsAndExclusions)
+        click(Ui.advancedRules)
+
         ui.onNodeWithContentDescription(settingLabels.getValue(CUSTOM_SYMBOLS_KEY)).assertExists()
         val minimum = minimumKey(UPPER_KEY)
         val label = settingLabels.getValue(minimum)
         val field = ui.onNodeWithContentDescription(label)
-        field.assertDoesNotExist()
-        click(Ui.lengthAndPools)
+        field.assertExists()
+
         type(label, "")
         button(Ui.generate).assertIsNotEnabled()
         click(Ui.notes)
         click(Ui.accounts)
-        click(Ui.settings)
+
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         val upper = settingLabels.getValue(UPPER_KEY)
         click(upper)
@@ -708,6 +621,9 @@ class NazPassUiTest {
             }
             val entropy = "≈ %.1f bits".format(estimateEntropy(mode, config).bits)
             click(account.label)
+            ui.onNodeWithText(Ui.versionBadge(account.version)).assertDoesNotExist()
+            click(Ui.recipeDetails)
+            ui.onNodeWithText(Ui.sourceDetail(Ui.unsavedKey)).assertExists()
             listOf("v${account.version}", modes.getValue(mode), preset, length, pools, entropy).forEach { pill ->
                 ui.onNodeWithText(pill).assertExists()
             }
@@ -723,6 +639,7 @@ class NazPassUiTest {
 
         click(EXAMPLE_ENTRY)
 
+        click(Ui.recipeDetails)
         ui.onNodeWithText("Entropy unavailable").assertExists()
         ui.onNodeWithContentDescription(Ui.show).performClick()
         ui.onNode(hasContentDescription(Ui.storedPassword)).assertTextContains(PIN_SECRET)
@@ -753,11 +670,10 @@ class NazPassUiTest {
         open()
         click(Ui.newEntry)
         type(Ui.label, EXAMPLE_ENTRY)
-        click(Ui.rules)
         type(Ui.key2, GENERATOR_KEY)
         click(modes.getValue(PASSWORD))
         click(modes.getValue(PATTERN))
-        click(Ui.settings)
+        click(Ui.advancedRules)
         type(settingLabels.getValue(PATTERN_KEY), "---")
         button(Ui.generate).assertIsNotEnabled()
         button(Ui.savePreset).assertIsNotEnabled()
@@ -786,6 +702,7 @@ class NazPassUiTest {
         assertTrue(Regex("[A-Z]{2}-[0-9]{2}/#").matches(password))
         click(Ui.saveEntry)
         click(Ui.edit)
+        click(Ui.extraDetails)
         type(Ui.accountNote, METADATA_NOTE)
         button(Ui.saveEntry).assertIsEnabled()
         click(Ui.saveEntry)
@@ -886,31 +803,12 @@ class NazPassUiTest {
         assertEquals(empty.notes.id, browser.folder)
     }
 
-    @Test fun rememberedGeneratorKeyIsDirtyOnlyWhileItDiffersFromTheSavedValue() {
-        open(manualVault().copy(savedKey2 = GENERATOR_KEY))
-        ui.runOnIdle { session.changeGeneratorKey(NEW_GENERATOR_KEY) }
-        ui.onNodeWithText(Ui.unsaved).assertExists()
-        ui.runOnIdle { session.changeGeneratorKey(GENERATOR_KEY) }
-        ui.onNodeWithText(Ui.saved).assertExists()
-
-        ui.runOnIdle {
-            session.edit { it.copy(identifiers = listOf(LOGIN)) }
-            session.rememberGeneratorKey(false)
-            session.rememberGeneratorKey(true)
-            assertTrue(session.dirty)
-        }
-        click(Ui.save)
-        finishWork()
-        ui.onNodeWithText(Ui.saved).assertExists()
-    }
-
     @Test fun previewSelectionCopyRejectsTheSameStaleRecipeAsTheCopyButton() {
         val account = AccountNode(newId(), MAIL, LOGIN, versionRange.first, PIN, emptyMap(), PIN_SECRET)
         val empty = emptyVault()
         open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
         click(MAIL)
         click(Ui.edit)
-        click(Ui.rules)
         val preview = ui.onNodeWithContentDescription(Ui.password)
         fun copySelection() {
             ui.onNode(
@@ -928,11 +826,9 @@ class NazPassUiTest {
         assertEquals(PIN_SECRET, clipboard.primaryClip?.getItemAt(PRIMARY_CLIP_ITEM_INDEX)?.text)
         click(Ui.clear)
 
-        click(Ui.details)
         type(Ui.label, WORK_MAIL)
-        click(Ui.rules)
         button(Ui.copy).assertIsNotEnabled()
-        copySelection()
+        assertEquals("", session.navigation.entry!!.password)
         assertFalse(clipboard.hasPrimaryClip())
     }
 
@@ -950,8 +846,7 @@ class NazPassUiTest {
         assertNull(session.vault)
         unlock(MASTER)
         click(Ui.newEntry)
-        click(Ui.rules)
-        click(Ui.settings)
+        click(Ui.advancedRules)
         type(settingLabels.getValue(LENGTH_KEY), "")
         assertFalse(session.dirty)
         ui.onNodeWithText(Ui.draft).assertExists()
@@ -1114,18 +1009,19 @@ class NazPassUiTest {
         assertEquals(moved.id, session.navigation.accounts.selected)
     }
 
-    @Test fun invalidVersionShowsTheAllowedRangeOnDetails() {
+    @Test fun invalidVersionShowsTheAllowedRangeInEditor() {
         val account = AccountNode(newId(), MAIL, LOGIN, versionRange.first, PIN, emptyMap(), PIN_SECRET)
         val empty = emptyVault()
         open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
         click(MAIL)
         click(Ui.edit)
+        click(Ui.advancedRules)
         val error = ui.onNodeWithText(Ui.numericRange(Ui.version, versionRange))
         val save = ui.onNodeWithText(Ui.saveEntry)
         save.assertIsEnabled()
 
         type(Ui.version, versionRange.last.inc().toString())
-        error.assertIsDisplayed()
+        error.assertExists()
         save.assertIsNotEnabled()
 
         type(Ui.version, versionRange.first.toString())
@@ -1165,7 +1061,6 @@ class NazPassUiTest {
     @Test fun inactivityResetsOnInteractionAndInvalidatesRunningGenerator() {
         open()
         click(Ui.newEntry)
-        click(Ui.rules)
         type(Ui.key2, GENERATOR_KEY)
         advance(IDLE_TIMEOUT - SECOND)
         ui.runOnIdle { ui.activity.onUserInteraction() }
@@ -1173,15 +1068,15 @@ class NazPassUiTest {
         button(Ui.generate).assertExists()
         val draft = session.navigation.entry!!
         ui.runOnIdle {
-            session.generate(draft.recipe, draft.generationDerivation) { draft.generated(it, draft.generationDerivation) }
-            assertTrue(session.busy)
+            session.generate(draft, draft.keys.resolved.toCharArray())
+            assertTrue(draft.generating)
             org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(IDLE_TIMEOUT))
             session.checkDeadline()
         }
         ui.onNodeWithText(Ui.timedOut).assertExists()
         assertNull(session.vault)
         assertNull(session.navigation.entry)
-        assertEquals("", session.generatorText())
+        assertEquals("", draft.keys.resolved)
         unlock(MASTER)
         assertEquals("", draft.password)
     }
@@ -1249,9 +1144,7 @@ class NazPassUiTest {
         private const val EXAMPLE_ENTRY = "Example"
         private const val METADATA_NOTE = "Metadata only"
         private const val OTHER_CLIP_OWNER = "another app"
-        private const val WAIT_MS = 45_000L
         private const val SINGLE_ITEM = 1
-        private const val MASTER = "test vault key"
         private const val REPLACEMENT = "rotated key"
         private const val GENERATOR_KEY = "test generator key"
         private const val MAIL = "Mail"

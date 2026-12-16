@@ -42,7 +42,6 @@ import com.nazpass.engine.FolderNode
 import com.nazpass.engine.LeafNode
 import com.nazpass.engine.MAX_TREE_DEPTH
 import com.nazpass.engine.NoteNode
-import com.nazpass.engine.PresetItem
 import com.nazpass.engine.ROOT_FOLDER_ID
 import com.nazpass.engine.TreeNode
 import com.nazpass.engine.VaultData
@@ -78,10 +77,11 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
                 browser.transition(browser.folder)
                 focusSearch = true
             }
-            AccountShortcut.NewEntry -> nav.entry = EntryDraft(null, browser.folder)
+            AccountShortcut.NewEntry -> nav.entry = EntryDraft(null, browser.folder, data.key2Profiles)
         }
     }
     fun requestAccountShortcut(shortcut: AccountShortcut) {
+        nav.entry?.cancelGeneration()
         if (nav.entry?.changed == true) pendingShortcut = shortcut else openAccounts(shortcut)
     }
     LaunchedEffect(Unit) { workspaceFocus.requestFocus() }
@@ -120,7 +120,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
         key(nav.tab) {
             if (nav.tab == WorkspaceTab.Settings) {
                 BackHandler { if (touch()) nav.tab = WorkspaceTab.Accounts }
-                Settings(session, data.settings) { rotating = true }
+                Settings(session, data) { rotating = true }
             } else Explorer(session, data, nav, searchFocus, requestLock)
         }
     }
@@ -169,6 +169,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     }
     fun backFromItem() = navigate(browser.returnFolder ?: browser.folder)
     fun back() {
+        draft?.cancelGeneration()
         when {
             draft?.changed == true -> discard = true
             draft != null -> nav.entry = null
@@ -181,7 +182,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
     BackHandler { if (touch()) back() }
     if (draft != null) key(draft) {
         Editor(session, data, draft, ::back) {
-            if (nav.entry !== draft || !draft.canSave) return@Editor
+            if (nav.tab != WorkspaceTab.Accounts || nav.entry !== draft || !draft.canSave) return@Editor
             val entry = draft.entry()
             if (update { if (draft.original == null) it.put(draft.parent, entry) else it.replace(entry) }) {
                 browser.transition(draft.parent, entry.id)
@@ -203,7 +204,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                             }
                             CreateMenu(notes, here.parents.size < MAX_TREE_DEPTH, {
                                 if (session.commitNote()) {
-                                    if (notes) op = Operation.Create(folder = false) else nav.entry = EntryDraft(null, folder.id)
+                                    if (notes) op = Operation.Create(folder = false) else nav.entry = EntryDraft(null, folder.id, data.key2Profiles)
                                 }
                             }, { if (session.commitNote()) op = Operation.Create(folder = true) })
                         }
@@ -246,7 +247,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
                             ActionHeading(item.title) { menuId = item.id }
                             when (item) {
                                 is NoteNode -> NoteEditor(session, item)
-                                is AccountNode -> AccountDetail(item, data.presets, session::copy)
+                                is AccountNode -> AccountDetail(item, data, session::copy)
                             }
                         }
                     }
@@ -259,7 +260,7 @@ private fun Explorer(session: VaultSession, data: VaultData, nav: WorkspaceState
         when (val node = menuItem.node) {
             is AccountNode -> ItemAction(Ui.edit, Icons.Outlined.Edit) {
                 menuId = null
-                nav.entry = EntryDraft(node, menuItem.parents.last().id)
+                nav.entry = EntryDraft(node, menuItem.parents.last().id, data.key2Profiles)
             }
             is FolderNode, is NoteNode -> ItemAction(Ui.rename, Icons.Outlined.Edit) {
                 menuId = null
@@ -476,38 +477,5 @@ private fun TreeRow(node: LeafNode, selected: Boolean, path: String?, copy: (Str
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (node is AccountNode) IconButton({ if (touch()) copy(node.password) }) { Icon(Icons.Outlined.ContentCopy, Ui.copy) }
-    }
-}
-
-@Composable
-private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (String) -> Unit) {
-    val recipe = remember(item) { item.toRecipe() }
-    val presentation = remember(recipe.mode, recipe.config, presets) {
-        describeRecipe(recipe.mode, recipe.config, builtins + presets)
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Pill(Ui.versionBadge(recipe.version))
-        Pill(modes.getOrDefault(recipe.mode, "Manual"))
-        listOf(presentation.preset?.name ?: Ui.custom, presentation.length, presentation.pools, presentation.detailEntropy)
-            .forEach { Pill(it, accent = false) }
-    }
-    if (presentation.summary.isNotEmpty()) Text(presentation.summary, style = MaterialTheme.typography.bodySmall)
-    if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
-    Field(Ui.storedPassword, item.password, {}, secret = true, readOnly = true)
-    Action(Ui.copy) { copy(item.password) }
-    item.customFields.forEach { DetailValue(it.key, it.value, copy, revealLabel = true) }
-    if (item.note.isNotEmpty()) DetailValue(Ui.accountNote, item.note, copy)
-}
-
-@Composable
-private fun DetailValue(label: String, value: String, copy: (String) -> Unit, revealLabel: Boolean = false) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
-            val labelStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (revealLabel) RevealText(label, labelStyle) else Text(label, style = labelStyle)
-            RevealText(value, MaterialTheme.typography.bodyLarge)
-        }
-        Action(Ui.copy) { copy(value) }
     }
 }

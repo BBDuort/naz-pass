@@ -11,7 +11,6 @@ import com.nazpass.engine.NoteNode
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
 import com.nazpass.engine.emptyVault
-import com.nazpass.engine.fingerprint
 import com.nazpass.engine.generateSecret
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +21,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.nio.CharBuffer
 
 internal enum class NoticeSeverity { Info, Warning, Error, Success }
 
@@ -43,7 +44,6 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private var lockedCommit: Int? = null
     private var commitTimeout: Int? = null
     private var master = charArrayOf()
-    private var generatorKey = charArrayOf()
     var navigation = WorkspaceState()
         private set
 
@@ -60,17 +60,13 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     val dirty get() = saves.dirty
     val saving get() = saves.saving
     val savePaused get() = saves.paused
-    val canRotate get() = !busy && !saving && vault != null
+    val canRotate get() = !busy && !saving && vault != null && navigation.entry?.generating != true
     val idleMinutes get() = idle.minutes
     var busy by mutableStateOf(false)
         private set
     var notice by mutableStateOf(documents.writeNotice(document))
         private set
     val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true
-    var keyRevision by mutableIntStateOf(0)
-        private set
-    var rememberKey by mutableStateOf(false)
-        private set
 
     private fun expire() = lock(idle.minutes)
 
@@ -102,38 +98,6 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         notice = SessionNotice(Ui.recentCleared, NoticeSeverity.Info)
     }
 
-    fun generatorText(): String {
-        keyRevision
-        return generatorKey.concatToString()
-    }
-
-    fun keyFingerprint(): String {
-        keyRevision
-        return try { fingerprint(generatorKey) } catch (_: VaultError) { Ui.invalidKey }
-    }
-
-    fun changeGeneratorKey(text: String) {
-        if (vault == null || busy || checkDeadline()) return
-        generatorKey.fill(ERASED)
-        generatorKey = text.toCharArray()
-        keyRevision++
-        if (rememberKey) updateRemembered()
-    }
-
-    fun rememberGeneratorKey(enabled: Boolean) {
-        if (vault == null || busy || checkDeadline()) return
-        rememberKey = enabled
-        updateRemembered()
-    }
-
-    private fun updateRemembered() {
-        val current = vault ?: return
-        val remembered = if (rememberKey) generatorText() else ""
-        if (current.savedKey2 != remembered) {
-            update(current.copy(savedKey2 = remembered), keyOnly = true)
-        }
-    }
-
     fun edit(change: (VaultData) -> VaultData): Boolean {
         if (busy || checkDeadline()) return false
         val current = vault ?: return false
@@ -142,11 +106,13 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         return vault != null
     }
 
-    private fun update(data: VaultData, keyOnly: Boolean = false, save: Boolean = true) {
-        val previous = vault?.settings ?: return
+    private fun update(data: VaultData, save: Boolean = true) {
+        val current = vault ?: return
+        val previous = current.settings
+        if (current.key2Profiles != data.key2Profiles) navigation.entry?.keys?.sync(data.key2Profiles)
         vault = data
         val settings = data.settings
-        saves.changed(data, !previous.autoSave && settings.autoSave, keyOnly)
+        saves.changed(data, !previous.autoSave && settings.autoSave)
         if (!savePaused) notice = null
         if (save) saves.request(checkNotNull(document), data, master)
         if (settings.clipboardClearSeconds != previous.clipboardClearSeconds) clipboard.configure(settings.clipboardClearSeconds)
@@ -196,10 +162,6 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             saves.opened(opened)
             if (opened.recovered) notice = SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning)
             documents.clearWriteNotice(target)
-            generatorKey.fill(ERASED)
-            generatorKey = data.savedKey2.toCharArray()
-            keyRevision++
-            rememberKey = data.savedKey2.isNotEmpty()
             vault = data
             idle.configure(data.settings.idleLockMinutes)
             clipboard.configure(data.settings.clipboardClearSeconds)
@@ -267,16 +229,40 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         run(replacement.toCharArray(), adoptKey = true, writeCommit = writeCommit, work = { key, active ->
             documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = writeCommit::begin, checkActive = active)
         }) { committed ->
-            saves.rotated(snapshot, committed)
+            saves.rotated(committed)
             notice = SessionNotice(Ui.rotated, NoticeSeverity.Success)
         }
     }
 
-    fun generate(recipe: Recipe, derivation: Int, accept: (String) -> Unit) {
-        if (vault == null || pendingLock != null || !commitNote()) return
-        run(generatorKey.copyOf(), work = { key, _ ->
-            generateSecret(key, recipe.label, recipe.login, recipe.version, recipe.mode, recipe.config, derivation)
-        }, done = accept)
+    fun generate(draft: EntryDraft, key: CharArray, save: (() -> Unit)? = null) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val request = coroutineContext.job
+            val recipe = draft.recipe
+            val derivation = draft.generationDerivation
+            val password = try {
+                ensureActive()
+                if (vault == null || busy || pendingLock != null || navigation.entry !== draft ||
+                    navigation.tab != WorkspaceTab.Accounts || draft.manual || !draft.versionValid ||
+                    draft.numericError != null || key.isEmpty() ||
+                    !draft.keys.resolved.contentEquals(CharBuffer.wrap(key)) || !touch()) return@launch
+                if (!savePaused) notice = null
+                draft.startGeneration(request)
+                withContext(Dispatchers.Default) {
+                    generateSecret(key, recipe.label, recipe.login, recipe.version, recipe.mode, recipe.config, derivation)
+                }
+            } catch (failure: VaultError) {
+                ensureActive()
+                notice = SessionNotice(failure.message ?: Ui.invalidKey, NoticeSeverity.Error)
+                return@launch
+            } finally {
+                key.fill(ERASED)
+                draft.finishGeneration(request)
+            }
+            ensureActive()
+            if (checkDeadline() || navigation.entry !== draft || draft.recipe != recipe) return@launch
+            draft.generated(password)
+            save?.invoke()
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -356,6 +342,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     fun requestLock(confirm: () -> Unit) {
         if (vault == null || checkDeadline() || busy) return
+        navigation.entry?.cancelGeneration()
         flushNote()
         when {
             saving -> pendingLock = confirm
@@ -385,10 +372,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }
         master.fill(ERASED)
         master = charArrayOf()
-        generatorKey.fill(ERASED)
-        generatorKey = charArrayOf()
-        keyRevision++
-        rememberKey = false
+        navigation.clear()
         vault = null
         navigation = WorkspaceState()
         busy = lockedCommit != null || saving

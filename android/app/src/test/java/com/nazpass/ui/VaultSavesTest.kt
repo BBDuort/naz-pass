@@ -83,18 +83,17 @@ class VaultSavesTest {
         finishWork()
     }
 
-    @Test fun coalescesEditsAndRememberedKeysUsingThePreviousRevision() {
+    @Test fun coalescesEditsAndProfilesUsingThePreviousRevision() {
         holdWrite {
             edit(SECOND_EDIT)
-            session.changeGeneratorKey(REMEMBERED)
-            session.rememberGeneratorKey(true)
+            session.edit { it.copy(key2Profiles = listOf(Key2Profile(newId(), FIRST, PROFILE_KEY))) }
             edit(LAST)
             session.save()
             assertEquals(SINGLE_WRITE, provider.writeModes.size)
         }
         assertEquals(TWO_WRITES, provider.writeModes.size)
         assertEquals(listOf(LAST), stored().identifiers)
-        assertEquals(REMEMBERED, stored().savedKey2)
+        assertEquals(PROFILE_KEY, stored().key2Profiles.single().key)
         assertFalse(session.dirty)
         assertTrue(session.canRotate)
     }
@@ -207,20 +206,19 @@ class VaultSavesTest {
     @Test fun idleLockDropsSecretsAndDrainsOnlyTheLatestSnapshot() {
         holdWrite {
             edit(SECOND_EDIT)
-            session.changeGeneratorKey(REMEMBERED)
-            session.rememberGeneratorKey(true)
-            session.copy(REMEMBERED)
+            session.edit { it.copy(key2Profiles = listOf(Key2Profile(newId(), FIRST, PROFILE_KEY))) }
+            session.copy(PROFILE_KEY)
             session.typeNote(note, LAST)
             org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(IDLE_TIMEOUT))
             assertTrue(session.checkDeadline())
             assertNull(session.vault)
             assertNull(session.navigation.noteDraft)
-            assertEquals("", session.generatorText())
+            assertNull(session.navigation.entry)
             assertFalse(session.clipboard.manager.hasPrimaryClip())
             assertTrue(session.busy)
         }
         assertEquals(TWO_WRITES, provider.writeModes.size)
-        assertEquals(REMEMBERED, stored().savedKey2)
+        assertEquals(PROFILE_KEY, stored().key2Profiles.single().key)
         assertEquals(LAST, (stored().notes.children.single() as NoteNode).content)
         assertEquals(NoticeSeverity.Success, session.notice?.severity)
     }
@@ -241,6 +239,86 @@ class VaultSavesTest {
         assertFalse(session.savePaused)
     }
 
+    @Test fun generationWipesKeyOnRejectionFailureCompletionAndEveryCancellationPath() {
+        automatic(false)
+        val nav = session.navigation
+        fun startDraft(): EntryDraft {
+            val draft = EntryDraft(null, ROOT_FOLDER_ID, emptyList())
+            nav.tab = WorkspaceTab.Accounts
+            nav.entry = draft
+            draft.keys.input(PROFILE_KEY)
+            return draft
+        }
+        fun waitForWipe(key: CharArray) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (key.any { it != ERASED }) {
+                check(System.nanoTime() < deadline)
+                Thread.sleep(POLL_MILLIS)
+                looper.idle()
+            }
+            assertTrue(key.all { it == ERASED })
+        }
+        fun invalidate(change: (EntryDraft) -> Unit) {
+            val draft = startDraft()
+            val key = draft.keys.resolved.toCharArray()
+            session.generate(draft, key) { fail("Stale generation committed") }
+            assertTrue(draft.generating)
+            change(draft)
+            waitForWipe(key)
+            assertFalse(draft.generating)
+            assertEquals("", draft.password)
+        }
+        val draft = startDraft()
+        val key = draft.keys.resolved.toCharArray()
+        var committed = false
+        session.generate(draft, key) { committed = true }
+        waitForWipe(key)
+        assertTrue(committed)
+        assertTrue(draft.canSave)
+        draft.use(PATTERN)
+        draft.changeSetting(PATTERN_KEY, "---")
+        val invalid = draft.keys.resolved.toCharArray()
+        session.generate(draft, invalid) { fail("Invalid pattern committed") }
+        waitForWipe(invalid)
+        assertEquals(NoticeSeverity.Error, session.notice?.severity)
+        invalidate {
+            val recipe = it.recipe
+            it.recipe = recipe.copy(label = FIRST)
+            it.recipe = recipe
+        }
+        invalidate {
+            it.keys.input(FIRST)
+            it.keys.input(PROFILE_KEY)
+        }
+        invalidate {
+            nav.tab = WorkspaceTab.Settings
+            nav.tab = WorkspaceTab.Accounts
+        }
+        invalidate { startDraft() }
+        invalidate { session.lock() }
+        val rejected = PROFILE_KEY.toCharArray()
+        session.generate(draft, rejected) { fail("Locked generation committed") }
+        waitForWipe(rejected)
+    }
+
+    @Test fun selectedProfileEditsInvalidateRunningGenerationBeforeCommit() {
+        automatic(false)
+        val profile = Key2Profile(newId(), FIRST, PROFILE_KEY)
+        session.edit { it.copy(key2Profiles = listOf(profile)) }
+        val draft = EntryDraft(null, ROOT_FOLDER_ID, session.vault!!.key2Profiles)
+        session.navigation.entry = draft
+        draft.note = LAST
+        session.generate(draft, draft.keys.resolved.toCharArray()) { fail("Changed key committed") }
+        session.edit { it.copy(key2Profiles = listOf(profile.copy(key = LAST))) }
+        assertFalse(draft.generating)
+        session.generate(draft, draft.keys.resolved.toCharArray()) { fail("Deleted profile committed") }
+        session.edit { it.deleteKey2Profile(profile.id) }
+        assertFalse(draft.generating)
+        assertEquals("", draft.password)
+        assertEquals(LAST, draft.note)
+        assertEquals(KeySource.Temporary, draft.keys.selected)
+    }
+
     private companion object {
         const val SINGLE_WRITE = 1
         const val TWO_WRITES = 2
@@ -250,6 +328,6 @@ class VaultSavesTest {
         const val FIRST = "first"
         const val SECOND_EDIT = "second"
         const val LAST = "last"
-        const val REMEMBERED = "remembered generator key"
+        const val PROFILE_KEY = "stored profile key"
     }
 }

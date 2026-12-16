@@ -80,9 +80,9 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | Area | Desktop (`pc/ui/`) | Android (`com/nazpass/ui/`) |
 | --- | --- | --- |
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `IdleTimer` |
-| Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `Settings`, `VaultSaves`, `VaultCommit`, `VaultDocuments` |
-| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `VaultTree` |
-| Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
+| Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `Settings`, `Key2Profiles`, `VaultSaves`, `VaultCommit`, `VaultDocuments` |
+| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `VaultTree`, `AccountDetail` |
+| Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `Key2Source`, `AdvancedRules`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
 | Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `EditorTransitions` |
 
@@ -92,11 +92,25 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 
 `WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. The color editor validates its local text with `VaultJson.parse` and `readSettings`. Only Apply or Reset changes the stored overrides. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
 
+### Android account details, editing and Key 2
+
+`AccountDetail` opens each account with **Recipe & Details** collapsed. The breadcrumb, title, item actions, login and masked stored password are available above it, along with any custom fields and note. The drawer shows the version and mode. Generated accounts also show the preset, length, pools, entropy and Key 2 source name. Manual accounts show unavailable entropy. The drawer never displays a key.
+
+`EntryEditor` keeps Back and the primary action fixed around one scrolling form. The same `Disclosure` component opens **Advanced Rules** for generated modes and **Extra Details** for any mode. Notes or custom fields open Extra Details automatically. Drawer state does not affect the draft's change tracking. Manual mode accepts nonempty UTF-8 text in a separate masked buffer. Switching modes conceals the password.
+
+`EntryDraft` matches generated previews against the active recipe and key, ignoring minimums for disabled pools. **Generate** previews the result. **Generate & Save** passes the result through the same account update as **Save Entry**. Each generation runs on a background dispatcher with a copied key that is wiped in a finally block. Recipe or source changes, leaving the editor and locking cancel pending work. The main thread checks the draft and idle deadline again before applying a result.
+
+Generated entries retain the saved derivation at the original version, including explicit Format 1. New entries, upgrades from Manual and version changes use Format 2. Versions above the editor range survive until **Change Version**. Saving Manual removes recipe settings and derivation while retaining the version and existing Key 2 fields. All saves preserve account extensions, unknown config fields and the extensions of surviving custom fields.
+
+`Key2Profiles` counts references throughout the current account tree by case-insensitive UUID, including Manual accounts and custom overrides. Settings shows names, fingerprints and counts. Editing preserves each profile's ID, position and extensions. Confirmed deletion calls `VaultData.deleteKey2Profile`. The sheet clears its input on save, cancel or lock.
+
+`Key2Source` selects the default profile for new entries and honors custom keys, profile references and unmatched IDs for existing entries. Generated entries save only the selected profile ID or custom key. Temporary input stays in the draft. Custom and temporary inputs have separate buffers that clear on replacement, close or lock. Profile renames keep previews, while changes to the selected key or deletion discard unsaved previews. Deletion selects temporary input for existing accounts and the remaining default for new drafts. A new draft with untouched temporary input adopts the first added profile.
+
 ### Android save lifecycle
 
-`VaultSession` hands immutable vault versions to `VaultSaves`. With Auto-Save enabled, committed edits, settings changes and remembered Key 2 updates request a background write. Notepad typing stays in a local draft and restarts a 1,600 ms timer. Changing notes or tabs, explicit saving, locking and closing flush the draft. An entry draft stays separate until the user saves the entry. Turning Auto-Save off leaves the setting pending and reveals Save. Save Vault and Ctrl+S work in either mode.
+`VaultSession` hands immutable vault versions to `VaultSaves`. With Auto-Save enabled, committed edits, settings changes and Key 2 profile updates request a background write. Notepad typing stays in a local draft and restarts a 1,600 ms timer. Changing notes or tabs, explicit saving, locking and closing flush the draft. An entry draft stays separate until the user saves the entry. Turning Auto-Save off leaves the setting pending and reveals Save. Save Vault and Ctrl+S work in either mode.
 
-The coordinator tracks the edited, active and saved versions. One follow-up snapshot can wait for the active write. New automatic edits replace that snapshot. Each write uses the previous verified revision and shares an I/O mutex with opening, creation, rotation and generation. Those foreground operations block interaction. Saving leaves the workspace editable and disables rotation. A failed write drops the queue, shows Unsaved and pauses automatic writes until a manual retry or re-enabling Auto-Save.
+The coordinator tracks the edited, active and saved versions. One follow-up snapshot can wait for the active write. New automatic edits replace that snapshot. Each write uses the previous verified revision and shares an I/O mutex with opening, creation and rotation. Those foreground operations block interaction. Saving leaves the workspace editable and disables rotation. A failed write drops the queue, shows Unsaved and pauses automatic writes until a manual retry or re-enabling Auto-Save.
 
 A requested lock waits for saves, stays open on failure and asks before discarding manual changes or an entry draft. Idle lock immediately removes the workspace, clears live keys and restores Gate defaults. An active automatic write and at most one final snapshot can finish behind the disabled Gate. Closing the activity or clearing the ViewModel also allows this work to finish. The coordinator wipes its copied key buffers and releases snapshot references on completion, replacement or failure. `VaultCommit` retains the cancellation boundary for manual saves and key rotation. `VaultDocuments` records the outcome of writes that finish after lock.
 
