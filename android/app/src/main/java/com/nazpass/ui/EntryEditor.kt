@@ -108,7 +108,7 @@ private fun Generator(session: VaultSession, data: VaultData, draft: EntryDraft)
         Toggle(Ui.remember, session.rememberKey, session::rememberGeneratorKey)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(inset), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Choice(Ui.mode, modes.getValue(recipe.mode), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
+        Choice(Ui.mode, modes.getOrDefault(recipe.mode, "Manual"), modes.values.toList()) { draft.use(modes.keys.elementAt(it)) }
         Choice(Ui.preset, selected?.name ?: Ui.custom, presets.map { it.name }) { index ->
             val preset = presets[index]
             draft.use(preset.mode, preset.config)
@@ -163,7 +163,7 @@ private fun GeneratorSettings(draft: EntryDraft) {
     if (mode != PASSWORD) {
         EditorGroup(Modifier.editorSectionEntrance()) {
             if (mode == PATTERN) Text(Ui.patternHint)
-            DEFAULTS.getValue(mode).keys.forEach { Setting(draft, it) }
+            DEFAULTS[mode].orEmpty().keys.forEach { Setting(draft, it) }
         }
         return
     }

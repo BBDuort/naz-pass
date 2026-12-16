@@ -143,10 +143,11 @@ class VaultSchemaTest {
     }
 
     @Test
-    fun rejectsUnknownFieldsAndMalformedVaultText() {
+    fun preservesUnknownFieldsAndRejectsMalformedVaultText() {
         val vault = vaultWith(account(PIN, emptyMap(), VALID_TEST_PIN))
         val raw = vault.toJsonObject()
-        assertVaultError(INVALID_VAULT_STRUCTURE) { validateVault(raw + ("unrecognized" to "")) }
+        val extended = raw + ("unrecognized" to listOf(null, true))
+        assertEquals(extended, readVault(extended).toJsonObject())
         assertVaultError(INVALID_TEXT_FIELD) { validateVault(raw + (SAVED_KEY2_FIELD to null)) }
         assertVaultError(INVALID_UTF8_TEXT) { validateVault(vault.copy(identifiers = listOf(UNPAIRED_SURROGATE))) }
         val accounts = raw[ACCOUNTS_FIELD].jsonObject()
@@ -154,7 +155,7 @@ class VaultSchemaTest {
         fun validateEntry(fields: JsonObject) {
             validateVault(raw + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(fields)))))
         }
-        assertVaultError(INVALID_ACCOUNT_FIELDS) { validateEntry(entry + ("other" to "")) }
+        validateEntry(entry + ("other" to ""))
         assertVaultError(INVALID_CUSTOM_FIELD_LIST) { validateEntry(entry + (CUSTOM_FIELDS_FIELD to "bad")) }
         assertVaultError(INVALID_CUSTOM_FIELD) {
             validateEntry(entry + (CUSTOM_FIELDS_FIELD to listOf(mapOf(KEY_FIELD to ""))))
@@ -180,7 +181,7 @@ class VaultSchemaTest {
                 base + mapOf(ID_FIELD to newId(), LEGACY_HINT_FIELD to INVALID_LEGACY_HINT, NOTE_FIELD to CURRENT_NOTE),
             ),
         )
-        val previous = (raw - SAVED_KEY2_FIELD) + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(folder))))
+        val previous = (raw - SETTINGS_FIELD - KEY2_PROFILES_FIELD) + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(folder))))
         assertVaultError(INVALID_ACCOUNT_FIELDS) { validateVault(previous) }
         val migrated = migrateVault(jsonBytes(previous).decodeToString())
         assertEquals("", migrated.savedKey2)

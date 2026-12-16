@@ -29,7 +29,7 @@ class VaultCryptoTest {
     private val fixture = vectors["vault_round_trip"].jsonObject()
     private val key = fixture["key1"] as String
     private val envelope = fixture["envelope"].jsonObject()
-    private val expected = fixture["decrypted_vault"].jsonObject()
+    private val expected = readVault(fixture["decrypted_vault"]).toJsonObject()
     private val encoder = Base64.getEncoder()
     private val decoder = Base64.getDecoder()
 
@@ -53,13 +53,14 @@ class VaultCryptoTest {
     fun loadsAndReencryptsVaultsFromBothPlatformsWithWorkingKey2() {
         val fixture = vectors["recipe_vault_round_trip"].jsonObject()
         val key1 = fixture["key1"] as String
-        val expected = fixture["decrypted_vault"].jsonObject()
+        val originalPayload = fixture["decrypted_vault"].jsonObject()
+        val expected = readVault(originalPayload).toJsonObject()
         val envelopes = fixture["envelopes"].jsonObject()
         assertEquals(setOf("pc", "android"), envelopes.keys)
         for ((platform, raw) in envelopes) {
             val envelope = raw.jsonObject()
             val original = jsonBytes(envelope)
-            assertEquals(platform, expected, VaultJson.parse(decryptIndependently(envelope, key1)))
+            assertEquals(platform, originalPayload, VaultJson.parse(decryptIndependently(envelope, key1)))
             val vault = VaultCrypto.loadVault(original, key1)
             assertEquals(platform, expected, vault.toJsonObject())
             assertVaultError(INCORRECT_VAULT_KEY) { VaultCrypto.loadVault(original, vault.savedKey2) }
@@ -84,7 +85,7 @@ class VaultCryptoTest {
     @Test
     fun migratesAndResavesSharedEncryptedLegacyVaults() {
         val cases = (vectors["schema_migrations"] as List<*>).map { it.jsonObject() }
-        assertEquals(setOf("flat_vault", "key2_hint"), cases.map { it[NAME_FIELD] }.toSet())
+        assertEquals(setOf("flat_vault", "key2_hint", "v3_1_saved_key2"), cases.map { it[NAME_FIELD] }.toSet())
         for (case in cases) {
             val key1 = case["key1"] as String
             val source = directory.newFile(case[NAME_FIELD] as String)

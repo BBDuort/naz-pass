@@ -139,13 +139,12 @@ class EngineVectorsTest {
     }
 
     @Test
-    fun incorrectJsonSettingTypesAndUnknownKeysAreRejected() {
+    fun incorrectJsonSettingTypesAreRejectedAndExtensionsAreIgnored() {
         val invalidSettings = listOf(
             Triple(PASSWORD, """{"$LENGTH_KEY":true}""", INVALID_LENGTH_TYPE),
             Triple(PASSWORD, """{"$LENGTH_KEY":$STANDARD_PASSWORD_LENGTH.0}""", INVALID_LENGTH_TYPE),
             Triple(PASSWORD, """{"$UPPER_KEY":1}""", "Invalid setting for upper."),
             Triple(PATTERN, """{"$PATTERN_KEY":null}""", "Invalid setting for pattern."),
-            Triple(PIN, """{"extra":true}""", INVALID_GENERATOR_SETTINGS),
             Triple(PIN, "[]", INVALID_GENERATOR_SETTINGS),
             Triple(PIN, """{"$LENGTH_KEY":999999999999999999999}""", "PIN length must be an integer from 4 to 12."),
         )
@@ -154,6 +153,10 @@ class EngineVectorsTest {
             assertVaultError(message) { estimateEntropy(mode, config) }
             assertVaultError(message) { generateSecret(TEST_KEY, "", "", INITIAL_VERSION, mode, config) }
         }
+        val extended = mapOf("extra" to listOf(null, true))
+        assertEquals(estimateEntropy(PIN), estimateEntropy(PIN, extended))
+        assertEquals(generateSecret(TEST_KEY, "", "", INITIAL_VERSION, PIN),
+            generateSecret(TEST_KEY, "", "", INITIAL_VERSION, PIN, extended))
         assertVaultError(UNKNOWN_GENERATOR_MODE) { estimateEntropy(1) }
         assertVaultError(INVALID_VERSION) { generateSecret(TEST_KEY, "", "", true, PIN) }
         assertVaultError(MISSING_GENERATOR_KEY) { generateSecret("", "", "", INITIAL_VERSION, PIN) }

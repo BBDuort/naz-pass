@@ -56,7 +56,7 @@ class AccountEditor(QWidget):
             field.textChanged.connect(self.form_changed)
         self.version.valueChanged.connect(self.form_changed)
         self.identifier.editTextChanged.connect(self.form_changed)
-        saved_key = vault.get("saved_key2", "")
+        saved_key = engine.saved_key2(vault)
         self.key2.entry.setText(saved_key)
         self.remember.setChecked(bool(saved_key))
         self.key2.entry.textChanged.connect(self.key_changed)
@@ -200,12 +200,13 @@ class AccountEditor(QWidget):
     def draft(self):
         return self.snapshot() != self.baseline
 
-    def insert_field(self, key, value):
+    def insert_field(self, key, value, original=None):
         row = self.fields.rowCount()
         self.fields.insertRow(row)
         cells = ((key, "e.g. Website, Recovery Email"), (value, "e.g. https://..."))
         for column, (text, example) in enumerate(cells):
             entry = PrivateLineEdit(self.copy)
+            entry.original_field = original or {}
             entry.setText(text)
             entry.scramble = LineReveal(entry)
             entry.setPlaceholderText(example)
@@ -228,7 +229,8 @@ class AccountEditor(QWidget):
             self.form_changed()
 
     def custom_fields(self):
-        return [{"key": self.fields.cellWidget(row, 0).text(), "value": self.fields.cellWidget(row, 1).text()}
+        return [{**self.fields.cellWidget(row, 0).original_field,
+                 "key": self.fields.cellWidget(row, 0).text(), "value": self.fields.cellWidget(row, 1).text()}
                 for row in range(self.fields.rowCount())]
 
     def refresh_identifiers(self, text):
@@ -250,7 +252,7 @@ class AccountEditor(QWidget):
         fields = account["custom_fields"] if account else []
         self.fields.setRowCount(0)
         for field in fields:
-            self.insert_field(field["key"], field["value"])
+            self.insert_field(field["key"], field["value"], field)
         if account:
             self.password.entry.setText(account["password"])
         self.stored_derivation = account.get(engine.DERIVATION_FIELD, engine.LEGACY_DERIVATION) if account else engine.FRAMED_DERIVATION

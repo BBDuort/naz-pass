@@ -121,7 +121,7 @@ class Workspace(QWidget):
         return splitter
 
     def update_indicator(self):
-        if self.dirty or self.editor.remembered_key() != self.vault.get("saved_key2", ""):
+        if self.dirty or self.editor.remembered_key() != engine.saved_key2(self.vault):
             self.indicator.setText("Unsaved")
         elif self.editor.draft():
             self.indicator.setText("Entry draft")
@@ -288,7 +288,7 @@ class Workspace(QWidget):
             return
 
         snapshot = deepcopy(self.vault)
-        snapshot["saved_key2"] = self.editor.remembered_key()
+        engine.set_saved_key2(snapshot, self.editor.remembered_key())
         revision = self.revision
         worker_key = bytearray(self.window.appkey if new_key is None else new_key)
         commit = VaultCommit(rotating=new_key is not None)
@@ -305,7 +305,7 @@ class Workspace(QWidget):
 
         def saved(committed_revision):
             self.revision = committed_revision
-            self.vault["saved_key2"] = self.editor.remembered_key()
+            engine.set_saved_key2(self.vault, self.editor.remembered_key())
             self.dirty = False
             self.update_indicator()
             message = "Master key changed and vault saved." if rotating else "Vault saved."
@@ -316,7 +316,7 @@ class Workspace(QWidget):
         self.window.run(self, "Saving encrypted vault…", write, saved, new_key=new_key, commit=commit)
 
     def can_leave(self):
-        pending = self.dirty or self.editor.draft() or self.editor.remembered_key() != self.vault.get("saved_key2", "")
+        pending = self.dirty or self.editor.draft() or self.editor.remembered_key() != engine.saved_key2(self.vault)
         return not pending or confirm(
             self, "Discard unsaved changes?", "Discard unsaved vault changes and entry edits?",
         )

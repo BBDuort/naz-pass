@@ -4,6 +4,7 @@ import com.nazpass.engine.APPEND_NUMBER_KEY
 import com.nazpass.engine.DIGITS_KEY
 import com.nazpass.engine.EntropyEstimate
 import com.nazpass.engine.LENGTH_KEY
+import com.nazpass.engine.MANUAL
 import com.nazpass.engine.PATTERN
 import com.nazpass.engine.PATTERN_KEY
 import com.nazpass.engine.PHRASE
@@ -41,6 +42,7 @@ internal fun describeRecipe(
     } catch (error: VaultError) {
         return RecipePresentation(preset, Ui.unavailable, Ui.unavailable, null, error.message.orEmpty())
     }
+    if (mode == MANUAL) return RecipePresentation(preset, Ui.unavailable, Ui.unavailable, null, estimate.summary)
     val (length, pools) = when (mode) {
         PATTERN -> {
             val pattern = codePoints(settings.getValue(PATTERN_KEY) as String)

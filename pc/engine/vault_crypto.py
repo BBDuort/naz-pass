@@ -12,6 +12,9 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .vault_json import VaultError, encode_json, parse_json
+from .vault_schema import canonical_vault
+
 
 PBKDF2_ITERATIONS = 600_000
 AES_KEY_BYTES = 32
@@ -28,41 +31,12 @@ COMMIT_LOCK_TIMEOUT_SECONDS = 10
 COMMIT_LOCK_RETRY_SECONDS = 0.05
 
 
-class VaultError(ValueError):
-    pass
-
-
-def _validated(vault, *, migrate=False):
-    from . import vault_schema
-
-    if migrate:
-        vault = vault_schema._migrate(vault)
-    vault_schema.validate_vault(vault)
-    return vault
-
-
 def _cipher(appkey, salt):
     secret = appkey.encode("utf-8") if isinstance(appkey, str) else appkey
     if not isinstance(secret, (bytes, bytearray)) or not secret:
         raise VaultError("Enter a vault key.")
     key = hashlib.pbkdf2_hmac("sha256", secret, salt, PBKDF2_ITERATIONS, AES_KEY_BYTES)
     return AESGCM(key)
-
-
-def _unique_object(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise VaultError("Duplicate JSON field in vault.")
-    return result
-
-
-def _invalid_json_constant(_value):
-    raise VaultError("Invalid or damaged vault file.")
-
-
-def _parse_json(contents):
-    return json.loads(contents.decode("utf-8"), object_pairs_hook=_unique_object,
-                      parse_constant=_invalid_json_constant)
 
 
 def _decode_base64(value):
@@ -90,15 +64,15 @@ def load_vault_revision(path, appkey):
     try:
         with open(path, "rb") as source:
             contents = source.read()
-        envelope = _parse_json(contents)
+        envelope = parse_json(contents)
         if not isinstance(envelope, dict) or set(envelope) != {"salt", "iv", "data"}:
             raise VaultError("Expected a vault with salt, iv and data fields.")
         salt, iv, data = (_decode_base64(envelope[k]) for k in ("salt", "iv", "data"))
         if len(salt) != SALT_BYTES or len(iv) != IV_BYTES or len(data) < AUTH_TAG_BYTES:
             raise VaultError("Invalid vault salt, IV or ciphertext length.")
         plaintext = _cipher(appkey, salt).decrypt(iv, data, None)
-        vault = _parse_json(plaintext)
-        return _validated(vault, migrate=True), hashlib.sha256(contents).digest()
+        vault = parse_json(plaintext)
+        return canonical_vault(vault, migrate=True), hashlib.sha256(contents).digest()
     except VaultError:
         raise
     except InvalidTag:
@@ -155,9 +129,9 @@ def save_vault(path, appkey, vault, *, expected_revision=None,
     temp_path = None
     try:
         check_active()
-        _validated(vault)
+        vault = canonical_vault(vault)
         salt, iv = os.urandom(SALT_BYTES), os.urandom(IV_BYTES)
-        plaintext = json.dumps(vault, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        plaintext = encode_json(vault)
         data = _cipher(appkey, salt).encrypt(iv, plaintext, None)
         envelope = {k: base64.b64encode(v).decode("ascii")
                     for k, v in (("salt", salt), ("iv", iv), ("data", data))}

@@ -11,8 +11,11 @@ internal val versionRange = LIMITS.getValue(VERSION_KEY)
 private val poolMinimumRange = LIMITS.getValue(MIN_POOL_LIMIT)
 private val poolForMinimum = POOLS.keys.associateBy(::minimumKey)
 
-internal fun settingsFor(mode: String, config: Map<String, Any>) =
-    (DEFAULTS.getValue(mode) + config).mapValues { (_, value) -> if (value is Number) value.toInt() else value }
+internal fun settingsFor(mode: String, config: Map<String, Any?>) =
+    DEFAULTS[mode].orEmpty().mapValues { (key, default) ->
+        val value = config[key] ?: default
+        if (value is Number) value.toInt() else value
+    }
 
 internal data class Recipe(val label: String, val login: String, val version: Number, val mode: String, val config: Map<String, Any>)
 
@@ -43,7 +46,7 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
     private val numericInputs = mutableStateMapOf<String, String>()
     var rules by mutableStateOf(false)
     var presetChoice by mutableStateOf<String?>(null)
-    val numericError: String? get() = DEFAULTS.getValue(recipe.mode).keys.firstNotNullOfOrNull { name ->
+    val numericError: String? get() = DEFAULTS[recipe.mode].orEmpty().keys.firstNotNullOfOrNull { name ->
         if (!settingEnabled(name)) return@firstNotNullOfOrNull null
         val input = numericInputs[name] ?: return@firstNotNullOfOrNull null
         val label = settingLabels.getValue(name)
@@ -61,7 +64,7 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
         password != original?.password.orEmpty() || outputDerivation != (original?.derivation ?: FRAMED_DERIVATION) ||
         numericError != null
 
-    fun use(mode: String, config: Map<String, Any> = modeSettings[mode] ?: DEFAULTS.getValue(mode)) {
+    fun use(mode: String, config: Map<String, Any?> = modeSettings[mode] ?: DEFAULTS.getValue(mode)) {
         modeSettings[recipe.mode] = recipe.config
         recipe = recipe.copy(mode = mode, config = settingsFor(mode, config))
         presetChoice = null
@@ -107,7 +110,10 @@ internal class EntryDraft(val original: AccountNode?, val parent: String) {
 
     fun entry() = with(recipe) {
         check(canSave)
-        AccountNode(original?.id ?: newId(), label, login, version, mode, config, password, fields, note, outputDerivation,
-            explicitLegacyDerivation = outputDerivation == LEGACY_DERIVATION && original?.explicitLegacyDerivation == true)
+        val base = original ?: AccountNode(newId(), label, login, version, mode, config, password)
+        val extensions = base.config - DEFAULTS[base.mode].orEmpty().keys
+        base.copy(label = label, identifier = login, version = version, mode = mode, config = extensions + config,
+            password = password, customFields = fields, note = note, derivation = outputDerivation,
+            explicitLegacyDerivation = outputDerivation == LEGACY_DERIVATION && base.explicitLegacyDerivation)
     }
 }

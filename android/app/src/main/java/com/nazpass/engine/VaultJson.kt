@@ -16,6 +16,15 @@ internal const val DUPLICATE_JSON_FIELD = "Duplicate JSON field in vault."
 internal const val MAX_DECIMAL_DIGITS = 4_300
 
 internal object VaultJson {
+    private data class JsonFraction(val token: String) : Number() {
+        override fun toByte() = toInt().toByte()
+        override fun toShort() = toInt().toShort()
+        override fun toInt() = toDouble().toInt()
+        override fun toLong() = toDouble().toLong()
+        override fun toDouble() = token.toDouble()
+        override fun toFloat() = token.toFloat()
+    }
+
     private val factory = JsonFactory.builder()
         .disable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
         .disable(JsonFactory.Feature.INTERN_FIELD_NAMES)
@@ -77,7 +86,10 @@ internal object VaultJson {
         }
         JsonToken.VALUE_STRING -> parser.text
         JsonToken.VALUE_NUMBER_INT -> parser.numberValue
-        JsonToken.VALUE_NUMBER_FLOAT -> parser.doubleValue
+        JsonToken.VALUE_NUMBER_FLOAT -> {
+            val token = parser.text
+            token.toDouble().takeIf { it.toString() == token } ?: JsonFraction(token)
+        }
         JsonToken.VALUE_TRUE -> true
         JsonToken.VALUE_FALSE -> false
         JsonToken.VALUE_NULL -> null
@@ -89,7 +101,7 @@ internal object VaultJson {
             is Map<*, *> -> {
                 writer.writeStartObject()
                 for ((name, field) in value) {
-                    writer.writeFieldName(name as String)
+                    writer.writeFieldName(text(name))
                     writeValue(writer, field)
                 }
                 writer.writeEndObject()
@@ -107,9 +119,24 @@ internal object VaultJson {
                 writer.writeNumber(digits)
             }
             is Byte, is Short, is Int, is Long -> writer.writeNumber((value as Number).toLong())
-            is Double -> writer.writeNumber(value)
+            is JsonFraction -> writer.writeNumber(value.token)
+            is Double -> if (value.isFinite()) writer.writeNumber(value) else invalidJson()
             is Boolean -> writer.writeBoolean(value)
             null -> writer.writeNull()
+            else -> invalidJson()
+        }
+    }
+
+    fun validate(value: Any?) {
+        when (value) {
+            is Map<*, *> -> value.forEach { (key, item) ->
+                text(key)
+                validate(item)
+            }
+            is List<*> -> value.forEach(::validate)
+            is String -> validateUtf8(value)
+            is Double -> if (!value.isFinite()) invalidJson()
+            is Byte, is Short, is Int, is Long, is BigInteger, is JsonFraction, is Boolean, null -> Unit
             else -> invalidJson()
         }
     }

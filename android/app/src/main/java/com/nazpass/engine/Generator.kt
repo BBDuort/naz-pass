@@ -11,6 +11,11 @@ internal const val PASSWORD = "password"
 internal const val PATTERN = "pattern"
 internal const val PHRASE = "passphrase"
 internal const val PIN = "pin"
+const val MANUAL = "manual"
+internal const val MANUAL_GENERATION_ERROR = "Manual passwords cannot be generated."
+private const val MANUAL_ENTROPY_BITS = 0.0
+private const val MANUAL_SUMMARY = "Manual password. Entropy unavailable."
+internal const val DEFAULT_VERSION = 1
 internal const val LENGTH_KEY = "length"
 internal const val UPPER_KEY = "upper"
 internal const val LOWER_KEY = "lower"
@@ -64,7 +69,7 @@ val LIMITS: Map<String, IntRange> = Collections.unmodifiableMap(
         PATTERN_LENGTH_LIMIT to 1..MAX_GENERATOR_LENGTH,
         WORD_COUNT_KEY to MIN_WORD_COUNT..MAX_WORD_COUNT,
         PIN_LENGTH_LIMIT to MIN_PIN_LENGTH..MAX_PIN_LENGTH,
-        VERSION_KEY to 1..MAX_EDITABLE_VERSION,
+        VERSION_KEY to DEFAULT_VERSION..MAX_EDITABLE_VERSION,
     ),
 )
 const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -128,7 +133,7 @@ internal class Settings(private val values: Map<String, Any>) {
     }
 }
 
-private fun checkInteger(value: Any?, range: IntRange, label: String) {
+internal fun checkInteger(value: Any?, range: IntRange, label: String) {
     val number = exactInteger(value)
     if (number == null || number < range.first.toBigInteger() || number > range.last.toBigInteger()) {
         throw VaultError("$label must be an integer from ${range.first} to ${range.last}.")
@@ -142,10 +147,9 @@ internal fun checkedVersion(value: Any?): Number {
 }
 
 internal fun settings(mode: Any?, config: Any?): Settings {
-    val defaults = (mode as? String)?.let(DEFAULTS::get) ?: throw VaultError(UNKNOWN_GENERATOR_MODE)
-    if (config !is Map<*, *> || config.keys.any { it !in defaults }) {
-        throw VaultError(INVALID_GENERATOR_SETTINGS)
-    }
+    val defaults = if (mode == MANUAL) emptyMap() else (mode as? String)?.let(DEFAULTS::get)
+        ?: throw VaultError(UNKNOWN_GENERATOR_MODE)
+    if (config !is Map<*, *>) throw VaultError(INVALID_GENERATOR_SETTINGS)
     val values = defaults.mapValues { (name, default) ->
         val value = if (config.containsKey(name)) config[name] else default
         val valid = when (default) {
@@ -215,6 +219,7 @@ internal fun alphabet(pools: Map<String, IntArray>): IntArray {
 fun estimateEntropy(mode: Any?, config: Any? = emptyMap<String, Any>()): EntropyEstimate {
     val c = settings(mode, config)
     return when (mode) {
+        MANUAL -> EntropyEstimate(MANUAL_ENTROPY_BITS, MANUAL_SUMMARY)
         PASSWORD -> {
             val size = alphabet(passwordPools(c)).size
             EntropyEstimate(c.int(LENGTH_KEY) * log2(size.toDouble()), "$size characters in pool")
@@ -359,6 +364,7 @@ fun generateSecret(
     config: Any? = emptyMap<String, Any>(),
     derivation: Int = LEGACY_DERIVATION,
 ): String {
+    if (mode == MANUAL) throw VaultError(MANUAL_GENERATION_ERROR)
     if (key2.isEmpty()) throw VaultError(MISSING_GENERATOR_KEY)
     val labelText = text(label)
     val identifierText = text(identifier)

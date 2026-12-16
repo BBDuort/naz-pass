@@ -14,7 +14,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from pc import engine
-from pc.engine import generator, vault_crypto, vault_schema
+from pc.engine import generator, vault_crypto, vault_fields, vault_json, vault_schema
 from pc.engine.wordlist import WORDS
 
 
@@ -202,6 +202,7 @@ class SharedVaultTests(unittest.TestCase):
                     key1, expected = case["key1"], case["decrypted_vault"]
                     path.write_bytes(json.dumps(envelope, separators=(",", ":")).encode())
                     self.assertEqual(json.loads(self.read_plaintext(envelope, key1)), expected)
+                    expected = vault_schema.canonical_vault(expected)
                     vault, revision = engine.load_vault_revision(path, key1)
                     self.assertEqual(vault, expected)
                     if case is fixture:
@@ -266,10 +267,113 @@ class SharedVaultTests(unittest.TestCase):
                         engine.load_vault(path, case["key1"])
 
 
+class VaultV4Tests(unittest.TestCase):
+    def setUp(self):
+        self.vault = deepcopy(VECTORS["v4_vault"])
+        self.manual, self.pin = self.vault["accounts"]["children"][0]["children"]
+        self.work, self.default = self.vault["key2_profiles"]
+
+    def test_unknown_numbers_retain_precision_and_exponents(self):
+        encoded = b'{"future":[1.00000000000000001,1e-07,-0.0]}'
+        parsed = deepcopy(vault_json.parse_json(encoded))
+        self.assertEqual(vault_json.encode_json(parsed), encoded)
+
+    def test_extensions_survive_encrypted_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "vault")
+            key = "v4 fixture key"
+            engine.save_vault(path, key, self.vault)
+            opened = engine.load_vault(path, key)
+            self.assertEqual(opened, self.vault)
+            opened["accounts"]["children"][0]["children"][0]["custom_fields"][0]["value"] = "Edited"
+            opened["settings"]["theme"] = vault_fields.THEME_CARBON
+            engine.save_vault(path, key, opened)
+            self.manual["custom_fields"][0]["value"] = "Edited"
+            self.vault["settings"]["theme"] = vault_fields.THEME_CARBON
+            self.assertEqual(engine.load_vault(path, key), self.vault)
+            plaintext = SharedVaultTests.read_plaintext(json.loads(path.read_bytes()), key)
+            self.assertEqual(plaintext, json.dumps(self.vault, ensure_ascii=False, separators=(",", ":")).encode())
+
+    def test_manual_defaults_and_detached_references(self):
+        del self.manual["version"]
+        self.manual.update(key2_profile_id="", custom_key2="")
+        self.pin["key2_profile_id"] = engine.new_id()
+        result = vault_schema.canonical_vault(self.vault)
+        manual, pin = result["accounts"]["children"][0]["children"]
+        self.assertEqual(manual["version"], engine.LIMITS["version"][0])
+        self.assertTrue({"derivation", "key2_profile_id", "custom_key2"}.isdisjoint(manual))
+        self.assertEqual(pin, self.pin)
+        self.assertEqual(engine.resolve_key2(result, pin), "")
+        self.assertEqual(engine.resolve_key2(result, pin, use_default=True), self.default["key"])
+        with self.assertRaisesRegex(engine.VaultError, "Manual"):
+            generate(engine.MANUAL, {})
+        self.assertIn("Manual", engine.estimate_entropy(engine.MANUAL, manual["config"])[1])
+        self.assertEqual(generate("pin", self.pin["config"]), generate("pin", {}))
+
+    def test_profile_precedence_bridge_and_deletion(self):
+        self.assertEqual(engine.resolve_key2(self.vault, self.manual), self.manual["custom_key2"])
+        self.pin["key2_profile_id"] = self.work["id"].upper()
+        self.assertEqual(engine.resolve_key2(self.vault, self.pin), self.work["key"])
+        self.assertEqual(engine.saved_key2(self.vault), self.default["key"])
+        engine.set_saved_key2(self.vault, "Updated")
+        self.assertEqual(self.default["key"], "Updated")
+        self.assertNotIn("saved_key2", self.vault)
+        expected = deepcopy(self.vault)
+        expected["key2_profiles"].remove(self.work)
+        for account in expected["accounts"]["children"][0]["children"]:
+            del account["key2_profile_id"]
+        engine.delete_key2_profile(self.vault, self.work["id"].upper())
+        self.assertEqual(self.vault, expected)
+        engine.delete_key2_profile(self.vault, self.default["id"])
+        self.assertEqual(engine.resolve_key2(self.vault, self.pin, use_default=True), "")
+
+    def test_partial_settings_and_inclusive_bounds(self):
+        partial = {"theme": "future", "extension": [None]}
+        self.vault["settings"] = partial
+        self.assertEqual(vault_schema.canonical_vault(self.vault)["settings"], engine.default_settings() | partial)
+        for name, bounds in (("idle_lock_minutes", vault_fields.IDLE_LOCK_MINUTES_RANGE),
+                             ("clipboard_clear_seconds", vault_fields.CLIPBOARD_CLEAR_SECONDS_RANGE)):
+            for value in bounds:
+                partial[name] = value
+                engine.validate_vault(self.vault)
+            for value in (bounds[0] - 1, bounds[1] + 1, True, float(bounds[0]), None):
+                partial[name] = value
+                with self.assertRaises(engine.VaultError):
+                    engine.validate_vault(self.vault)
+            del partial[name]
+
+    def test_known_fields_and_future_json_are_strict(self):
+        settings = self.vault["settings"]
+        duplicate = self.work | {"id": self.work["id"].upper()}
+        for target, name, invalid in (
+            (self.vault, "settings", [None, []]),
+            (settings, "theme", [None, False]),
+            (settings, "custom_colors", [[], {"token": None}, {"\ud800": "bad"}]),
+            (settings, "auto_save", [None, 1]),
+            (self.vault, "key2_profiles", [None, {}, [self.work, duplicate], [{}]]),
+            (self.work, "id", ["", "bad"]),
+            (self.work, "name", [" \u0085", None]),
+            (self.work, "key", [False, "\ud800"]),
+            (self.manual, "password", ["", None, "\ud800"]),
+            (self.manual, "version", [False, None, 0]),
+            (self.manual, "key2_profile_id", ["bad", None]),
+            (self.manual, "custom_key2", [None, "\ud800"]),
+            (self.manual, "config", [None, []]),
+            (self.pin, "config", [{"future": True, "length": False}]),
+            (self.vault, "future_root", [[{"bad": "\ud800"}], {False: None}, float("nan"), float("inf")]),
+        ):
+            original = target[name]
+            for value in invalid:
+                with self.subTest(field=name, value=repr(value)), self.assertRaises(engine.VaultError):
+                    target[name] = value
+                    engine.validate_vault(self.vault)
+            target[name] = original
+
+
 class MigrationTests(unittest.TestCase):
     def test_previous_tree_vault_gets_defaults_on_unlock(self):
         vault = engine.empty_vault()
-        del vault["saved_key2"]
+        del vault["settings"], vault["key2_profiles"]
         entry = {"type": "account", "id": engine.new_id(), "label": "fb",
                  "identifier": "a@gmail.com", "version": 1, "mode": "pin", "config": {},
                  "password": "123456", "custom_fields": []}
@@ -296,9 +400,7 @@ class MigrationTests(unittest.TestCase):
             self.assertTrue(all("key2_hint" not in a for a in accounts))
             account = accounts[0]
             account["key2_hint"] = "obsolete"
-            with self.assertRaises(engine.VaultError):
-                vault_schema.validate_vault(migrated)
-            del account["key2_hint"]
+            vault_schema.validate_vault(migrated)
             for field, obj in (("saved_key2", migrated), ("note", account)):
                 for invalid in (None, 5, "\ud800"):
                     with self.subTest(field=field, invalid=repr(invalid)):
@@ -306,6 +408,7 @@ class MigrationTests(unittest.TestCase):
                         with self.assertRaises(engine.VaultError):
                             engine.validate_vault(migrated)
                 obj[field] = "café 🔑"
+            del migrated["saved_key2"]
             engine.save_vault(path, b"old key", migrated)
             self.assertEqual(set(json.loads(path.read_bytes())), {"salt", "iv", "data"})
             self.assertEqual(engine.load_vault(path, b"old key"), migrated)

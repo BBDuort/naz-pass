@@ -23,12 +23,14 @@ class GeneratorPanel(QWidget):
         super().__init__()
         self.presets = presets
         self.controls = {}
+        self.config_extras = {}
         self.loading = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
         row = QHBoxLayout()
         self.mode = StyledComboBox()
         self.mode.setAccessibleName("Generator mode")
+        self.mode.setPlaceholderText("Manual")
         row.addWidget(self.mode)
         self.preset = StyledComboBox()
         self.preset.setProperty("badge", True)
@@ -105,6 +107,7 @@ class GeneratorPanel(QWidget):
         self.load("password", {})
 
     def show_mode(self, index):
+        self.stack.setVisible(index >= 0)
         for i in range(self.stack.count()):
             policy = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
             self.stack.widget(i).setSizePolicy(QSizePolicy.Policy.Expanding, policy)
@@ -139,9 +142,9 @@ class GeneratorPanel(QWidget):
             form.addRow(label, widget)
 
     def settings(self):
-        mode = self.mode.currentData()
-        config = {}
-        for key, widget in self.controls[mode].items():
+        mode = self.mode.currentData() or engine.MANUAL
+        config = self.config_extras.copy()
+        for key, widget in self.controls.get(mode, {}).items():
             if isinstance(widget, QCheckBox):
                 config[key] = widget.isChecked()
             elif isinstance(widget, QSpinBox):
@@ -156,14 +159,15 @@ class GeneratorPanel(QWidget):
             for other, defaults in engine.DEFAULTS.items():
                 if other != mode:
                     self.set_controls(other, defaults)
+            self.config_extras = {key: value for key, value in config.items() if key not in engine.DEFAULTS.get(mode, {})}
         self.mode.setCurrentIndex(self.mode.findData(mode))
-        self.set_controls(mode, engine.DEFAULTS[mode] | config)
+        self.set_controls(mode, engine.DEFAULTS.get(mode, {}) | config)
         self.loading = False
         self.refresh()
 
     def set_controls(self, mode, config):
-        for key, value in config.items():
-            widget = self.controls[mode][key]
+        for key, widget in self.controls.get(mode, {}).items():
+            value = config[key]
             if isinstance(widget, QCheckBox):
                 widget.setChecked(value)
             elif isinstance(widget, QSpinBox):
@@ -225,6 +229,7 @@ class GeneratorPanel(QWidget):
 
     def dispose(self):
         self.loading = True
+        self.config_extras = {}
         self.options = ()
         self.preset.clear()
         for widgets in self.controls.values():

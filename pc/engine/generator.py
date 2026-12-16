@@ -2,7 +2,7 @@ import hashlib
 import math
 from string import ascii_lowercase, ascii_uppercase, digits
 
-from .vault_crypto import VaultError
+from .vault_json import VaultError, _text
 from .wordlist import WORDS
 
 
@@ -24,6 +24,9 @@ BITS_PER_BYTE = 8
 FINGERPRINT_LENGTH = 4
 PASSPHRASE_SUFFIX_DIGITS = 2
 PASSPHRASE_SUFFIX_RANGE = len(DIGITS) ** PASSPHRASE_SUFFIX_DIGITS
+MANUAL = "manual"
+MANUAL_SUMMARY = "Manual password. Entropy unavailable."
+MANUAL_ENTROPY_BITS = 0.0
 DERIVATION_FIELD = "derivation"
 LEGACY_DERIVATION = 1
 FRAMED_DERIVATION = 2
@@ -55,12 +58,12 @@ TOKENS = {"U": "upper", "l": "lower", "d": "digits", "S": "symbols"}
 
 
 def _settings(mode, config):
-    if not isinstance(mode, str) or mode not in DEFAULTS:
+    if not isinstance(mode, str) or (mode != MANUAL and mode not in DEFAULTS):
         raise VaultError("Unknown generator mode.")
-    defaults = DEFAULTS[mode]
-    if not isinstance(config, dict) or config.keys() - defaults.keys():
+    if not isinstance(config, dict):
         raise VaultError("Invalid generator settings.")
-    settings = defaults | config
+    defaults = DEFAULTS.get(mode, {})
+    settings = {key: config.get(key, value) for key, value in defaults.items()}
     for name, value in settings.items():
         if type(value) is not type(defaults[name]):
             raise VaultError(f"Invalid setting for {name}.")
@@ -124,6 +127,8 @@ def _alphabet(pools):
 
 def estimate_entropy(mode: str, config: dict) -> tuple[float, str]:
     c = _settings(mode, config)
+    if mode == MANUAL:
+        return MANUAL_ENTROPY_BITS, MANUAL_SUMMARY
     if mode == "password":
         size = len(_alphabet(_password_pools(c)))
         return c["length"] * math.log2(size), f"{size} characters in pool"
@@ -189,6 +194,8 @@ def _recipe_salt(label, identifier, version, derivation):
 
 
 def generate_secret(key2, label, identifier, version, mode, config, *, derivation=LEGACY_DERIVATION):
+    if mode == MANUAL:
+        raise VaultError("Manual passwords cannot be generated.")
     if not isinstance(key2, str) or not key2:
         raise VaultError("Enter Key 2 to generate a password.")
     _text(label)
@@ -237,12 +244,3 @@ def generate_password(key2: str, label: str, email: str, version: int,
     if not isinstance(rules, dict) or rules.keys() != POOLS.keys():
         raise VaultError("Supply all four character rules.")
     return generate_secret(key2, label, email, version, "password", {"length": length, **rules})
-
-
-def _text(value):
-    if not isinstance(value, str):
-        raise VaultError("Invalid text field in vault.")
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise VaultError("Invalid UTF-8 text in vault.") from None

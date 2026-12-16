@@ -24,10 +24,15 @@ class LiveVaultRoundTripTest {
         val pc = VaultCrypto.loadVault(File(directory, "pc.json"), ORIGINAL_KEY)
         val work = pc.accounts.children.single() as FolderNode
         val accounts = work.children.map { it as AccountNode }
-        assertEquals(DEFAULTS.keys, accounts.map { it.mode }.toSet())
+        assertEquals(DEFAULTS.keys + MANUAL, accounts.map { it.mode }.toSet())
+        val manual = accounts.single { it.mode == MANUAL }
+        assertEquals(manual.customKey2, pc.resolveKey2(manual))
+        assertTrue(manual.customKey2.isNotEmpty() && manual.key2ProfileId.isNotEmpty())
+        assertTrue(pc.extras.isNotEmpty() && pc.settings.extras.isNotEmpty())
+        assertTrue(pc.key2Profiles.first().extras.isNotEmpty() && work.extras.isNotEmpty())
         assertTrue(accounts.first().explicitLegacyDerivation)
-        for (account in accounts) {
-            assertEquals(account.password, generateSecret(pc.savedKey2, account.label, account.identifier,
+        for (account in accounts.filterNot { it.mode == MANUAL }) {
+            assertEquals(account.password, generateSecret(pc.resolveKey2(account), account.label, account.identifier,
                 account.version, account.mode, account.config, account.derivation))
         }
         val first = accounts.first()
@@ -35,6 +40,8 @@ class LiveVaultRoundTripTest {
         val journal = pc.notes.children.single() as FolderNode
         val note = (journal.children.single() as NoteNode).copy(content = ANDROID_NOTE)
         val edited = pc.copy(
+            settings = pc.settings.copy(autoSave = true),
+            key2Profiles = listOf(pc.key2Profiles.first().copy(name = "Renamed on Android")) + pc.key2Profiles.drop(1),
             accounts = pc.accounts.copy(children = listOf(work.copy(children = listOf(updated) + accounts.drop(1)))),
             notes = pc.notes.copy(children = listOf(journal.copy(children = listOf(note)))),
         )

@@ -1,0 +1,113 @@
+package com.nazpass.engine
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VaultV4Test {
+    private val raw = vectors["v4_vault"].jsonObject()
+    private val vault = readVault(raw)
+    private val folder = vault.accounts.children.single() as FolderNode
+    private val manual = folder.children.first() as AccountNode
+    private val pin = folder.children.last() as AccountNode
+    private val work = vault.key2Profiles.first()
+    private val default = vault.key2Profiles.last()
+
+    @Test
+    fun unknownNumbersRetainPrecisionAndExponents() {
+        val encoded = """{"future":[1.00000000000000001,1e-07,-0.0]}""".encodeToByteArray()
+        assertArrayEquals(encoded, jsonBytes(VaultJson.parse(encoded)))
+    }
+
+    @Test
+    fun preservesAllExtensionsThroughEncryptedEdits() {
+        assertArrayEquals(jsonBytes(raw), jsonBytes(vault.toJsonObject()))
+        val opened = VaultCrypto.loadVault(VaultCrypto.saveVault(SAMPLE_GENERATOR_KEY, vault), SAMPLE_GENERATOR_KEY)
+        val edited = opened.copy(settings = opened.settings.copy(theme = THEME_CARBON))
+        val reloaded = VaultCrypto.loadVault(VaultCrypto.saveVault(SAMPLE_GENERATOR_KEY, edited), SAMPLE_GENERATOR_KEY)
+        val expected = raw + (SETTINGS_FIELD to (raw[SETTINGS_FIELD].jsonObject() + ("theme" to THEME_CARBON)))
+        assertArrayEquals(jsonBytes(expected), jsonBytes(reloaded.toJsonObject()))
+    }
+
+    @Test
+    fun detachesEveryReferenceWithoutChangingSecretsOrExtensions() {
+        assertEquals(manual.customKey2, vault.resolveKey2(manual))
+        assertEquals(work.key, vault.resolveKey2(pin.copy(key2ProfileId = work.id.uppercase())))
+        assertEquals(default.key, vault.savedKey2)
+        val updated = vault.withSavedKey2("Updated")
+        assertEquals(listOf(work, default.copy(key = "Updated")), updated.key2Profiles)
+        assertFalse(SAVED_KEY2_FIELD in updated.toJsonObject())
+        val detached = vault.deleteKey2Profile(work.id.uppercase())
+        assertEquals(listOf(default), detached.key2Profiles)
+        val children = listOf(manual.copy(key2ProfileId = ""), pin.copy(key2ProfileId = ""))
+        assertEquals(folder.copy(children = children), detached.accounts.children.single())
+        val missing = pin.copy(key2ProfileId = newId())
+        validateVault(vault.copy(accounts = vault.accounts.copy(children = listOf(missing))))
+        assertEquals("", vault.resolveKey2(missing))
+        assertEquals(default.key, vault.resolveKey2(missing, useDefault = true))
+        assertEquals(work.key, vault.deleteKey2Profile(default.id).resolveKey2(missing, useDefault = true))
+    }
+
+    private fun withManual(transform: (JsonObject) -> JsonObject): JsonObject {
+        val accounts = raw[ACCOUNTS_FIELD].jsonObject()
+        val folder = (accounts[CHILDREN_FIELD] as List<*>).single().jsonObject()
+        val entry = (folder[CHILDREN_FIELD] as List<*>).first().jsonObject()
+        return raw + (ACCOUNTS_FIELD to (accounts + (CHILDREN_FIELD to listOf(transform(entry)))))
+    }
+
+    @Test
+    fun manualPasswordsAreStoredWithoutGenerationOrImplicitDerivation() {
+        val input = withManual { it - VERSION_KEY + mapOf(KEY2_PROFILE_ID_FIELD to "", CUSTOM_KEY2_FIELD to "") }
+        val account = readVault(input).accounts.children.single() as AccountNode
+        assertEquals(DEFAULT_VERSION, account.version)
+        assertEquals(manual.password, account.password)
+        val saved = account.toJsonObject()
+        assertTrue(saved.keys.intersect(setOf(DERIVATION_FIELD, KEY2_PROFILE_ID_FIELD, CUSTOM_KEY2_FIELD)).isEmpty())
+        assertVaultError(MANUAL_GENERATION_ERROR) { generateSecret("", "", "", DEFAULT_VERSION, MANUAL) }
+        assertTrue(estimateEntropy(MANUAL, account.config).summary.contains("Manual"))
+    }
+
+    @Test
+    fun fillsPartialSettingsAndChecksBothBounds() {
+        val partial = mapOf("theme" to "future", "extension" to listOf(null))
+        fun load(values: JsonObject) = readVault(raw + (SETTINGS_FIELD to values)).settings
+        assertEquals(VaultSettings().toJsonObject() + partial, load(partial).toJsonObject())
+        for ((key, range) in mapOf("idle_lock_minutes" to IDLE_LOCK_MINUTES_RANGE,
+            "clipboard_clear_seconds" to CLIPBOARD_CLEAR_SECONDS_RANGE)) {
+            for (value in listOf(range.first, range.last)) {
+                assertEquals(value, load(mapOf(key to value)).toJsonObject()[key])
+            }
+            for (value in listOf(range.first - 1, range.last + 1, range.first.toDouble(), true, null)) {
+                assertThrows(VaultError::class.java) { load(mapOf(key to value)) }
+            }
+        }
+    }
+
+    @Test
+    fun extensionsCannotOverrideTypedFieldsOrRestoreTheLegacyKey() {
+        assertVaultError(DUPLICATE_JSON_FIELD) { validateVault(vault.copy(extras = mapOf(SAVED_KEY2_FIELD to "old"))) }
+        assertVaultError(DUPLICATE_JSON_FIELD) { manual.copy(extras = mapOf(PASSWORD_FIELD to "")).toJsonObject() }
+    }
+
+    @Test
+    fun rejectsMalformedKnownFieldsAndInvalidExtensions() {
+        for (settings in listOf(null, false, mapOf("theme" to null), mapOf("auto_save" to INITIAL_VERSION),
+            mapOf("custom_colors" to mapOf("invalid" to null)), mapOf("custom_colors" to mapOf(UNPAIRED_SURROGATE to "")))) {
+            assertThrows(VaultError::class.java) { validateVault(raw + (SETTINGS_FIELD to settings)) }
+        }
+        for (profiles in listOf(null, false, listOf(emptyMap<String, Any>()), listOf(work, work.copy(id = work.id.uppercase())).map { it.toJsonObject() },
+            listOf(work.copy(id = "bad").toJsonObject()), listOf(work.copy(name = " \u0085").toJsonObject()),
+            listOf(work.toJsonObject() + (KEY_FIELD to null)))) {
+            assertThrows(VaultError::class.java) { validateVault(raw + (KEY2_PROFILES_FIELD to profiles)) }
+        }
+        for ((key, bad) in listOf(PASSWORD_FIELD to "", PASSWORD_FIELD to UNPAIRED_SURROGATE, VERSION_KEY to null,
+            VERSION_KEY to false, VERSION_KEY to 0, KEY2_PROFILE_ID_FIELD to "invalid", CUSTOM_KEY2_FIELD to null,
+            CONFIG_FIELD to null, DERIVATION_FIELD to false, "future" to listOf(UNPAIRED_SURROGATE),
+            "future" to Double.NaN, "future" to Double.POSITIVE_INFINITY)) {
+            assertThrows(VaultError::class.java) { validateVault(withManual { it + (key to bad) }) }
+        }
+    }
+}

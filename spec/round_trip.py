@@ -12,17 +12,22 @@ from pc.engine.vault_crypto import AES_KEY_BYTES, PBKDF2_ITERATIONS
 
 ORIGINAL_KEY = "PC interoperability fixture key"
 ROTATED_KEY = "Android interoperability fixture key"
-GENERATOR_KEY = "Interoperability fixture Key 2"
+CUSTOM_KEY = "Interoperability fixture Key 2"
+VECTORS = Path(__file__).with_name("vectors.json")
 ANDROID_NOTE = "Updated on Android\r\nUnicode stays exact: 🔑\u2028e\u0301"
 ANDROID_VALUE = "Modified on Android 🔒"
 INITIAL_VERSION = engine.LIMITS["version"][0]
 
 
-def folder(name, children, item_id=None):
-    return dict(id=item_id or engine.new_id(), name=name, type="folder", children=children)
+def folder(name, children):
+    return dict(id=engine.new_id(), name=name, type="folder", children=children)
 
 
 def fixture():
+    vault = json.loads(VECTORS.read_text(encoding="utf-8"))["v4_vault"]
+    work = vault["accounts"]["children"][0]
+    manual = work["children"][0]
+    profile = vault["key2_profiles"][0]
     recipes = {
         "password": {"upper": False, "min_upper": engine.LIMITS["min_pool"][1]},
         "pattern": {"pattern": "Uld🔒S"},
@@ -34,18 +39,23 @@ def fixture():
     for mode, config in recipes.items():
         label = f"Portable {mode}"
         derivation = engine.LEGACY_DERIVATION if mode == "password" else engine.FRAMED_DERIVATION
-        password = engine.generate_secret(GENERATOR_KEY, label, identifier, INITIAL_VERSION, mode, config, derivation=derivation)
+        overrides = {"key2_profile_id": profile["id"]}
+        if mode == "pattern":
+            overrides["custom_key2"] = CUSTOM_KEY
+        key = engine.resolve_key2(vault, overrides)
+        password = engine.generate_secret(key, label, identifier, INITIAL_VERSION, mode, config, derivation=derivation)
         accounts.append(dict(
             id=engine.new_id(), type="account", label=label, identifier=identifier,
             version=INITIAL_VERSION, mode=mode, config=config,
-            custom_fields=[{"key": "Recovery hint", "value": "Keep spacing  & 🍃"}],
-            password=password, note="Details\r\nSecond line\u2029", derivation=derivation,
+            custom_fields=[{"key": "Recovery hint", "value": "Keep spacing  & 🍃", "future_field": None}],
+            password=password, note="Details\r\nSecond line\u2029", derivation=derivation, **overrides,
         ))
-    note = dict(id=engine.new_id(), name="Encrypted note", type="note", content="Original\r\nNotes 🧪")
-    return dict(identifiers=[identifier], accounts=folder("Accounts", [folder("Work", accounts)], "root"),
-                notes=folder("Notes", [folder("Journal", [note])], "root"),
-                presets=[dict(name="Custom phrase", mode="passphrase", config=recipes["passphrase"])],
-                saved_key2=GENERATOR_KEY)
+    accounts[0]["config"]["future_rules"] = {"opaque": [None, "🔒"]}
+    work["children"] = [*accounts, manual]
+    vault["identifiers"].append(identifier)
+    vault["notes"]["children"] = [folder("Journal", vault["notes"]["children"])]
+    vault["presets"].append(dict(name="Custom phrase", mode="passphrase", config=recipes["passphrase"]))
+    return vault
 
 
 def compact(value):
@@ -66,8 +76,12 @@ def generate(directory):
 def verify(directory):
     original = directory / "pc.json"
     android = directory / "android.json"
-    expected = engine.load_vault(original, ORIGINAL_KEY)
-    assert decrypt_raw(original, ORIGINAL_KEY) == compact(expected)
+    plaintext = decrypt_raw(original, ORIGINAL_KEY)
+    expected = json.loads(plaintext)
+    assert engine.load_vault(original, ORIGINAL_KEY) == expected
+    assert plaintext == compact(expected)
+    expected["settings"]["auto_save"] = True
+    expected["key2_profiles"][0]["name"] = "Renamed on Android"
     expected["notes"]["children"][0]["children"][0]["content"] = ANDROID_NOTE
     expected["accounts"]["children"][0]["children"][0]["custom_fields"][0]["value"] = ANDROID_VALUE
     opened, revision = engine.load_vault_revision(android, ROTATED_KEY)

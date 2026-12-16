@@ -1,0 +1,128 @@
+import uuid
+
+from .generator import _integer
+from .vault_json import VaultError, _text
+
+
+ITEM_UUID_VERSION = 4
+THEME_MIDNIGHT_SLATE = "midnight_slate"
+THEME_CARBON = "carbon"
+THEME_COOL_SLATE_LIGHT = "cool_slate_light"
+THEME_WARM_PAPER = "warm_paper"
+BUILTIN_THEMES = (THEME_MIDNIGHT_SLATE, THEME_CARBON, THEME_COOL_SLATE_LIGHT, THEME_WARM_PAPER)
+IDLE_LOCK_MINUTES_RANGE = (1, 60)
+CLIPBOARD_CLEAR_SECONDS_RANGE = (5, 300)
+DEFAULT_AUTO_SAVE = True
+DEFAULT_IDLE_LOCK_MINUTES = 5
+DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
+DEFAULT_KEY2_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
+DEFAULT_KEY2_PROFILE_NAME = "Default"
+
+
+def default_settings():
+    return dict(theme=THEME_MIDNIGHT_SLATE, custom_colors={}, auto_save=DEFAULT_AUTO_SAVE,
+                idle_lock_minutes=DEFAULT_IDLE_LOCK_MINUTES, clipboard_clear_seconds=DEFAULT_CLIPBOARD_CLEAR_SECONDS)
+
+
+def read_settings(raw):
+    if not isinstance(raw, dict):
+        raise VaultError("Invalid vault settings.")
+    settings = default_settings() | raw
+    _text(settings["theme"])
+    colors = settings["custom_colors"]
+    if not isinstance(colors, dict):
+        raise VaultError("Invalid custom colors.")
+    for token, value in colors.items():
+        _text(token)
+        _text(value)
+    if not isinstance(settings["auto_save"], bool):
+        raise VaultError("Invalid auto-save setting.")
+    _integer(settings["idle_lock_minutes"], *IDLE_LOCK_MINUTES_RANGE, "Idle lock minutes")
+    _integer(settings["clipboard_clear_seconds"], *CLIPBOARD_CLEAR_SECONDS_RANGE, "Clipboard clear seconds")
+    return settings
+
+
+def validate_id(value, seen=None):
+    _text(value)
+    try:
+        identifier = uuid.UUID(value)
+    except ValueError:
+        raise VaultError("Invalid item UUID.") from None
+    if identifier.version != ITEM_UUID_VERSION or str(identifier) != value.lower():
+        raise VaultError("Invalid item UUID.")
+    if seen is not None:
+        if identifier in seen:
+            raise VaultError("Duplicate item UUID.")
+        seen.add(identifier)
+
+
+def default_profile(key):
+    return dict(id=DEFAULT_KEY2_PROFILE_ID, name=DEFAULT_KEY2_PROFILE_NAME, key=key)
+
+
+def read_profiles(vault):
+    legacy = vault.get("saved_key2", "")
+    _text(legacy)
+    if "key2_profiles" not in vault:
+        return [default_profile(legacy)] if legacy else []
+    profiles = vault["key2_profiles"]
+    if not isinstance(profiles, list):
+        raise VaultError("Invalid Key 2 profile list.")
+    seen = set()
+    for profile in profiles:
+        if not isinstance(profile, dict) or not {"id", "name", "key"} <= profile.keys():
+            raise VaultError("Invalid Key 2 profile.")
+        validate_id(profile["id"], seen)
+        _text(profile["name"])
+        if not profile["name"].strip():
+            raise VaultError("Key 2 profile names must contain text.")
+        _text(profile["key"])
+    return profiles
+
+
+def _profile(profiles, profile_id):
+    return next((item for item in profiles if item["id"].lower() == profile_id.lower()), None)
+
+
+def _default_profile(profiles):
+    return _profile(profiles, DEFAULT_KEY2_PROFILE_ID) or next(iter(profiles), None)
+
+
+def saved_key2(vault):
+    profile = _default_profile(vault["key2_profiles"])
+    return profile["key"] if profile else ""
+
+
+def set_saved_key2(vault, key):
+    _text(key)
+    profiles = vault["key2_profiles"]
+    profile = _default_profile(profiles)
+    if profile:
+        profile["key"] = key
+    elif key:
+        profiles.append(default_profile(key))
+
+
+def resolve_key2(vault, account, *, use_default=False):
+    if account.get("custom_key2"):
+        return account["custom_key2"]
+    profile = _profile(vault["key2_profiles"], account.get("key2_profile_id", ""))
+    if profile:
+        return profile["key"]
+    return saved_key2(vault) if use_default else ""
+
+
+def delete_key2_profile(vault, profile_id):
+    validate_id(profile_id)
+    profiles = vault["key2_profiles"]
+    profile = _profile(profiles, profile_id)
+    if profile is None:
+        return
+    profiles.remove(profile)
+    pending = [vault["accounts"]]
+    while pending:
+        node = pending.pop()
+        if node["type"] == "folder":
+            pending.extend(node["children"])
+        elif node.get("key2_profile_id", "").lower() == profile_id.lower():
+            del node["key2_profile_id"]

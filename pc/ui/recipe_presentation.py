@@ -20,7 +20,7 @@ CUSTOM_PRESET_INDEX = 0
 
 def preset_options(presets):
     entries = [(item["name"], item["mode"], item["config"]) for item in presets]
-    return tuple((name, mode, engine.DEFAULTS[mode] | config) for name, mode, config in (*BUILTINS, *entries))
+    return tuple((name, mode, engine.DEFAULTS.get(mode, {}) | config) for name, mode, config in (*BUILTINS, *entries))
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,8 @@ def describe_recipe(mode, config, options, preferred_index=CUSTOM_PRESET_INDEX):
     except engine.VaultError as exc:
         return RecipePresentation(index, preset, label, "—", "—", None, str(exc))
 
+    if mode == engine.MANUAL:
+        return RecipePresentation(index, preset, label, "—", "—", None, summary)
     if mode == "pattern":
         pattern = settings["pattern"]
         length = f"{len(pattern)} characters"

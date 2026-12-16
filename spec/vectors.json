@@ -941,7 +941,14 @@
           ]
         },
         "presets": [],
-        "saved_key2": ""
+        "settings": {
+          "theme": "midnight_slate",
+          "custom_colors": {},
+          "auto_save": true,
+          "idle_lock_minutes": 5,
+          "clipboard_clear_seconds": 20
+        },
+        "key2_profiles": []
       },
       "imported_note": true
     },
@@ -1009,8 +1016,185 @@
           "children": []
         },
         "presets": [],
-        "saved_key2": ""
+        "settings": {
+          "theme": "midnight_slate",
+          "custom_colors": {},
+          "auto_save": true,
+          "idle_lock_minutes": 5,
+          "clipboard_clear_seconds": 20
+        },
+        "key2_profiles": []
+      }
+    },
+    {
+      "name": "v3_1_saved_key2",
+      "key1": "v3.1 migration fixture",
+      "envelope": {
+        "salt": "81c3R/KDy0LZ5m1nko/FHA==",
+        "iv": "MaUH6Pn1swshlBXh",
+        "data": "gy9O0Q5RiHb3tw+rhIa6PUV64jmEpUQw7Co5y2XDsJEHNIYY5Z3OdGXkchQ6hX2TaspP0b0nJYlx2KwYQHlpi6YxVisvc0cm1TN96g58FlJ6SEpgKSoQYDx/0iD1auMLujKc5qfm53FqQj5IU/dylQilgdNeY2aZ0bFIQUnJMaueoxpq/ZBZIrMbPslKpSf1iof0nDx/ikAZ2jWuQUa0x6s4ys4eFVH7sh7F3awtg8/LnSf7lqBmsNpaAIenG0ne1zaPdqZKtg4tmMzNJIcF5NI3AgwY"
+      },
+      "decrypted_vault": {
+        "identifiers": [],
+        "accounts": {
+          "id": "root",
+          "name": "Accounts",
+          "type": "folder",
+          "children": []
+        },
+        "notes": {
+          "id": "root",
+          "name": "Notes",
+          "type": "folder",
+          "children": []
+        },
+        "presets": [],
+        "settings": {
+          "theme": "midnight_slate",
+          "custom_colors": {},
+          "auto_save": true,
+          "idle_lock_minutes": 5,
+          "clipboard_clear_seconds": 20
+        },
+        "key2_profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "Default",
+            "key": "Key 2 🔑"
+          }
+        ]
       }
     }
-  ]
+  ],
+  "v4_vault": {
+    "identifiers": [],
+    "accounts": {
+      "id": "root",
+      "name": "Accounts",
+      "type": "folder",
+      "children": [
+        {
+          "id": "aaaaaaaa-1111-4000-8000-000000000005",
+          "name": "Work",
+          "type": "folder",
+          "children": [
+            {
+              "id": "aaaaaaaa-1111-4000-8000-000000000002",
+              "type": "account",
+              "label": "Imported",
+              "identifier": "",
+              "version": 1,
+              "mode": "manual",
+              "config": {
+                "future_manual": null
+              },
+              "custom_fields": [
+                {
+                  "key": "Hint",
+                  "value": "Keep",
+                  "future_field": [
+                    false,
+                    null
+                  ]
+                }
+              ],
+              "password": "Existing 🗝️ password\n",
+              "note": "No generation",
+              "key2_profile_id": "abcdef00-1234-4567-8abc-0123456789ab",
+              "custom_key2": "override 🔒",
+              "future_account": {
+                "flags": [
+                  true,
+                  false
+                ]
+              }
+            },
+            {
+              "id": "aaaaaaaa-1111-4000-8000-000000000003",
+              "type": "account",
+              "label": "Device",
+              "identifier": "",
+              "version": 1,
+              "mode": "pin",
+              "config": {
+                "future_pin": [
+                  null,
+                  8
+                ]
+              },
+              "custom_fields": [],
+              "password": "123456",
+              "note": "",
+              "key2_profile_id": "abcdef00-1234-4567-8abc-0123456789ab"
+            }
+          ],
+          "future_folder": {
+            "order": 2
+          }
+        }
+      ]
+    },
+    "notes": {
+      "id": "root",
+      "name": "Notes",
+      "type": "folder",
+      "children": [
+        {
+          "id": "aaaaaaaa-1111-4000-8000-000000000004",
+          "name": "Note",
+          "type": "note",
+          "content": "Original",
+          "future_note": "📄"
+        }
+      ]
+    },
+    "presets": [
+      {
+        "name": "PIN",
+        "mode": "pin",
+        "config": {
+          "length": 6,
+          "future_config": null
+        },
+        "future_preset": "Keep"
+      }
+    ],
+    "settings": {
+      "theme": "future_theme",
+      "custom_colors": {
+        "future_accent": "#aa4499"
+      },
+      "auto_save": false,
+      "idle_lock_minutes": 15,
+      "clipboard_clear_seconds": 45,
+      "future_settings": [
+        null,
+        "é"
+      ]
+    },
+    "key2_profiles": [
+      {
+        "id": "abcdef00-1234-4567-8abc-0123456789ab",
+        "name": "Work 🔑",
+        "key": "Work key",
+        "future_profile": {
+          "tag": null
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "name": "Default",
+        "key": "Key 2 🔑"
+      }
+    ],
+    "future_root": {
+      "values": [
+        null,
+        true,
+        1.25,
+        1e-07,
+        123456789012345678901234567890
+      ]
+    }
+  }
 }

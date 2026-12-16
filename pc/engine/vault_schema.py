@@ -1,22 +1,32 @@
 import uuid
 
 from .generator import (
-    DEFAULTS, DERIVATION_FIELD, DIGITS, LEGACY_DERIVATION, LETTERS, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
-    _pattern_pools, _settings, _text, _version, derivation_format, estimate_entropy,
+    DEFAULTS, DERIVATION_FIELD, DIGITS, LEGACY_DERIVATION, LETTERS, LIMITS, MANUAL, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
+    _pattern_pools, _settings, _version, derivation_format, estimate_entropy,
 )
-from .vault_crypto import VaultError
+from .vault_fields import default_settings, read_profiles, read_settings, saved_key2, validate_id
+from .vault_json import VaultError, _text, validate_json
 from .wordlist import WORDS
 
 
 MAX_TREE_DEPTH = 20
 MIN_WORD_LENGTH = min(map(len, WORDS))
 MAX_WORD_LENGTH = max(map(len, WORDS))
-ITEM_UUID_VERSION = 4
+INITIAL_VERSION = LIMITS["version"][0]
+ACCOUNT_FIELDS = {"type", "id", "label", "identifier", "mode", "config", "custom_fields", "password", "note"}
+VAULT_FIELDS = {"identifiers", "accounts", "notes", "presets"}
+
+
+class Vault(dict):
+    def __missing__(self, key):
+        if key == "saved_key2":
+            return saved_key2(self)
+        raise KeyError(key)
 
 
 def empty_vault():
-    return {"identifiers": [], "accounts": _tree_root("Accounts"),
-            "notes": _tree_root("Notes"), "presets": [], "saved_key2": ""}
+    return Vault(identifiers=[], accounts=_tree_root("Accounts"), notes=_tree_root("Notes"),
+                 presets=[], settings=default_settings(), key2_profiles=[])
 
 
 def _tree_root(name):
@@ -25,19 +35,6 @@ def _tree_root(name):
 
 def new_id():
     return str(uuid.uuid4())
-
-
-def _validate_id(value, seen):
-    _text(value)
-    try:
-        identifier = uuid.UUID(value)
-    except ValueError:
-        raise VaultError("Invalid item UUID.") from None
-    if identifier.version != ITEM_UUID_VERSION or str(identifier) != value.lower():
-        raise VaultError("Invalid item UUID.")
-    if identifier in seen:
-        raise VaultError("Duplicate item UUID.")
-    seen.add(identifier)
 
 
 def _matches_phrase(password, c):
@@ -78,93 +75,110 @@ def _matches_password(password, mode, c):
                     for name, pool in pools.items()))
 
 
-def _validate_account(node):
-    fields = {"type", "id", "label", "identifier", "version", "mode", "config",
-              "custom_fields", "password", "note"}
-    if node.keys() - {DERIVATION_FIELD} != fields:
+def _read_account(node, legacy):
+    if legacy:
+        node.setdefault("note", node.pop("key2_hint", ""))
+    if node.get("mode") == MANUAL:
+        node.setdefault("version", INITIAL_VERSION)
+    if not ACCOUNT_FIELDS <= node.keys() or "version" not in node:
         raise VaultError("Invalid account fields.")
     derivation_format(node.get(DERIVATION_FIELD, LEGACY_DERIVATION))
     for name in ("label", "identifier", "password", "note"):
         _text(node[name])
+    for name in ("key2_profile_id", "custom_key2"):
+        if name in node:
+            _text(node[name])
+            if not node[name]:
+                del node[name]
+    if "key2_profile_id" in node:
+        validate_id(node["key2_profile_id"])
     _version(node["version"])
     c = _settings(node["mode"], node["config"])
-    if not _matches_password(node["password"], node["mode"], c):
+    if node["mode"] == MANUAL:
+        if not node["password"]:
+            raise VaultError("Manual passwords must contain text.")
+    elif not _matches_password(node["password"], node["mode"], c):
         raise VaultError("Stored password does not match its generator settings.")
     if not isinstance(node["custom_fields"], list):
         raise VaultError("Invalid custom field list.")
     for field in node["custom_fields"]:
-        if not isinstance(field, dict) or field.keys() != {"key", "value"}:
+        if not isinstance(field, dict) or not {"key", "value"} <= field.keys():
             raise VaultError("Invalid custom field.")
         _text(field["key"])
         _text(field["value"])
+    return node
 
 
-def _validate_tree(node, title, seen, depth=0):
+def _read_tree(node, title, seen, legacy=False, depth=0):
     if not isinstance(node, dict):
         raise VaultError("Invalid tree item.")
     if depth == 0:
         if (node.get("id"), node.get("type"), node.get("name")) != ("root", "folder", title):
             raise VaultError(f"Invalid {title} root.")
     else:
-        _validate_id(node.get("id"), seen)
+        validate_id(node.get("id"), seen)
     kind = node.get("type")
     if kind == "account" and title == "Accounts":
-        _validate_account(node)
-        return
+        return _read_account(node.copy(), legacy)
     if kind == "note" and title == "Notes":
-        if node.keys() != {"type", "id", "name", "content"}:
+        if not {"type", "id", "name", "content"} <= node.keys():
             raise VaultError("Invalid note fields.")
         _text(node["content"])
     elif kind == "folder":
         if depth > MAX_TREE_DEPTH:
             raise VaultError(f"Folders can be nested up to {MAX_TREE_DEPTH} levels.")
-        if node.keys() != {"type", "id", "name", "children"} or not isinstance(node["children"], list):
+        if not {"type", "id", "name", "children"} <= node.keys() or not isinstance(node["children"], list):
             raise VaultError("Invalid folder fields.")
-        for child in node["children"]:
-            _validate_tree(child, title, seen, depth + 1)
+        node = node.copy()
+        node["children"] = [_read_tree(child, title, seen, legacy, depth + 1) for child in node["children"]]
     else:
         raise VaultError("Invalid tree item type.")
     _text(node["name"])
     if not node["name"].strip():
         raise VaultError("Folder and note names must contain text.")
+    return node
 
 
 def validate_vault(vault):
-    if not isinstance(vault, dict) or vault.keys() - {"saved_key2"} != {"identifiers", "accounts", "notes", "presets"}:
+    canonical_vault(vault)
+
+
+def canonical_vault(vault, *, migrate=False):
+    validate_json(vault)
+    if migrate and isinstance(vault, dict) and "identifiers" not in vault and "emails" in vault:
+        vault = _migrate_flat(vault)
+    if not isinstance(vault, dict) or not VAULT_FIELDS <= vault.keys():
         raise VaultError("Invalid vault structure.")
-    _text(vault.get("saved_key2", ""))
-    _validate_tree(vault["accounts"], "Accounts", set())
-    _validate_tree(vault["notes"], "Notes", set())
+    legacy = migrate and "key2_profiles" not in vault and "settings" not in vault
+    vault = Vault(vault)
+    vault["settings"] = read_settings(vault.get("settings", {}))
+    vault["key2_profiles"] = read_profiles(vault)
+    vault.pop("saved_key2", None)
+    vault["accounts"] = _read_tree(vault["accounts"], "Accounts", set(), legacy)
+    vault["notes"] = _read_tree(vault["notes"], "Notes", set())
     if not isinstance(vault["identifiers"], list) or not isinstance(vault["presets"], list):
         raise VaultError("Invalid identifiers or presets list.")
     for identifier in vault["identifiers"]:
         _text(identifier)
     for preset in vault["presets"]:
-        if not isinstance(preset, dict) or preset.keys() != {"name", "mode", "config"}:
+        if not isinstance(preset, dict) or not {"name", "mode", "config"} <= preset.keys():
             raise VaultError("Invalid preset fields.")
         _text(preset["name"])
         if not preset["name"].strip():
             raise VaultError("Preset names must contain text.")
         estimate_entropy(preset["mode"], preset["config"])
+    return vault
 
 
-def _migrate(vault):
-    if isinstance(vault, dict) and "identifiers" in vault:
-        vault.setdefault("saved_key2", "")
-        pending = [vault.get("accounts")]
-        while pending:
-            node = pending.pop()
-            if isinstance(node, dict):
-                if node.get("type") == "account":
-                    node.setdefault("note", node.pop("key2_hint", ""))
-                elif node.get("type") == "folder" and isinstance(node.get("children"), list):
-                    pending.extend(node["children"])
-        return vault
-    if not isinstance(vault, dict) or vault.keys() != {"emails", "accounts", "notes"}:
-        return vault
+def _migrate_flat(vault):
+    if not {"emails", "accounts", "notes"} <= vault.keys():
+        raise VaultError("Invalid vault structure.")
     if not isinstance(vault["accounts"], list):
         raise VaultError("Invalid legacy account list.")
     result = empty_vault()
+    result.update({key: value for key, value in vault.items() if key not in {"emails", "accounts", "notes"}})
+    if "key2_profiles" not in vault:
+        del result["key2_profiles"]
     result["identifiers"] = vault["emails"]
     if isinstance(vault["notes"], str):
         if vault["notes"]:

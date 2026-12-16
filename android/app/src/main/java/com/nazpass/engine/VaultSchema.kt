@@ -1,11 +1,9 @@
 package com.nazpass.engine
 
-import java.util.UUID
-
 const val MAX_TREE_DEPTH = 20
 internal const val ROOT_FOLDER_ID = "root"
 internal const val ACCOUNTS_ROOT_NAME = "Accounts"
-private const val NOTES_ROOT_NAME = "Notes"
+internal const val NOTES_ROOT_NAME = "Notes"
 private const val NEXT_LINE_CODE_POINT = 0x85
 internal const val TYPE_FIELD = "type"
 internal const val ID_FIELD = "id"
@@ -13,22 +11,22 @@ internal const val NAME_FIELD = "name"
 internal const val CHILDREN_FIELD = "children"
 internal const val LABEL_FIELD = "label"
 internal const val IDENTIFIER_FIELD = "identifier"
-private const val VERSION_FIELD = VERSION_KEY
+internal const val VERSION_FIELD = VERSION_KEY
 internal const val MODE_FIELD = "mode"
 internal const val CONFIG_FIELD = "config"
 internal const val CUSTOM_FIELDS_FIELD = "custom_fields"
 internal const val PASSWORD_FIELD = PASSWORD
 internal const val NOTE_TYPE = "note"
 internal const val NOTE_FIELD = NOTE_TYPE
-private const val ACCOUNT_TYPE = "account"
+internal const val ACCOUNT_TYPE = "account"
 internal const val FOLDER_TYPE = "folder"
 internal const val CONTENT_FIELD = "content"
-private const val IDENTIFIERS_FIELD = "identifiers"
+internal const val IDENTIFIERS_FIELD = "identifiers"
 internal const val ACCOUNTS_FIELD = "accounts"
 internal const val NOTES_FIELD = "notes"
-private const val PRESETS_FIELD = "presets"
+internal const val PRESETS_FIELD = "presets"
 internal const val KEY_FIELD = "key"
-private const val VALUE_FIELD = "value"
+internal const val VALUE_FIELD = "value"
 internal const val LEGACY_EMAIL_FIELD = "email"
 internal const val LEGACY_EMAILS_FIELD = "emails"
 internal const val LEGACY_RULES_FIELD = "rules"
@@ -55,54 +53,6 @@ private val LOWERCASE_WORDS = WORDS.toSet()
 private val CAPITALIZED_WORDS = TITLE_WORDS.toSet()
 private val UUID_V4 = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
 
-data class VaultData(
-    val identifiers: List<String>,
-    val accounts: FolderNode,
-    val notes: FolderNode,
-    val presets: List<PresetItem>,
-    val savedKey2: String = "",
-)
-
-sealed interface TreeNode {
-    val id: String
-    val type: String
-}
-
-data class FolderNode(override val id: String, val name: String, val children: List<TreeNode> = emptyList()) : TreeNode {
-    override val type = FOLDER_TYPE
-}
-
-sealed interface LeafNode : TreeNode
-
-data class AccountNode(
-    override val id: String,
-    val label: String,
-    val identifier: String,
-    val version: Number,
-    val mode: String,
-    val config: Map<String, Any>,
-    val password: String,
-    val customFields: List<CustomField> = emptyList(),
-    val note: String = "",
-    val derivation: Int = LEGACY_DERIVATION,
-    val explicitLegacyDerivation: Boolean = false,
-) : LeafNode {
-    override val type = ACCOUNT_TYPE
-}
-
-data class NoteNode(override val id: String, val name: String, val content: String) : LeafNode {
-    override val type = NOTE_TYPE
-}
-
-data class CustomField(val key: String, val value: String)
-data class PresetItem(val name: String, val mode: String, val config: Map<String, Any>)
-
-fun emptyVault(): VaultData = VaultData(
-    emptyList(), FolderNode(ROOT_FOLDER_ID, ACCOUNTS_ROOT_NAME), FolderNode(ROOT_FOLDER_ID, NOTES_ROOT_NAME), emptyList(),
-)
-
-fun newId(): String = UUID.randomUUID().toString()
-
 fun validateVault(vault: VaultData) {
     readVault(vault.toJsonObject())
 }
@@ -113,9 +63,9 @@ fun validateVault(vault: Map<*, *>) {
 
 fun migrateVault(rawJson: String): VaultData = migrateVaultObject(VaultJson.parse(rawJson))
 
-private fun validateId(id: String, seen: MutableSet<String>) {
+internal fun validateId(id: String, seen: MutableSet<String>? = null) {
     if (!UUID_V4.matches(id)) throw VaultError(INVALID_ITEM_ID)
-    if (!seen.add(id.lowercase())) throw VaultError(DUPLICATE_ITEM_ID)
+    if (seen != null && !seen.add(id.lowercase())) throw VaultError(DUPLICATE_ITEM_ID)
 }
 
 internal fun nameHasText(name: String): Boolean = name.codePoints().anyMatch {
@@ -172,7 +122,7 @@ private fun matchesPassword(password: String, mode: String, config: Settings): B
 }
 
 private val ACCOUNT_FIELDS = setOf(
-    TYPE_FIELD, ID_FIELD, LABEL_FIELD, IDENTIFIER_FIELD, VERSION_FIELD, MODE_FIELD, CONFIG_FIELD, CUSTOM_FIELDS_FIELD,
+    TYPE_FIELD, ID_FIELD, LABEL_FIELD, IDENTIFIER_FIELD, MODE_FIELD, CONFIG_FIELD, CUSTOM_FIELDS_FIELD,
     PASSWORD_FIELD, NOTE_FIELD,
 )
 private val FOLDER_FIELDS = setOf(TYPE_FIELD, ID_FIELD, NAME_FIELD, CHILDREN_FIELD)
@@ -185,9 +135,14 @@ private val LEGACY_ACCOUNT_FIELDS = setOf(
     ID_FIELD, LABEL_FIELD, LEGACY_EMAIL_FIELD, VERSION_FIELD, LENGTH_KEY, LEGACY_RULES_FIELD, PASSWORD_FIELD,
 )
 
-private fun validatedConfig(raw: Any?): Map<String, Any> {
-    return (raw as Map<*, *>).entries.associate { (key, value) -> key as String to requireNotNull(value) }
-}
+internal val ACCOUNT_KEYS = ACCOUNT_FIELDS + setOf(VERSION_FIELD, DERIVATION_FIELD, KEY2_PROFILE_ID_FIELD, CUSTOM_KEY2_FIELD)
+internal val VAULT_KEYS = VAULT_FIELDS + setOf(SAVED_KEY2_FIELD, SETTINGS_FIELD, KEY2_PROFILES_FIELD)
+
+internal fun Map<*, *>.extrasExcept(known: Set<String>): Map<String, Any?> =
+    entries.filter { it.key !in known }.associate { (key, value) -> text(key) to value }
+
+private fun validatedConfig(raw: Any?): Map<String, Any?> =
+    (raw as Map<*, *>).entries.associate { (key, value) -> text(key) to value }
 
 private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNode {
     val node = if (migrate) {
@@ -196,27 +151,34 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
     } else {
         raw
     }
-    if (node.keys - DERIVATION_FIELD != ACCOUNT_FIELDS) throw VaultError(INVALID_ACCOUNT_FIELDS)
+    val mode = node[MODE_FIELD]
+    if (!node.keys.containsAll(ACCOUNT_FIELDS) || mode != MANUAL && VERSION_FIELD !in node) {
+        throw VaultError(INVALID_ACCOUNT_FIELDS)
+    }
     val derivation = if (DERIVATION_FIELD in node) derivationFormat(node[DERIVATION_FIELD]) else LEGACY_DERIVATION
     val label = text(node[LABEL_FIELD])
     val identifier = text(node[IDENTIFIER_FIELD])
     val password = text(node[PASSWORD_FIELD])
     val note = text(node[NOTE_FIELD])
-    val version = checkedVersion(node[VERSION_FIELD])
-    val mode = node[MODE_FIELD]
+    val version = checkedVersion(node.getOrDefault(VERSION_FIELD, DEFAULT_VERSION))
+    val profileId = text(node.getOrDefault(KEY2_PROFILE_ID_FIELD, ""))
+    if (profileId.isNotEmpty()) validateId(profileId)
+    val customKey2 = text(node.getOrDefault(CUSTOM_KEY2_FIELD, ""))
     val rawConfig = node[CONFIG_FIELD]
     val config = settings(mode, rawConfig)
-    if (!matchesPassword(password, mode as String, config)) {
+    if (mode == MANUAL) {
+        if (password.isEmpty()) throw VaultError("Manual passwords must contain text.")
+    } else if (!matchesPassword(password, mode as String, config)) {
         throw VaultError(STORED_PASSWORD_ERROR)
     }
     val fields = (node[CUSTOM_FIELDS_FIELD] as? List<*>) ?: throw VaultError(INVALID_CUSTOM_FIELD_LIST)
     val customFields = fields.map { field ->
-        if (field !is Map<*, *> || field.keys != CUSTOM_FIELDS) throw VaultError(INVALID_CUSTOM_FIELD)
-        CustomField(text(field[KEY_FIELD]), text(field[VALUE_FIELD]))
+        if (field !is Map<*, *> || !field.keys.containsAll(CUSTOM_FIELDS)) throw VaultError(INVALID_CUSTOM_FIELD)
+        CustomField(text(field[KEY_FIELD]), text(field[VALUE_FIELD]), field.extrasExcept(CUSTOM_FIELDS))
     }
     val explicitLegacyDerivation = derivation == LEGACY_DERIVATION && DERIVATION_FIELD in node
-    return AccountNode(id, label, identifier, version, mode, validatedConfig(rawConfig), password, customFields, note,
-        derivation, explicitLegacyDerivation)
+    return AccountNode(id, label, identifier, version, mode as String, validatedConfig(rawConfig), password, customFields, note,
+        derivation, explicitLegacyDerivation, profileId, customKey2, node.extrasExcept(ACCOUNT_KEYS))
 }
 
 private fun readTree(raw: Any?, title: String, seen: MutableSet<String>, migrate: Boolean, depth: Int = 0): TreeNode {
@@ -232,16 +194,16 @@ private fun readTree(raw: Any?, title: String, seen: MutableSet<String>, migrate
     return when {
         node[TYPE_FIELD] == ACCOUNT_TYPE && title == ACCOUNTS_ROOT_NAME -> readAccount(node, id, migrate)
         node[TYPE_FIELD] == NOTE_TYPE && title == NOTES_ROOT_NAME -> {
-            if (node.keys != NOTE_FIELDS) throw VaultError("Invalid note fields.")
+            if (!node.keys.containsAll(NOTE_FIELDS)) throw VaultError("Invalid note fields.")
             val content = text(node[CONTENT_FIELD])
-            NoteNode(id, treeName(node[NAME_FIELD]), content)
+            NoteNode(id, treeName(node[NAME_FIELD]), content, node.extrasExcept(NOTE_FIELDS))
         }
         node[TYPE_FIELD] == FOLDER_TYPE -> {
             if (depth > MAX_TREE_DEPTH) throw VaultError(TREE_DEPTH_ERROR)
             val children = node[CHILDREN_FIELD]
-            if (node.keys != FOLDER_FIELDS || children !is List<*>) throw VaultError("Invalid folder fields.")
+            if (!node.keys.containsAll(FOLDER_FIELDS) || children !is List<*>) throw VaultError("Invalid folder fields.")
             val items = children.map { readTree(it, title, seen, migrate, depth + 1) }
-            FolderNode(id, treeName(node[NAME_FIELD]), items)
+            FolderNode(id, treeName(node[NAME_FIELD]), items, node.extrasExcept(FOLDER_FIELDS))
         }
         else -> throw VaultError(INVALID_TREE_ITEM_TYPE)
     }
@@ -254,29 +216,34 @@ private fun treeName(value: Any?): String {
 }
 
 internal fun readVault(raw: Any?, migrate: Boolean = false): VaultData {
+    VaultJson.validate(raw)
     val vault = raw as? Map<*, *>
-    if (vault == null || vault.keys - SAVED_KEY2_FIELD != VAULT_FIELDS) throw VaultError(INVALID_VAULT_STRUCTURE)
-    val savedKey2 = text(if (SAVED_KEY2_FIELD in vault) vault[SAVED_KEY2_FIELD] else "")
-    val accounts = readTree(vault[ACCOUNTS_FIELD], ACCOUNTS_ROOT_NAME, mutableSetOf(), migrate) as FolderNode
-    val notes = readTree(vault[NOTES_FIELD], NOTES_ROOT_NAME, mutableSetOf(), migrate) as FolderNode
+    if (vault == null || !vault.keys.containsAll(VAULT_FIELDS)) throw VaultError(INVALID_VAULT_STRUCTURE)
+    val settings = if (SETTINGS_FIELD in vault) readSettings(vault[SETTINGS_FIELD]) else VaultSettings()
+    val profiles = readProfiles(vault)
+    val legacy = migrate && SETTINGS_FIELD !in vault && KEY2_PROFILES_FIELD !in vault
+    val accounts = readTree(vault[ACCOUNTS_FIELD], ACCOUNTS_ROOT_NAME, mutableSetOf(), legacy) as FolderNode
+    val notes = readTree(vault[NOTES_FIELD], NOTES_ROOT_NAME, mutableSetOf(), legacy) as FolderNode
     val identifiers = vault[IDENTIFIERS_FIELD]
     val presets = vault[PRESETS_FIELD]
     if (identifiers !is List<*> || presets !is List<*>) throw VaultError("Invalid identifiers or presets list.")
     val identifierList = identifiers.map(::text)
     val presetItems = presets.map { preset ->
-        if (preset !is Map<*, *> || preset.keys != PRESET_FIELDS) throw VaultError("Invalid preset fields.")
+        if (preset !is Map<*, *> || !preset.keys.containsAll(PRESET_FIELDS)) throw VaultError("Invalid preset fields.")
         val name = text(preset[NAME_FIELD])
         if (!nameHasText(name)) throw VaultError(PRESET_NAME_REQUIRED)
         val mode = preset[MODE_FIELD]
         val config = preset[CONFIG_FIELD]
         estimateEntropy(mode, config)
-        PresetItem(name, mode as String, validatedConfig(config))
+        PresetItem(name, mode as String, validatedConfig(config), preset.extrasExcept(PRESET_FIELDS))
     }
-    return VaultData(identifierList, accounts, notes, presetItems, savedKey2)
+    return VaultData(identifierList, accounts, notes, presetItems, settings, profiles, vault.extrasExcept(VAULT_KEYS))
 }
 
 internal fun migrateVaultObject(raw: Any?): VaultData {
-    if (raw is Map<*, *> && raw.keys == LEGACY_VAULT_FIELDS) return readVault(migrateFlatVault(raw))
+    if (raw is Map<*, *> && IDENTIFIERS_FIELD !in raw && raw.keys.containsAll(LEGACY_VAULT_FIELDS)) {
+        return readVault(migrateFlatVault(raw))
+    }
     return readVault(raw, migrate = true)
 }
 
@@ -308,31 +275,5 @@ private fun migrateFlatVault(vault: Map<*, *>): Map<String, Any?> {
         ACCOUNTS_FIELD to (empty.accounts.toJsonObject() + (CHILDREN_FIELD to accounts)),
         NOTES_FIELD to notes,
         PRESETS_FIELD to emptyList<Any>(),
-        SAVED_KEY2_FIELD to "",
-    )
-}
-
-internal fun VaultData.toJsonObject(): Map<String, Any> = mapOf(
-    IDENTIFIERS_FIELD to identifiers,
-    ACCOUNTS_FIELD to accounts.toJsonObject(),
-    NOTES_FIELD to notes.toJsonObject(),
-    PRESETS_FIELD to presets.map { mapOf(NAME_FIELD to it.name, MODE_FIELD to it.mode, CONFIG_FIELD to it.config) },
-    SAVED_KEY2_FIELD to savedKey2,
-)
-
-private fun TreeNode.toJsonObject(depth: Int = 0): Map<String, Any> = when (this) {
-    is FolderNode -> {
-        if (depth > MAX_TREE_DEPTH) throw VaultError(TREE_DEPTH_ERROR)
-        mapOf(ID_FIELD to id, NAME_FIELD to name, TYPE_FIELD to type, CHILDREN_FIELD to children.map { it.toJsonObject(depth + 1) })
-    }
-    is NoteNode -> mapOf(ID_FIELD to id, NAME_FIELD to name, TYPE_FIELD to type, CONTENT_FIELD to content)
-    is AccountNode -> buildMap {
-        putAll(mapOf(
-            ID_FIELD to id, TYPE_FIELD to type, LABEL_FIELD to label, IDENTIFIER_FIELD to identifier,
-            VERSION_FIELD to version, MODE_FIELD to mode, CONFIG_FIELD to config,
-            CUSTOM_FIELDS_FIELD to customFields.map { mapOf(KEY_FIELD to it.key, VALUE_FIELD to it.value) },
-            PASSWORD_FIELD to password, NOTE_FIELD to note,
-        ))
-        if (derivation != LEGACY_DERIVATION || explicitLegacyDerivation) put(DERIVATION_FIELD, derivation)
-    }
+    ) + vault.extrasExcept(LEGACY_VAULT_FIELDS)
 }

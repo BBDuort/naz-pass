@@ -483,7 +483,7 @@ private fun AccountDetail(item: AccountNode, presets: List<PresetItem>, copy: (S
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
         Pill(Ui.versionBadge(recipe.version))
-        Pill(modes.getValue(recipe.mode))
+        Pill(modes.getOrDefault(recipe.mode, "Manual"))
         listOf(presentation.preset?.name ?: Ui.custom, presentation.length, presentation.pools, presentation.detailEntropy)
             .forEach { Pill(it, accent = false) }
     }
