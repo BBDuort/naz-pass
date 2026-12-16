@@ -1,4 +1,4 @@
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QTableWidget
 
 from .reveal_widgets import LineReveal
@@ -40,10 +40,21 @@ class ExtraDetails(CollapsibleSection):
         self.fields.currentCellChanged.connect(lambda row, *_: self.remove.setEnabled(row >= 0))
         self.content.addWidget(self.fields)
 
+    def clear_row(self, row):
+        for column in range(self.fields.columnCount()):
+            entry = self.fields.cellWidget(row, column)
+            if entry is not None:
+                with QSignalBlocker(entry):
+                    entry.setText("")
+                if hasattr(entry, "original_field"):
+                    entry.original_field = None
+
     def load(self, account):
         note = account["note"] if account else ""
         fields = account["custom_fields"] if account else []
         self.note.setPlainText(note)
+        for row in range(self.fields.rowCount()):
+            self.clear_row(row)
         self.fields.setRowCount(0)
         self.remove.setEnabled(False)
         for field in fields:
@@ -74,6 +85,7 @@ class ExtraDetails(CollapsibleSection):
     def remove_field(self):
         row = self.fields.currentRow()
         if row >= 0:
+            self.clear_row(row)
             self.fields.removeRow(row)
             self.changed.emit()
 

@@ -304,17 +304,20 @@ fun fingerprint(key2: String): String = withChars(key2) { fingerprint(it) }
 fun fingerprint(key2: CharArray): String {
     if (key2.isEmpty()) return DASH.repeat(FINGERPRINT_LENGTH)
     val bytes = utf8(CharBuffer.wrap(key2))
+    var digest: ByteArray? = null
     try {
-        val digest = MessageDigest.getInstance(SHA_256).digest(bytes)
+        val hash = MessageDigest.getInstance(SHA_256).digest(bytes)
+        digest = hash
         return buildString(FINGERPRINT_LENGTH) {
             for (i in 0 until FINGERPRINT_LENGTH) {
-                val byte = digest[i / HEX_DIGITS_PER_BYTE].toInt() and UNSIGNED_BYTE_MASK
+                val byte = hash[i / HEX_DIGITS_PER_BYTE].toInt() and UNSIGNED_BYTE_MASK
                 val digit = if (i % HEX_DIGITS_PER_BYTE == 0) byte ushr BITS_PER_HEX_DIGIT else byte and HEX_DIGIT_MASK
                 append(HEX_DIGITS[digit])
             }
         }
     } finally {
         Arrays.fill(bytes, 0)
+        digest?.let { Arrays.fill(it, 0) }
     }
 }
 

@@ -32,14 +32,16 @@ class CompactLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.value = ""
+        self.tip = None
         self.scramble = LabelReveal(self) if reveal else None
 
-    def display(self, value):
+    def display(self, value, tooltip=None):
         if self.scramble is not None and value != self.value:
             self.scramble.cancel()
         self.value = value
+        self.tip = tooltip
         self.setAccessibleName(value)
-        self.setToolTip(value)
+        self.setToolTip(value if tooltip is None else tooltip)
         elided = self.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, self.width())
         if elided != self.text():
             self.setText(elided)
@@ -48,7 +50,7 @@ class CompactLabel(QLabel):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.display(self.value)
+        self.display(self.value, self.tip)
 
 
 class ReadOnlyFields(QTableWidget):
@@ -189,7 +191,7 @@ class AccountDetailCard(QFrame):
         for pill, label in zip(self.pills, labels):
             pill.display(label)
             pill.setVisible(bool(label))
-        self.pills[-1].setToolTip(recipe.summary)
+        self.pills[-1].display(recipe.detail_entropy, recipe.summary)
         self.entropy_summary.setText(recipe.summary)
         self.entropy_summary.setVisible(bool(recipe.summary))
         self.note.setPlainText(account["note"])

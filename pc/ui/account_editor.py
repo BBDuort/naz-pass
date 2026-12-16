@@ -9,7 +9,6 @@ from .entry_password import PASSWORD_TITLE, EntryPassword
 from .extra_details import ExtraDetails
 from .generator_panel import GeneratorPanel
 from .key2_source import Key2Source
-from .motion import Shake
 from .reveal_widgets import LineReveal
 from .theme import TOKENS
 from .transitions import remaining_page_fade
@@ -76,7 +75,6 @@ class AccountEditor(QWidget):
         actions.addStretch()
         self.generate_button = add_button(actions, GENERATE, self.generate)
         self.primary = add_button(actions, SAVE_ENTRY, self.submit)
-        self.shake = Shake(self.primary)
         self.primary.setProperty("primary", True)
         layout.addLayout(actions)
 
@@ -164,10 +162,10 @@ class AccountEditor(QWidget):
             self.keys.conceal()
         self.keys.setVisible(not manual)
         self.generate_button.setVisible(not manual)
-        self.password.show_recipe(self.params())
+        changed = self.password.show_recipe(self.params())
         matching = self.password.usable()
         can_generate = not manual and self.generator.valid and bool(self.keys.resolved())
-        if not matching:
+        if changed or not matching:
             self.copy_password.reset()
         self.copy_password.setEnabled(matching)
         self.generate_button.setEnabled(can_generate)
@@ -288,9 +286,6 @@ class AccountEditor(QWidget):
                       lambda: engine.generate_secret(key2, **params, derivation=derivation), generated)
 
     def submit(self):
-        if not self.primary.isEnabled():
-            self.shake.trigger()
-            return
         if self.generator.manual or self.password.usable():
             self.save_entry()
         else:

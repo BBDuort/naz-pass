@@ -16,7 +16,7 @@ internal const val SHA_256 = "SHA-256"
 internal const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
 internal const val INVALID_UTF8_TEXT = "Invalid UTF-8 text in vault."
 internal const val INVALID_TEXT_FIELD = "Invalid text field in vault."
-private const val ERASED_CHAR = '\u0000'
+internal const val ERASED_CHAR = '\u0000'
 
 internal inline fun <T> withChars(text: String, action: (CharArray) -> T): T {
     val chars = text.toCharArray()
@@ -45,11 +45,17 @@ internal fun utf8(text: CharSequence): ByteArray {
     }
 }
 
-internal fun decodeUtf8(bytes: ByteArray): String = UTF_8.newDecoder()
-    .onMalformedInput(CodingErrorAction.REPORT)
-    .onUnmappableCharacter(CodingErrorAction.REPORT)
-    .decode(ByteBuffer.wrap(bytes))
-    .toString()
+internal fun decodeUtf8(bytes: ByteArray): String {
+    val decoded = UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+    return try {
+        decoded.toString()
+    } finally {
+        if (decoded.hasArray()) Arrays.fill(decoded.array(), ERASED_CHAR)
+    }
+}
 
 internal fun text(value: Any?): String {
     if (value !is String) throw VaultError(INVALID_TEXT_FIELD)

@@ -4,7 +4,7 @@
 
 | Version | Security updates |
 | --- | --- |
-| 3.1.x | Supported |
+| 4.0.x | Supported |
 | Earlier versions | Unsupported |
 
 This policy covers the desktop and Android apps, the shared vault format,
@@ -16,9 +16,11 @@ and deterministic generation.
   someone obtains a copy. An attacker with the file can try to guess Key 1
   offline. Use a strong, unique Key 1 and keep it separate from the vault.
   Losing Key 1 prevents vault recovery.
-- Use a separate strong Key 2. Someone who obtains it and knows the recipe
-  inputs can reproduce the associated secrets. Saving Key 2 in the vault
-  makes it accessible to anyone who can decrypt that vault.
+- Use separate strong Key 2 values. Someone who obtains a Key 2 and knows the
+  recipe inputs can reproduce the associated generated secrets. Saving Key 2
+  profiles, per-account custom Key 2 overrides, or manually entered passwords
+  inside the vault makes them accessible to anyone who can decrypt that vault
+  with Key 1.
 - The apps rely on a trusted device and operating system during use.
   Malware, keyloggers, someone with access to an unlocked session, and a
   compromised OS can capture keys or decrypted data.
@@ -37,12 +39,29 @@ and deterministic generation.
   buffers are discarded. Android also clears temporary derived-key and
   plaintext byte arrays. Immutable strings, UI copies, crypto provider
   internals, and operating-system copies may remain in memory.
-- Both apps lock after five minutes of inactivity and attempt to clear
-  secrets they copy to the clipboard after 20 seconds. Clipboard managers
-  and other apps can retain copies made before expiry.
-- Android sets `FLAG_SECURE` for screenshot and screen-recording protection
-  and disables app backup. Vault documents saved through a storage provider
-  follow that provider's policies.
+- Both apps default to locking after 5 minutes of inactivity and clearing
+  secrets copied to the clipboard after 20 seconds. Both intervals are
+  configurable per vault (`1–60` minutes for idle auto-lock and `5–300` seconds
+  for clipboard auto-clear) and stored inside the encrypted vault. Clipboard
+  managers and other apps can retain copies made before expiry.
+- Both apps request OS screenshot and screen-recording protection whenever the
+  Gate is shown. While a vault is unlocked, protection follows the in-vault
+  `protect_screenshots` setting (default `true`) and is immediately restored on
+  manual lock or idle timeout. Android toggles `FLAG_SECURE` on the activity
+  window and applies matching Compose `SecureFlagPolicy` settings to dialogs.
+  Windows requests `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE` with a
+  `WDA_MONITOR` fallback, and `WDA_NONE` when disabled) on the main window and
+  dialogs on a best-effort basis depending on OS support. Linux and macOS do not
+  provide equivalent Qt-level capture blocking.
+- Local persistence outside the encrypted vault is strictly limited to
+  non-secret operational state: the local Gate theme preference (`gate_theme`:
+  `carbon` or `clean_light`) stored in Qt `QSettings` on desktop and
+  `SharedPreferences` on Android, plus on Android the Storage Access Framework
+  (SAF) recent-document URI pointer and post-lock write status notice in
+  `SharedPreferences` and the transient encrypted write-recovery journal in
+  `noBackupFilesDir`. Android disables app backup (`allowBackup="false"`,
+  `fullBackupContent="false"`, and `data_extraction_rules.xml`). Vault
+  documents saved through a storage provider follow that provider's policies.
 
 ## Reporting a vulnerability
 

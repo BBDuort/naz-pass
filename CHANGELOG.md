@@ -4,6 +4,62 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.0.0] - 2026-12-17
+
+### Added
+
+- Added the forward-compatible v4 vault schema with unknown extension-field
+  preservation across all levels and automatic in-memory migration of legacy
+  vaults on unlock.
+- Added encrypted Multi-Key 2 profiles and per-account custom Key 2 overrides
+  with live profile management, fingerprints, reference counts, and
+  non-destructive profile detachment across Desktop and Android.
+- Added Manual password mode alongside deterministic Password, Pattern,
+  Passphrase, and PIN recipes on both platforms.
+- Added in-vault settings for Auto-Save (background write queue with 1,600 ms
+  Notepad debounce), configurable Idle Auto-Lock (`1–60` min), configurable
+  Clipboard Auto-Clear (`5–300` s), and `Protect Screenshots`.
+- Added 6 curated built-in themes (`Carbon`, `Pure Black`, `Midnight Slate`,
+  `Clean Light`, `Cool Slate Light`, `Warm Paper`), Live Custom Theme Studio
+  (11 interactive swatches, desktop color dialog / Android RGB + hex sheet,
+  live debounced JSON editor, saved custom themes inside the vault), and a
+  persistent local Gate Light/Dark toggle (`QSettings` / `SharedPreferences`).
+- Added Windows `SetWindowDisplayAffinity` screenshot protection
+  (`WDA_EXCLUDEFROMCAPTURE` with `WDA_MONITOR` fallback) and live
+  `protect_screenshots` toggling on both Windows and Android (always enabled on
+  the Gate and immediately restored on lock or idle timeout).
+- Added Android collapsible account and note trees, touch drag-and-drop
+  reordering, item action menus, Notepad search and undo/redo history,
+  workspace keyboard shortcuts, and adaptive `720 dp+` tablet split-pane layout.
+- Added contributor governance documentation (`AGENTS.md`, `ARCHITECTURE.md`)
+  and the `scripts/check_comments.py` source hygiene gate.
+
+### Changed
+
+- Overhauled Desktop and Android UIs for visual and kinetic parity: single-flow
+  account editor, progressive disclosure drawers (**Recipe & Details**,
+  **Advanced Rules**, **Extra Details**), 128-bit entropy gauge, shared 24-unit
+  tree iconography, animated tab indicator, copy confirmation, search clear
+  button, and instant `0 ms` lock and idle-timeout teardown.
+- Updated `build_apps.py` to verify matching Desktop/Android versions and write
+  versioned artifacts into `app/` (`app/NazPass-PC-v4.0.0.exe` and
+  `app/NazPass-Android-v4.0.0.apk`).
+
+### Fixed
+
+- Hardened memory hygiene by zeroing transient UTF-8 decode, JSON encode, and
+  SHA-256 fingerprint buffers on Android and clearing custom-field cell widgets
+  synchronously on desktop disposal/removal.
+- Enforced `VaultError` on unpaired UTF-8 surrogates in Key 2 on desktop for
+  parity with Android, and guarded fingerprint display against invalid key text.
+- Fixed desktop search clear button staying visible after signal-blocked clear,
+  banner dismissal resurrection when clipboard countdown clears during
+  slide-out, entropy pill tooltip reset on resize, and stale `"Copied"` state
+  across Manual/Generated mode switches.
+- Fixed Android drag-pointer reset across gestures, zero-height row hit-test
+  division guard, preset save/delete checks on failed `session.edit`, and
+  countdown bar restarts on recopy or timeout changes.
+
 ## [3.1.0] - 2026-12-03
 
 ### Added
@@ -116,6 +172,7 @@ milestones below come from their repository checkpoints.
 - Established the PyQt6 desktop vault and modular Python engine as the
   baseline for the Android port.
 
+[4.0.0]: https://github.com/BBDuort/naz-pass/compare/cd03a61...v4.0.0
 [3.1.0]: https://github.com/BBDuort/naz-pass/commit/53a82693c60d2c929977d3c852fcfd7bff1e4320
 [3.0.0]: https://github.com/BBDuort/naz-pass/compare/fb91148...62e1fbd
 [2.6.0]: https://github.com/BBDuort/naz-pass/compare/b5d89ac...fb91148

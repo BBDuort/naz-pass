@@ -81,7 +81,7 @@ private fun CountdownBar(clipboard: SecretClipboard) {
     val seconds = clipboard.seconds
     val ratio = seconds.toFloat() / clipboard.timeoutSeconds
     var progress by remember(clipboard) { mutableFloatStateOf(clipboard.remainingFraction) }
-    LaunchedEffect(clipboard, seconds > 0) {
+    LaunchedEffect(clipboard, seconds > 0, clipboard.timeoutSeconds, clipboard.copiedAt) {
         progress = clipboard.remainingFraction
         while (progress > 0f) withInfiniteAnimationFrameMillis { progress = clipboard.remainingFraction }
     }

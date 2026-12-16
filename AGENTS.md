@@ -10,7 +10,7 @@
 
 - Keep both clients offline-first with zero telemetry. Never send vault data or usage events to a service.
 - Store all vault data, settings, themes and Multi-Key 2 profiles in the single encrypted vault file. Never create an external `settings.json` or a secondary vault.
-- Limit Android persistence outside the vault to the Storage Access Framework (SAF) recent-document URI pointer and the transient write-recovery journal in `noBackupFilesDir`.
+- Limit local persistence outside the vault to the non-secret local `gate_theme` (`carbon` or `clean_light`) preference (Qt `QSettings` on desktop, `SharedPreferences` on Android), plus on Android the Storage Access Framework (SAF) recent-document URI pointer and post-lock write notice in `SharedPreferences` and the transient encrypted write-recovery journal in `noBackupFilesDir`.
 - Every milestone must pass the shared `spec/vectors.json` cases on both platforms and the live exchange through `spec/round_trip.py`. A skipped `LiveVaultRoundTripTest` does not count as a pass.
 
 ## Verification

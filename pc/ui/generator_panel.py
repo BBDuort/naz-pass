@@ -219,7 +219,7 @@ class GeneratorPanel(QWidget):
         self.entropy.setText(presentation.editor_entropy)
         self.gauge.set_bits(presentation.bits)
         self.preset.setCurrentIndex(presentation.preset_index)
-        self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))
+        self.remove.setEnabled(self.preset.currentIndex() >= USER_PRESET_START)
         self.changed.emit()
 
     def apply_preset(self, index):
@@ -235,7 +235,7 @@ class GeneratorPanel(QWidget):
         if presentation.bits is None:
             self.message.emit(presentation.summary)
             return
-        name, ok = QInputDialog.getText(self, "Save Preset", "Preset name")
+        name, ok = QInputDialog.getText(self, SAVE_PRESET, "Preset name")
         if not ok:
             return
         name = name.strip()

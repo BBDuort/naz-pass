@@ -40,6 +40,7 @@ class NotificationBanner(QFrame):
         self.clip = None
         if clear_clipboard is not None:
             self.build_countdown(layout, clear_clipboard)
+        self.has_message = False
         self.fraction = 0.0
         self.slide = Tween(self, TOKENS["banner_ms"], self.place, self.finish)
         self.reset()
@@ -69,6 +70,7 @@ class NotificationBanner(QFrame):
         self.clip.hide()
 
     def notify(self, message, severity="info", *, animate=True):
+        self.has_message = bool(message)
         if not message and not self.has_countdown():
             self.sync_visibility(False, animate)
             return
@@ -103,11 +105,13 @@ class NotificationBanner(QFrame):
         self.setGraphicsEffect(None)
         self.effect = None
         if not self.fraction:
+            self.has_message = False
             self.message.clear()
             self.badge.hide()
             self.hide()
 
     def reset(self):
+        self.has_message = False
         self.slide.stop()
         if self.clip is not None:
             self.animation.stop()
@@ -144,4 +148,4 @@ class NotificationBanner(QFrame):
                 self.animation.stop()
                 self.progress.setValue(0)
                 self.hide_countdown.start(TOKENS["expiry_hold_ms"])
-        self.sync_visibility(bool(self.message.text()) or self.has_countdown())
+        self.sync_visibility(self.has_message or self.has_countdown())

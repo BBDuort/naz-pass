@@ -30,7 +30,8 @@ internal class SecretClipboard(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private var token: String? = null
     private var digest: ByteArray? = null
-    private var copiedAt by mutableStateOf<Long?>(null)
+    var copiedAt by mutableStateOf<Long?>(null)
+        private set
     private val remainingMillis get() = copiedAt?.let { it + timeoutSeconds * SECOND - SystemClock.elapsedRealtime() } ?: 0L
     val remainingFraction get() = (remainingMillis.toFloat() / (timeoutSeconds * SECOND)).coerceIn(0f, 1f)
     var timeoutSeconds by mutableIntStateOf(CLIP_SECONDS)

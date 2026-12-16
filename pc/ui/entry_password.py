@@ -61,14 +61,16 @@ class EntryPassword(SecretField):
             self.entry.setReadOnly(not manual)
             self.entry.setPlaceholderText(MANUAL_HINT if manual else GENERATED_HINT)
         if manual and not switched:
-            return
+            return False
         text = self.manual_text
         if not manual:
             text = self.generated_text if self.generated_for == effective_recipe(params) else ""
-        if switched or text != self.entry.text():
+        changed = switched or text != self.entry.text()
+        if changed:
             with QSignalBlocker(self.entry):
                 self.conceal()
                 self.entry.setText(text)
+        return changed
 
     def snapshot(self):
         return self.entry.text() if self.manual else self.manual_text, self.generated_text

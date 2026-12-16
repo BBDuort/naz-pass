@@ -2,7 +2,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QVBoxLayout, QWidget,
+    QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QWidget,
 )
 
 from . import engine

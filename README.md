@@ -9,10 +9,12 @@ open, edit, and save the same vault format.
 
 | Feature | Desktop | Android |
 | --- | --- | --- |
-| Vault storage | Filesystem picker and atomic file replacement | Android document picker and verified writes with an encrypted recovery journal |
-| Vault contents | Accounts, custom fields, nested folders, notes, and generator presets | Same format and content types |
-| Secret generation | Password, pattern, passphrase, and PIN recipes | Same recipes, word list, and outputs |
-| Session controls | Key rotation, on-demand reveals, auto-lock, and clipboard expiry | Same controls, plus Android screenshot protection |
+| Vault storage | Filesystem picker and atomic file replacement | Android document picker (SAF) and verified writes with an encrypted recovery journal in `noBackupFilesDir` |
+| Vault contents | Collapsible folder trees with drag-and-drop reordering and item menus, encrypted accounts (deterministic recipes and manual passwords), custom fields, encrypted notes with search and undo/redo, generator presets, and encrypted Multi-Key 2 profiles | Same format, trees, drag-and-drop, item menus, notes search/undo, and content types |
+| Secret generation | Password, pattern, passphrase, and PIN recipes plus manual password mode; shared word list and entropy gauge | Same recipes, manual mode, word list, entropy gauge, and identical outputs |
+| Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots` toggle), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
+| Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), and persistent local Gate Light/Dark toggle | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), and persistent local Gate Light/Dark toggle |
+| Layout & navigation | Split-pane explorers, single-flow account editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `F2`, `Ctrl+C`, `Ctrl+Z`/`Ctrl+Y`) | Adaptive phone and side-by-side tablet layout (`720 dp+`), single-flow editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `Ctrl+Z`/`Ctrl+Y`) |
 
 To move between devices, save and close the vault on the first device, then
 transfer the encrypted file and open it with Key 1 on the second device.
@@ -48,11 +50,19 @@ backup and store Key 1 separately.
   identifier, and decimal recipe version in order. Each field is prefixed
   with its decimal byte length and an ASCII colon. New account recipes use
   format 2 and existing recipes retain their format at the saved version.
-  If you choose to remember Key 2, the app saves it inside the encrypted vault.
+- **v4 vault model.** Encrypted vaults store Multi-Key 2 profiles (replacing
+  the legacy single `saved_key2`), optional per-account custom Key 2 overrides,
+  both deterministic and manual password accounts, per-vault settings
+  (Auto-Save, idle lock, clipboard auto-clear, screenshot protection), and
+  saved custom themes. Older vaults migrate automatically in memory without
+  modifying the file on unlock, and unknown JSON extension fields are preserved
+  across edits.
 
 The [shared test vectors](spec/vectors.json) contain example inputs, outputs,
-and vault envelopes. See the [security policy](SECURITY.md) for the threat
-model and vulnerability reporting instructions.
+and vault envelopes. See the [architecture specification](ARCHITECTURE.md) for
+the full v4 vault contract and cross-platform design, and the
+[security policy](SECURITY.md) for the threat model and vulnerability reporting
+instructions.
 
 ## Repository layout
 
@@ -61,7 +71,10 @@ model and vulnerability reporting instructions.
 | `pc/` | Python engine, PyQt6 desktop UI, and pytest suite |
 | `android/` | Kotlin engine, Jetpack Compose UI, Gradle wrapper, and JVM unit tests |
 | `spec/` | Shared test vectors and the Python side of the live interoperability test |
+| `scripts/` | Source hygiene checks (`check_comments.py`) |
 | `build_apps.py` | Desktop and Android packaging script |
+| `ARCHITECTURE.md` | System architecture, v4 vault contract, and UI parity map |
+| `SECURITY.md` | Security policy, threat model, and vulnerability reporting |
 
 ## Desktop setup, build, and tests
 

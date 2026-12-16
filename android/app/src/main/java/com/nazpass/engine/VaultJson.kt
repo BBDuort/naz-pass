@@ -65,8 +65,14 @@ internal object VaultJson {
 
     fun encode(value: Any?): ByteArray {
         val writer = StringWriter()
-        factory.createGenerator(writer).use { writeValue(it, value) }
-        return utf8(writer.buffer)
+        try {
+            factory.createGenerator(writer).use { writeValue(it, value) }
+            return utf8(writer.buffer)
+        } finally {
+            val buffer = writer.buffer
+            for (i in 0 until buffer.length) buffer.setCharAt(i, ERASED_CHAR)
+            buffer.setLength(0)
+        }
     }
 
     private fun readValue(parser: JsonParser): Any? = when (parser.currentToken()) {

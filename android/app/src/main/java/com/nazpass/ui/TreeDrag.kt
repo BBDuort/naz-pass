@@ -64,7 +64,7 @@ private data class DropRow(val folder: Boolean, val coordinates: LayoutCoordinat
     fun hit(id: String, y: Float): DropTarget? {
         if (!coordinates.isAttached) return null
         val bounds = coordinates.rect()
-        if (y !in bounds.top..bounds.bottom) return null
+        if (bounds.height <= 0f || y !in bounds.top..bounds.bottom) return null
         val fraction = (y - bounds.top) / bounds.height
         val zone = when {
             id == ROOT_FOLDER_ID -> DropZone.Into
@@ -82,7 +82,7 @@ private fun LayoutCoordinates.rect() = Rect(positionInRoot(), size.toSize())
 internal class DragSurface(val drag: TreeDrag) {
     private val rows = mutableMapOf<String, DropRow>()
     var viewport: LayoutCoordinates? = null
-    var pointer = Offset.Zero
+    var pointer: Offset? = null
 
     fun register(node: TreeNode, coordinates: LayoutCoordinates) {
         rows[node.id] = DropRow(node is FolderNode, coordinates)
@@ -94,9 +94,10 @@ internal class DragSurface(val drag: TreeDrag) {
     }
 
     fun track() {
+        val point = pointer
         val bounds = viewport?.takeIf { it.isAttached }?.rect()
-        val target = if (bounds == null || pointer !in bounds) null else {
-            rows.firstNotNullOfOrNull { (id, row) -> row.hit(id, pointer.y) }
+        val target = if (point == null || bounds == null || point !in bounds) null else {
+            rows.firstNotNullOfOrNull { (id, row) -> row.hit(id, point.y) }
         }
         drag.hover(target)
     }
@@ -113,7 +114,7 @@ internal fun rememberDragSurface(drag: TreeDrag, scroll: ScrollState): DragSurfa
         while (drag.source != null) {
             delay(SCROLL_INTERVAL_MS)
             val bounds = surface.viewport?.takeIf { it.isAttached }?.rect() ?: break
-            val point = surface.pointer
+            val point = surface.pointer ?: continue
             if (point !in bounds) continue
             surface.track()
             when {
@@ -188,12 +189,22 @@ internal fun DragHandle(
         .clickable(onClick = open).onGloballyPositioned { handle = it }
         .pointerInput(surface, id) {
             detectDragGestures(
-                onDragStart = { if (touch()) drag.start(id) },
-                onDragCancel = { drag.cancel() },
+                onDragStart = { start ->
+                    if (touch()) {
+                        surface.pointer = handle?.takeIf { it.isAttached }?.localToRoot(start)
+                        drag.start(id)
+                        surface.track()
+                    }
+                },
+                onDragCancel = {
+                    surface.pointer = null
+                    drag.cancel()
+                },
                 onDragEnd = {
                     if (drag.source == id) {
                         surface.track()
                         val target = drag.target
+                        surface.pointer = null
                         drag.cancel()
                         if (target != null && touch()) move(id, target)
                     }

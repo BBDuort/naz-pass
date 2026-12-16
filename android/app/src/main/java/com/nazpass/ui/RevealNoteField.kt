@@ -20,7 +20,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
 
 private const val SCRAMBLE_HOLD_MS = 120
@@ -32,16 +31,10 @@ private const val WAVE_WIDTH = 4
 private const val GLYPH_STRIDE = 17
 
 @Composable
-internal fun RevealText(
-    value: String,
-    style: TextStyle,
-    maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip,
-) {
+internal fun RevealText(value: String, style: TextStyle) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val elapsed = rememberRevealElapsed(enabled = true, hasText = value.isNotEmpty())
-    Text(value, Modifier.revealText(value, style, elapsed, { layout }), style = style,
-        maxLines = maxLines, overflow = overflow, onTextLayout = { layout = it })
+    Text(value, Modifier.revealText(value, style, elapsed, { layout }), style = style, onTextLayout = { layout = it })
 }
 
 @Composable

@@ -177,6 +177,7 @@ def _password(c, pools, alphabet, stream):
 def fingerprint(key2):
     if not key2:
         return "-" * FINGERPRINT_LENGTH
+    _text(key2)
     return hashlib.sha256(key2.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
 
 
@@ -198,6 +199,7 @@ def generate_secret(key2, label, identifier, version, mode, config, *, derivatio
         raise VaultError("Manual passwords cannot be generated.")
     if not isinstance(key2, str) or not key2:
         raise VaultError("Enter Key 2 to generate a password.")
+    _text(key2)
     _text(label)
     _text(identifier)
     _version(version)

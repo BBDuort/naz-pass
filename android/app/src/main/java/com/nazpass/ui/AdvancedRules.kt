@@ -51,16 +51,18 @@ internal fun AdvancedRules(
         val folded = name.caseFold()
         folded != Ui.custom.caseFold() && presets.none { it.name.caseFold() == folded }
     }, cancel = { savingPreset = false }) { name ->
-        session.edit { it.copy(presets = it.presets + PresetItem(name, recipe.mode, recipe.config)) }
-        draft.presetChoice = name
-        savingPreset = false
+        if (session.edit { it.copy(presets = it.presets + PresetItem(name, recipe.mode, recipe.config)) }) {
+            draft.presetChoice = name
+            savingPreset = false
+        }
     }
     if (deletingPreset && selected != null) Sheet(Ui.deletePreset, { deletingPreset = false }) {
         Text(selected.name)
         Primary(Ui.delete) {
-            session.edit { it.copy(presets = it.presets - selected) }
-            draft.presetChoice = null
-            deletingPreset = false
+            if (session.edit { it.copy(presets = it.presets - selected) }) {
+                draft.presetChoice = null
+                deletingPreset = false
+            }
         }
     }
 }

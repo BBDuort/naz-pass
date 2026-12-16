@@ -60,6 +60,10 @@ class SearchField(QLineEdit):
         self.setTextMargins(0, 0, TOKENS["clear_size"], 0)
         self.clear_button = ClearButton(self)
 
+    def clear(self):
+        super().clear()
+        self.clear_button.sync(self.text())
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         size = TOKENS["clear_size"]

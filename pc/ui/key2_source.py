@@ -16,6 +16,7 @@ SESSION_TITLE = "Enter manually (not saved)"
 DETACHED_TITLE = "Detached profile"
 CUSTOM_DETAIL = "Custom"
 SESSION_DETAIL = "Manual / Unsaved"
+INVALID_KEY = "Invalid key text"
 
 
 def find_profile(profiles, profile_id):
@@ -40,7 +41,11 @@ class FingerprintBadge(QLabel):
         self.show_key("")
 
     def show_key(self, key):
-        self.setText(f"{FINGERPRINT_TITLE}  {engine.fingerprint(key)}")
+        try:
+            value = engine.fingerprint(key)
+        except engine.VaultError:
+            value = INVALID_KEY
+        self.setText(f"{FINGERPRINT_TITLE}  {value}")
 
 
 class Key2Source(QWidget):

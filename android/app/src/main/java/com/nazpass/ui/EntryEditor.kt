@@ -16,9 +16,10 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
     }
     val estimate = presentation.estimate?.takeIf { draft.numericError == null }
     val validSettings = estimate != null
-    val fingerprint = if (draft.manual) null else keyFingerprint(draft.keys.resolved)
+    val keyText = if (draft.manual) "" else draft.keys.resolved
+    val fingerprint = remember(draft.manual, keyText) { if (draft.manual) null else keyFingerprint(keyText) }
     val canGenerate = !draft.generating && validSettings && draft.versionValid &&
-        fingerprint != null && draft.keys.resolved.isNotEmpty()
+        fingerprint != null && keyText.isNotEmpty()
     val needsGeneration = draft.needsGeneration
     val width = Modifier.widthIn(max = formWidth).fillMaxWidth()
     DisposableEffect(draft) { onDispose { draft.cancelGeneration() } }
@@ -100,10 +101,10 @@ private fun EditorGroup(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun Identity(session: VaultSession, data: VaultData, draft: EntryDraft) {
     val recipe = draft.recipe
-    Field(Ui.label, recipe.label, { draft.recipe = recipe.copy(label = it) }, revealOnOpen = true)
-    Field(Ui.login, recipe.login, { draft.recipe = recipe.copy(login = it) }, revealOnOpen = true)
+    Field(Ui.label, recipe.label, { draft.recipe = draft.recipe.copy(label = it) }, revealOnOpen = true)
+    Field(Ui.login, recipe.login, { draft.recipe = draft.recipe.copy(login = it) }, revealOnOpen = true)
     if (data.identifiers.isNotEmpty()) Choice(Ui.logins, Ui.logins, data.identifiers, revealOptions = true) {
-        draft.recipe = recipe.copy(login = data.identifiers[it])
+        draft.recipe = draft.recipe.copy(login = data.identifiers[it])
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
         Action(Ui.addLogin, recipe.login.isNotBlank() && recipe.login !in data.identifiers) {

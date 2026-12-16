@@ -140,6 +140,13 @@ class GeneratorTests(unittest.TestCase):
         })
         engine.validate_vault(vault)
 
+    def test_unpaired_surrogate_key2_raises_vault_error(self):
+        invalid_key = "\ud800"
+        with self.assertRaises(engine.VaultError):
+            engine.fingerprint(invalid_key)
+        with self.assertRaises(engine.VaultError):
+            engine.generate_secret(invalid_key, "fb", "a@gmail.com", 1, "password", {})
+
 
 class SharedVaultTests(unittest.TestCase):
     def test_save_retries_when_another_writer_holds_the_commit_lock(self):

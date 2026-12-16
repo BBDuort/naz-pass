@@ -7,7 +7,7 @@ import unittest
 from threading import Event
 from unittest.mock import MagicMock, patch
 
-from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QSettings, QTimer, Qt
+from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QSettings, QSignalBlocker, QTimer, Qt
 from PyQt6.QtGui import QColor, QContextMenuEvent, QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -2614,3 +2614,70 @@ class DesktopTests(unittest.TestCase):
             second.reset()
             second.close()
             second.deleteLater()
+
+    def test_blocked_search_clear_hides_clear_button(self):
+        field = self.w.explorer.search
+        button = field.clear_button
+        field.setText("filter")
+        button.fade.settle()
+        self.assertTrue(button.isVisible())
+        with QSignalBlocker(field):
+            field.clear()
+        button.fade.settle()
+        self.assertTrue(button.isHidden())
+
+    def test_banner_countdown_clear_during_slide_out_keeps_cleared_message_hidden(self):
+        banner = self.w.banner
+        banner.notify("Temporary notice")
+        banner.slide.settle()
+        self.assertTrue(banner.isVisible())
+        banner.clear()
+        self.assertTrue(banner.slide.running)
+        banner.countdown(None)
+        banner.slide.settle()
+        self.assertFalse(banner.isVisible())
+        self.assertEqual(banner.message.text(), "")
+
+    def test_detail_entropy_pill_keeps_summary_tooltip_after_resize(self):
+        w = self.w
+        w.load_form(self.entry)
+        pill = w.detail.pills[-1]
+        expected = w.detail.entropy_summary.text()
+        self.assertEqual(pill.toolTip(), expected)
+        w.detail.recipe.toggle.click()
+        w.detail.recipe.slide.settle()
+        pill.resize(pill.width() + 20, pill.height())
+        self.app.processEvents()
+        self.assertEqual(pill.toolTip(), expected)
+
+    def test_mode_switch_resets_copy_confirmation_for_other_mode_password(self):
+        w = self.w
+        w.load_form(self.entry)
+        w.edit_entry()
+        editor = w.editor
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+            editor.copy_password.click()
+            self.assertEqual(editor.copy_password.text(), COPIED)
+            self.set_mode(engine.MANUAL)
+            editor.password.entry.setText("manual-secret")
+            editor.copy_password.click()
+            self.assertEqual(editor.copy_password.text(), COPIED)
+            self.set_mode(self.entry["mode"])
+            self.assertEqual(editor.copy_password.text(), COPY)
+            self.assertFalse(editor.copy_password.hold.isActive())
+
+    def test_extra_details_load_none_synchronously_clears_field_cells(self):
+        w = self.w
+        w.load_form(self.entry)
+        w.edit_entry()
+        extra = w.editor.extra
+        extra.add_field()
+        key_cell = extra.fields.cellWidget(0, 0)
+        value_cell = extra.fields.cellWidget(0, 1)
+        key_cell.setText("Recovery")
+        value_cell.setText("secret-value")
+        extra.load(None)
+        self.assertEqual(extra.fields.rowCount(), 0)
+        self.assertEqual(key_cell.text(), "")
+        self.assertEqual(value_cell.text(), "")
+        self.assertIsNone(key_cell.original_field)
