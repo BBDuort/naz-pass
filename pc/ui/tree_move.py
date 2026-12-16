@@ -1,5 +1,3 @@
-"""Shared item indexing, presentation and moves for the vault explorers."""
-
 from PyQt6.QtCore import QMimeData, Qt, pyqtSignal
 from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QAbstractItemView, QStyle, QTreeWidget, QTreeWidgetItem
@@ -94,7 +92,6 @@ class MoveTree(QTreeWidget):
         item = self.currentItem()
         if item is None or item.parent() is None:
             return
-        # The dictionary owns the move. Qt's default startDrag may also delete the source row.
         drag = QDrag(self)
         mime = QMimeData()
         mime.setData(NODE_MIME, item.data(0, ROLE).encode())

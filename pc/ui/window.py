@@ -1,5 +1,3 @@
-"""Main window, background task lifecycle and clipboard countdown."""
-
 import os
 
 from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSlot

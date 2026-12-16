@@ -1,5 +1,3 @@
-"""Live widget transitions for navigation and theme changes."""
-
 from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QPropertyAnimation, Qt, QVariantAnimation
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QGraphicsOpacityEffect, QStackedWidget, QTabWidget, QWidget
@@ -44,7 +42,6 @@ def fade_current_page(container):
     page = container.currentWidget()
     if page is None or not page.isVisible():
         return
-    # Qt cannot composite nested widget opacity effects reliably.
     window = container.window()
     fade = window.findChild(PageFade, options=Qt.FindChildOption.FindDirectChildrenOnly)
     if fade is None:
@@ -74,7 +71,6 @@ class FadeTabs(QTabWidget):
 
 
 class ThemeTransition(QWidget):
-    """Fade through a slate surface and apply the complete palette near the midpoint."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -106,7 +102,6 @@ class ThemeTransition(QWidget):
             self.hide()
 
     def update_theme(self, position):
-        # Peak at the midpoint, then smooth both ends of the coverage curve.
         coverage = 4 * position * (1 - position)
         self.veil.setAlphaF(coverage * coverage * (3 - 2 * coverage))
         dark = position < TOKENS["theme_swap_position"]

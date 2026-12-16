@@ -1,5 +1,3 @@
-"""Inline notifications with an independent clipboard expiry indicator."""
-
 from PyQt6.QtCore import QAbstractAnimation, QPropertyAnimation, QTimer, Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QWidget
 

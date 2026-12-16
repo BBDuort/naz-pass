@@ -1,5 +1,3 @@
-"""Deterministic secret generation and recipe validation."""
-
 import hashlib
 import math
 from string import ascii_lowercase, ascii_uppercase, digits
@@ -38,7 +36,6 @@ def _integer(value, minimum, maximum, label):
 
 
 def _version(value):
-    # Existing vault recipes can exceed the editable version range.
     if type(value) is not int or value < LIMITS["version"][0]:
         raise VaultError("Version must be a positive integer.")
 
@@ -126,7 +123,6 @@ def _alphabet(pools):
 
 
 def estimate_entropy(mode: str, config: dict) -> tuple[float, str]:
-    """Ideal pool-size estimate. Password minima and byte-mapping bias are not modeled."""
     c = _settings(mode, config)
     if mode == "password":
         size = len(_alphabet(_password_pools(c)))
@@ -153,18 +149,15 @@ def _width(size):
 
 
 def _draw(pool, stream):
-    # Original single-byte mapping for ordinary pools. Wider alphabets need more bytes.
     index = int.from_bytes(bytes(next(stream) for _ in range(_width(len(pool)))), "big")
     return pool[index % len(pool)]
 
 
 def _password(c, pools, alphabet, stream):
-    # Default minima preserve the original pool order, fill order and Fisher-Yates bytes.
     slots = [pool for name, pool in pools.items() for _ in range(c[f"min_{name}"])]
     slots.extend([alphabet] * (c["length"] - len(slots)))
     chars = [_draw(pool, stream) for pool in slots]
     if c["start_with_letter"] and not any(ch in LETTERS for ch in chars):
-        # Replace only a slot whose original pool permits the replacement.
         pos = next(i for i, pool in enumerate(slots) if any(ch in LETTERS for ch in pool))
         chars[pos] = _draw("".join(ch for ch in slots[pos] if ch in LETTERS), stream)
     for i in range(len(chars) - 1, 0, -1):
@@ -241,7 +234,6 @@ def generate_secret(key2, label, identifier, version, mode, config, *, derivatio
 
 def generate_password(key2: str, label: str, email: str, version: int,
                       length: int, rules: dict) -> str:
-    """Original public API for standard passwords."""
     if not isinstance(rules, dict) or rules.keys() != POOLS.keys():
         raise VaultError("Supply all four character rules.")
     return generate_secret(key2, label, email, version, "password", {"length": length, **rules})

@@ -1,5 +1,3 @@
-"""Encrypted note tree and editor."""
-
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout, QInputDialog, QMenu, QSplitter, QVBoxLayout, QWidget,

@@ -1,6 +1,5 @@
 package com.nazpass.engine
 
-/** Stable byte-to-word mapping for deterministic passphrases. */
 val WORDS: List<String> = java.util.Collections.unmodifiableList(listOf(
     "acorn", "amber", "apple", "apron", "arch", "arrow", "aspen", "atlas",
     "atom", "attic", "autumn", "awake", "axle", "azure", "aisle", "arena",

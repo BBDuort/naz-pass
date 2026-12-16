@@ -1,5 +1,3 @@
-"""Desktop regressions using temporary vaults and a private Qt test session."""
-
 import json
 import os
 from pathlib import Path

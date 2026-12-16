@@ -1,5 +1,3 @@
-"""Session-only desktop palettes and shared component styles."""
-
 from PyQt6.QtCore import QLineF, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import QApplication, QProxyStyle, QStyle
@@ -179,7 +177,6 @@ QLabel[severity="success"] {{ color: {success}; border: {border_width}px solid {
 
 
 class VaultStyle(QProxyStyle):
-    """Draw a scale-independent checkbox indicator using Qt's native state flags."""
 
     def __init__(self):
         super().__init__("Fusion")

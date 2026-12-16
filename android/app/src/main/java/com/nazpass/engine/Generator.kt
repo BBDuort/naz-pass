@@ -137,7 +137,6 @@ private fun checkInteger(value: Any?, range: IntRange, label: String) {
 
 internal fun checkedVersion(value: Any?): Number {
     val number = exactInteger(value)
-    // Existing vault recipes can exceed the editable version range.
     if (number == null || number.signum() < 1) throw VaultError(INVALID_VERSION)
     return value as Number
 }
@@ -213,7 +212,6 @@ internal fun alphabet(pools: Map<String, IntArray>): IntArray {
     return characters.toIntArray()
 }
 
-/** Ideal pool-size estimate. Password minima and byte-mapping bias are outside the estimate. */
 fun estimateEntropy(mode: Any?, config: Any? = emptyMap<String, Any>()): EntropyEstimate {
     val c = settings(mode, config)
     return when (mode) {
@@ -429,7 +427,6 @@ fun generateSecret(
     }
 }
 
-/** Original public API for standard passwords. */
 fun generatePassword(key2: String, label: String, email: String, version: Number, length: Int, rules: Any?): String {
     if (rules !is Map<*, *> || rules.keys != POOLS.keys) throw VaultError(MISSING_CHARACTER_RULES)
     return generateSecret(key2, label, email, version, PASSWORD, mapOf(LENGTH_KEY to length) + rules)

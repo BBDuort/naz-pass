@@ -1,5 +1,3 @@
-"""Account explorer and destination folder picker."""
-
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -170,7 +168,7 @@ class AccountsTree(QGroupBox):
             return
         node = self.current()
         if not self.workspace.select(node if node["type"] == "account" else None):
-            if self.root is None:  # Inactivity closed the discard dialog and disposed this tree.
+            if self.root is None:
                 return
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(previous)

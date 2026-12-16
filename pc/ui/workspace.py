@@ -1,5 +1,3 @@
-"""Unlocked vault workspace with account and notepad tabs."""
-
 import hmac
 from copy import deepcopy
 
@@ -28,7 +26,6 @@ ACCOUNT_SPLITTER_SIZES = (255, 565)
 
 
 def clear_containers(value):
-    """Release nested vault values even when another component holds a container reference."""
     if isinstance(value, (dict, list)):
         children = value.values() if isinstance(value, dict) else value
         for child in children:

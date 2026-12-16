@@ -1,5 +1,3 @@
-"""Public desktop vault and deterministic password API."""
-
 from .generator import (
     DEFAULTS, DERIVATION_FIELD, DIGITS, FRAMED_DERIVATION, LEGACY_DERIVATION, LIMITS, LOOKALIKE_CHARACTERS, LOWER, POOLS, SYMBOLS, TOKENS, UPPER, WORDS,
     estimate_entropy, fingerprint, generate_password, generate_secret,

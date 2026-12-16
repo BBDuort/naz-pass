@@ -1,5 +1,3 @@
-"""Regression checks for portable derivation and desktop vault migration."""
-
 import base64
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
@@ -313,7 +311,6 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(engine.load_vault(path, b"old key"), migrated)
 
     def test_encrypted_legacy_vault(self):
-        # Construct the old envelope independently of the current writer.
         legacy_id = engine.new_id()
         legacy = {"emails": ["a@gmail.com"], "notes": "original note", "accounts": [{
             "id": legacy_id, "label": "fb", "email": "a@gmail.com", "version": 1001,

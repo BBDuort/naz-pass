@@ -1,5 +1,3 @@
-"""Build the desktop executable and Android debug APK."""
-
 import argparse
 import os
 from pathlib import Path
@@ -8,6 +6,7 @@ import subprocess
 import sys
 
 
+BUILD_DESCRIPTION = "Build the desktop executable and Android debug APK."
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "apps"
 DESKTOP_BUILD = ROOT / "build" / "desktop"
@@ -43,7 +42,7 @@ def build_android():
 
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__,
+        description=BUILD_DESCRIPTION,
         epilog="With no flags, build the desktop executable first, then the Android APK.",
     )
     parser.add_argument("--pc", action="store_true", help="Build the desktop executable.")

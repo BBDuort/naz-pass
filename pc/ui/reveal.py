@@ -1,5 +1,3 @@
-"""Paint glyph substitutions over the unsettled ranges of a Qt text layout."""
-
 from bisect import bisect_left
 from unicodedata import category
 

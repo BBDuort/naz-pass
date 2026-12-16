@@ -1,5 +1,3 @@
-"""Coordinate the disk commit boundary between the worker and window."""
-
 from enum import Enum, auto
 from threading import Lock
 

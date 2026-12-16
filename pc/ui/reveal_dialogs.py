@@ -1,5 +1,3 @@
-"""Animate a prefilled native input dialog without replacing its static entry point."""
-
 from PyQt6.QtCore import QEvent, QObject, QTimer
 from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit
 

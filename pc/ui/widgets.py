@@ -1,5 +1,3 @@
-"""Shared controls, dialogs and desktop styling."""
-
 import re
 
 from PyQt6.QtCore import QPointF, QRectF, Qt

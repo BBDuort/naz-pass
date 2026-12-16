@@ -1,5 +1,3 @@
-"""Connect the reveal renderer to Qt line edits, labels, notes, and item views."""
-
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt6.QtGui import QPainter, QPalette, QTextCharFormat, QTextLayout
 from PyQt6.QtWidgets import QLineEdit, QStyle, QStyledItemDelegate, QStyleOptionFrame, QStyleOptionViewItem

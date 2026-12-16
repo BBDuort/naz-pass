@@ -1,5 +1,3 @@
-"""Check the deterministic generator against its fixed interoperability vector."""
-
 from . import POOLS, generate_password
 
 

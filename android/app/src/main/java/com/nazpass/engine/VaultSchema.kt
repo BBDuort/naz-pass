@@ -132,8 +132,6 @@ private fun matchesPhrase(password: String, config: Settings): Boolean {
     }
     val words = if (config.bool(CAPITALIZE_KEY)) CAPITALIZED_WORDS else LOWERCASE_WORDS
     val separator = config.string(SEPARATOR_KEY)
-    // Words are ASCII. UTF-16 offsets are safe here because separators are matched in full.
-    // Try every possible word boundary when a separator is empty or occurs inside a word.
     var positions = setOf(0)
     repeat(config.int(WORD_COUNT_KEY)) { index ->
         val prefix = if (index == 0) "" else separator
@@ -187,7 +185,6 @@ private val LEGACY_ACCOUNT_FIELDS = setOf(
     ID_FIELD, LABEL_FIELD, LEGACY_EMAIL_FIELD, VERSION_FIELD, LENGTH_KEY, LEGACY_RULES_FIELD, PASSWORD_FIELD,
 )
 
-// Generator validation has already checked every key and value.
 private fun validatedConfig(raw: Any?): Map<String, Any> {
     return (raw as Map<*, *>).entries.associate { (key, value) -> key as String to requireNotNull(value) }
 }

@@ -1,5 +1,3 @@
-"""Vault tree structure, validation and migration of older account formats."""
-
 import uuid
 
 from .generator import (
@@ -10,7 +8,7 @@ from .vault_crypto import VaultError
 from .wordlist import WORDS
 
 
-MAX_TREE_DEPTH = 20  # The root is level zero. Notes may live in the deepest folder.
+MAX_TREE_DEPTH = 20
 MIN_WORD_LENGTH = min(map(len, WORDS))
 MAX_WORD_LENGTH = max(map(len, WORDS))
 ITEM_UUID_VERSION = 4
@@ -49,7 +47,6 @@ def _matches_phrase(password, c):
             return False
         password = password[:-digits]
     words = {word.title() if c["capitalize"] else word for word in WORDS}
-    # Separators can be empty or occur inside words. Track all possible word boundaries.
     positions = {0}
     for index in range(c["word_count"]):
         separator = c["separator"] if index else ""

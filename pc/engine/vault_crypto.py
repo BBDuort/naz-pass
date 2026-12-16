@@ -1,5 +1,3 @@
-"""Authenticated vault encryption and atomic file storage."""
-
 import base64
 import errno
 import hashlib
@@ -31,11 +29,10 @@ COMMIT_LOCK_RETRY_SECONDS = 0.05
 
 
 class VaultError(ValueError):
-    """An error suitable for display without revealing secret values."""
+    pass
 
 
 def _validated(vault, *, migrate=False):
-    # The schema and generator share VaultError. Resolve the schema at the I/O boundary.
     from . import vault_schema
 
     if migrate:

@@ -55,7 +55,6 @@ internal object VaultJson {
     }
 
     fun encode(value: Any?): ByteArray {
-        // A character writer keeps supplementary code points intact for UTF-8 encoding.
         val writer = StringWriter()
         factory.createGenerator(writer).use { writeValue(it, value) }
         return utf8(writer.buffer)

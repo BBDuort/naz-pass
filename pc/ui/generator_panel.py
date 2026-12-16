@@ -1,5 +1,3 @@
-"""Generator settings, vault presets and live pool-size estimates."""
-
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QGridLayout,

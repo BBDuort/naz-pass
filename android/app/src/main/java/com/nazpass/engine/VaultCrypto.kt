@@ -50,7 +50,6 @@ object VaultCrypto {
     fun loadVault(envelope: ByteArray, key: CharArray): VaultData = decrypt(envelope, textKey(key, INVALID_VAULT_FILE))
     fun loadVault(envelope: ByteArray, key: ByteArray): VaultData = decrypt(envelope, rawKey(key))
 
-    /** The caller owns the stream and closes it. */
     fun loadVault(source: InputStream, key: String): VaultData = withPassword(key) { loadVault(source, it) }
     fun loadVault(source: InputStream, key: CharArray): VaultData = loadVault(read(source), key)
     fun loadVault(source: InputStream, key: ByteArray): VaultData = loadVault(read(source), key)
@@ -63,7 +62,6 @@ object VaultCrypto {
     fun saveVault(key: CharArray, vault: VaultData): ByteArray = encrypt(vault, textKey(key, VAULT_SAVE_ERROR))
     fun saveVault(key: ByteArray, vault: VaultData): ByteArray = encrypt(vault, rawKey(key))
 
-    /** The caller owns the stream and closes it. */
     fun saveVault(destination: OutputStream, key: String, vault: VaultData) =
         withPassword(key) { saveVault(destination, it, vault) }
 
@@ -147,8 +145,6 @@ object VaultCrypto {
         deriveUtf8Key(password, salt, PBKDF2_ITERATIONS, AES_KEY_BYTES, errorMessage)
     }
 
-    // PBEKeySpec takes characters. A raw desktop key can contain any byte sequence.
-    // AES_KEY_BYTES is one SHA-256 block, so PBKDF2 needs only block index 1.
     private fun rawKey(password: ByteArray): (ByteArray) -> ByteArray = { salt ->
         if (password.isEmpty()) throw VaultError(MISSING_VAULT_KEY)
         val mac = Mac.getInstance(HMAC_ALGORITHM)
@@ -214,9 +210,7 @@ object VaultCrypto {
             try {
                 Files.deleteIfExists(temp)
             } catch (_: IOException) {
-                // Keep the original write or rename error.
             } catch (_: SecurityException) {
-                // Keep the original write or rename error.
             }
         }
     }

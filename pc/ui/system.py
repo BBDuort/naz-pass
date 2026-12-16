@@ -1,5 +1,3 @@
-"""Platform clipboard, vault file operations and background worker."""
-
 import os
 import tempfile
 from pathlib import Path
@@ -9,7 +7,6 @@ from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from . import engine
 
 
-# Keep the former single-file layouts protected alongside current package modules.
 LEGACY_SOURCE_NAMES = {"engine.py", "ui.py"}
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 2
@@ -24,7 +21,6 @@ PROTECTED_NAMES = _source_filenames(Path(__file__).resolve().parents[1]) | LEGAC
 
 
 def windows_clipboard(owner, text=None, expected_sequence=None):
-    """Return the sequence after a copy, or whether a guarded clear succeeded."""
     import ctypes as c
     from ctypes import wintypes as w
 
@@ -68,7 +64,6 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
         private = user.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
         if not private:
             raise OSError("Could not register clipboard privacy format")
-        # Publish the history/sync exclusion and Unicode text in the same transaction.
         for fmt, data in ((private, b"\x01"), (CF_UNICODETEXT, (text + "\0").encode("utf-16-le"))):
             block = kernel.GlobalAlloc(GMEM_MOVEABLE, len(data))
             if not block:
@@ -83,13 +78,12 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
                     kernel.GlobalUnlock(block)
                 if not user.SetClipboardData(fmt, block):
                     raise OSError("Could not publish clipboard data")
-                block = None  # Windows now owns this allocation.
+                block = None
             finally:
                 if block:
                     kernel.GlobalFree(block)
     finally:
         user.CloseClipboard()
-    # Windows finalizes synthesized formats and their sequence number on close.
     return sequence()
 
 
@@ -112,7 +106,6 @@ def create_vault(path, key, replace, *, expected_revision=None):
         revision = engine.save_vault(path, key, vault, expected_revision=expected_revision)
         return vault, revision
 
-    # Publish the encrypted vault without overwriting a file created in the meantime.
     try:
         with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
             staged = os.path.join(directory, "vault")

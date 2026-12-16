@@ -1,5 +1,3 @@
-"""Start the desktop vault without writing application bytecode to disk."""
-
 import sys
 
 sys.dont_write_bytecode = True

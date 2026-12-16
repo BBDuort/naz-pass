@@ -1,5 +1,3 @@
-"""PC steps of the live PC and Android interoperability test."""
-
 import argparse
 import base64
 import hashlib

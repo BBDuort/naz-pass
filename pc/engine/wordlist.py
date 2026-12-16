@@ -1,5 +1,3 @@
-"""Stable byte-to-word mapping for deterministic passphrases. Preserve this order."""
-
 WORDS = (
     "acorn", "amber", "apple", "apron", "arch", "arrow", "aspen", "atlas",
     "atom", "attic", "autumn", "awake", "axle", "azure", "aisle", "arena",

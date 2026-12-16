@@ -1,5 +1,3 @@
-"""Shared preset and generator recipe presentation."""
-
 from dataclasses import dataclass
 
 from . import engine

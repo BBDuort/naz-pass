@@ -1,5 +1,3 @@
-"""Read-only account inspection and recipe summary."""
-
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import (
@@ -17,7 +15,6 @@ RECIPE_PILL_COUNT = 6
 
 
 class CompactLabel(QLabel):
-    """Keep long vault values on one line and expose the full text on hover."""
     def __init__(self, *, reveal=False):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

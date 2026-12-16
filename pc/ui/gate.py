@@ -1,5 +1,3 @@
-"""Vault creation and unlock screen."""
-
 import os
 
 from PyQt6.QtCore import Qt
