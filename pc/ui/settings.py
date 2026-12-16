@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
+from .key2_profiles import ProfileManager
 from .palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, supported_color
 from .theme import TOKENS
 from .widgets import PrivateNoteEdit, StyledComboBox, StyledSpinBox, add_button
@@ -29,14 +30,17 @@ def hint(layout, text):
 class SettingsView(QScrollArea):
     changed = pyqtSignal(str)
 
-    def __init__(self, settings, copy, change_key):
+    def __init__(self, vault, copy, change_key):
         super().__init__()
-        self.settings = settings
+        self.settings = vault["settings"]
         self.setWidgetResizable(True)
         body = QWidget()
         body.setObjectName("settingsBody")
-        columns = QHBoxLayout(body)
-        columns.setContentsMargins(*TOKENS["settings_margins"])
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(*TOKENS["settings_margins"])
+        layout.setSpacing(TOKENS["settings_spacing"])
+        columns = QHBoxLayout()
+        layout.addLayout(columns)
         columns.setSpacing(TOKENS["settings_column_spacing"])
         appearance, session = QVBoxLayout(), QVBoxLayout()
         for column in (appearance, session):
@@ -44,6 +48,8 @@ class SettingsView(QScrollArea):
             columns.addLayout(column, 1)
         self.build_appearance(appearance, copy)
         self.build_session(session, change_key)
+        self.profiles = ProfileManager(vault, copy)
+        layout.addWidget(self.profiles, 1)
         self.setWidget(body)
 
     def build_appearance(self, layout, copy):

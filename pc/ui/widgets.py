@@ -1,5 +1,3 @@
-import re
-
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
@@ -8,6 +6,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
+from .note_separators import PARAGRAPH_SEPARATOR, NoteSeparators
 from .reveal import RevealAnimation
 from .reveal_widgets import LabelReveal, LineReveal, paint_note_reveal
 from .theme import TOKENS
@@ -201,17 +200,11 @@ class PrivateLineEdit(_PrivateClipboard, QLineEdit):
         self.insert("")
 
 
-PARAGRAPH_SEPARATOR = "\u2029"
-QT_PARAGRAPH = re.compile(r"\r\n|[\r\n\u2029]")
-BMP_MAX = 0xFFFF
-UTF16_UNIT_BYTES = 2
-UTF16_SUPPLEMENTARY_UNITS = 2
-
-
 class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
     def __init__(self, copy):
         super().__init__(copy)
         self._vault_text = ""
+        self.separators = NoteSeparators(self.document())
         self._loading_text = False
         self.scramble = RevealAnimation(self, surface=self.viewport(), editable=True)
         self.textChanged.connect(self.scramble.cancel)
@@ -223,6 +216,8 @@ class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
         self._loading_text = True
         try:
             super().setPlainText(value)
+            self.document().clearUndoRedoStacks()
+            self.separators.reset(self._vault_text)
         finally:
             self._loading_text = False
 
@@ -241,22 +236,9 @@ class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
         else:
             super().paintEvent(event)
 
-    def _keep_original_text(self, position, removed, added):
-        if self._loading_text:
-            return
-        original = self._vault_text
-        units = 0
-        start = end = 0
-        edit_end = position + removed
-        while end < len(original) and units < edit_end:
-            paragraph = QT_PARAGRAPH.match(original, end)
-            units += 1 if ord(original[end]) <= BMP_MAX else UTF16_SUPPLEMENTARY_UNITS
-            end = paragraph.end() if paragraph else end + 1
-            if units <= position:
-                start = end
-        raw = self.document().toRawText().encode("utf-16-le")
-        inserted = raw[position * UTF16_UNIT_BYTES:(position + added) * UTF16_UNIT_BYTES].decode("utf-16-le")
-        self._vault_text = original[:start] + inserted.replace(PARAGRAPH_SEPARATOR, "\n") + original[end:]
+    def _keep_original_text(self, position, _removed, added):
+        if not self._loading_text:
+            self._vault_text = self.separators.apply(position, added)
 
     def copyable_text(self):
         return self.textCursor().selectedText().replace(PARAGRAPH_SEPARATOR, "\n")

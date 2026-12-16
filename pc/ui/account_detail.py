@@ -5,6 +5,8 @@ from PyQt6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from . import engine
+from .key2_source import KEY_TITLE, source_name
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
 from .theme import TOKENS
 from .transitions import remaining_page_fade
@@ -110,6 +112,10 @@ class AccountDetailCard(QFrame):
             recipe.addWidget(pill, row, column)
             recipe.setColumnStretch(column, 1)
         self.recipe.content.addLayout(recipe)
+        self.key_source = QLabel()
+        self.key_source.setTextFormat(Qt.TextFormat.PlainText)
+        self.key_source.setWordWrap(True)
+        self.recipe.content.addWidget(self.key_source)
         self.entropy_summary = QLabel()
         self.entropy_summary.setProperty("muted", True)
         self.entropy_summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -144,7 +150,13 @@ class AccountDetailCard(QFrame):
         if self.recipe.toggle.isChecked():
             self.scroll.verticalScrollBar().setValue(maximum)
 
-    def show_account(self, account, path, recipe):
+    def show_source(self, account, profiles):
+        generated = account["mode"] != engine.MANUAL
+        self.key_source.setText(f"{KEY_TITLE}: {source_name(account, profiles)}" if generated else "")
+        self.key_source.setVisible(generated)
+
+    def show_account(self, account, path, recipe, profiles):
+        self.show_source(account, profiles)
         self.title.display(account["label"] or "(untitled)")
         self.path.display(" / ".join(path))
         self.login.display(account["identifier"])
@@ -190,6 +202,7 @@ class AccountDetailCard(QFrame):
         self.password.reset()
         self.field_reveal.cancel()
         self.fields.setRowCount(0)
+        self.key_source.clear()
         self.entropy_summary.clear()
         self.note.clear()
         self.note.hide()

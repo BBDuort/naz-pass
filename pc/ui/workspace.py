@@ -56,7 +56,8 @@ class Workspace(QWidget):
         self.notes.edited.connect(self.note_edited)
         self.notes.switching.connect(self.saves.flush_notes)
         self.tabs.addTab(self.notes, "Notepad")
-        self.settings = SettingsView(vault["settings"], window.copy_password, self.change_master_key)
+        self.settings = SettingsView(vault, window.copy_password, self.change_master_key)
+        self.settings.profiles.changed.connect(self.profiles_changed)
         self.settings.changed.connect(self.setting_changed)
         self.tabs.addTab(self.settings, "Settings")
         self.tabs.currentChanged.connect(self.saves.flush_notes)
@@ -127,7 +128,7 @@ class Workspace(QWidget):
             lambda message, task, done: self.window.run(self, message, task, done),
             self.vault,
         )
-        self.editor.changed.connect(self.editor_changed)
+        self.editor.changed.connect(self.update_indicator)
         self.editor.vault_changed.connect(self.mark_dirty)
         self.editor.message.connect(self.banner.notify)
         self.editor.back_requested.connect(self.back_to_details)
@@ -160,13 +161,15 @@ class Workspace(QWidget):
             self.indicator.style().unpolish(self.indicator)
             self.indicator.style().polish(self.indicator)
 
-    def editor_changed(self):
-        key = self.editor.remembered_key()
-        if key != engine.saved_key2(self.vault):
-            engine.set_saved_key2(self.vault, key)
-            self.mark_dirty()
-        else:
-            self.update_indicator()
+    def profiles_changed(self, profile_id, key_changed):
+        self.editor.refresh_profiles(profile_id, key_changed)
+        if self.selected is not None:
+            self.detail.show_source(self.selected, self.vault["key2_profiles"])
+        self.mark_dirty()
+
+    def accounts_changed(self):
+        self.settings.profiles.refresh()
+        self.mark_dirty()
 
     def note_edited(self):
         self.saves.changed(typing=True)
@@ -179,8 +182,13 @@ class Workspace(QWidget):
         self.explorer.new_entry()
 
     def focus_search(self):
-        self.tabs.setCurrentWidget(self.accounts)
-        self.explorer.search.setFocus()
+        if self.tabs.currentWidget() is self.notes:
+            search = self.notes.search
+        else:
+            self.tabs.setCurrentWidget(self.accounts)
+            search = self.explorer.search
+        search.setFocus()
+        search.selectAll()
 
     def load_form(self, account):
         self.selected = account
@@ -221,7 +229,7 @@ class Workspace(QWidget):
             return
         path = [self.explorer.tree.node_for(parent)["name"] for parent in item_ancestors(item)]
         recipe = describe_recipe(self.selected["mode"], self.selected["config"], self.editor.generator.options)
-        self.detail.show_account(self.selected, reversed(path), recipe)
+        self.detail.show_account(self.selected, reversed(path), recipe, self.vault["key2_profiles"])
 
     def edit_entry(self, *, parent_id=None):
         self.detail.password.reset()
@@ -255,8 +263,11 @@ class Workspace(QWidget):
             parent["children"].append(account)
         if values["mode"] == engine.MANUAL:
             account.pop(engine.DERIVATION_FIELD, None)
+        else:
+            account.pop("key2_profile_id", None)
+            account.pop("custom_key2", None)
         account.update(values)
-        self.mark_dirty()
+        self.accounts_changed()
         with QSignalBlocker(self.explorer.search):
             self.explorer.search.clear()
         self.explorer.rebuild(account["id"])
@@ -325,6 +336,7 @@ class Workspace(QWidget):
     def dispose(self):
         self.saves.debounce.stop()
         self.settings.colors.clear()
+        self.settings.profiles.tree.clear()
         self.detail.clear()
         self.editor.dispose()
         self.explorer.dispose()

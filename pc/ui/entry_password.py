@@ -37,15 +37,17 @@ class EntryPassword(SecretField):
             if account["mode"] == engine.MANUAL:
                 self.manual_text = account["password"]
             else:
-                self.set_generated(account["password"], params)
+                self.set_generated(account["password"], params, preview=False)
         self.show_recipe(params)
 
-    def set_generated(self, password, params):
+    def set_generated(self, password, params, *, preview=True):
+        self.preview = preview
         self.generated_for = effective_recipe(params)
         self.generated_text = password
         self.conceal()
 
     def invalidate_generated(self):
+        self.preview = False
         self.generated_for = None
         self.generated_text = ""
 

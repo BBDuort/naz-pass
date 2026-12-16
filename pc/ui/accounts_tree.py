@@ -1,47 +1,19 @@
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-    QMenu, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QPushButton, QVBoxLayout,
 )
 
 from . import engine
 from .reveal_dialogs import rename_text
-from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, ROLE, folder_height, item_ancestors, item_depth
+from .tree_actions import ADD_FOLDER, COPY_LOGIN, COPY_PASSWORD, ItemActions
+from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_ancestors, item_depth
 from .widgets import add_button, confirm, make_line_edit
 
 
-class FolderPicker(QDialog):
-    def __init__(self, root, moving, current_parent, parent):
-        super().__init__(parent)
-        self.setWindowTitle("Move To...")
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Choose a destination folder"))
-        self.tree = QTreeWidget()
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setHeaderHidden(True)
-        layout.addWidget(self.tree)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
-                                   QDialogButtonBox.StandardButton.Cancel)
-        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        ok.setEnabled(False)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        height = folder_height(moving)
-
-        def add(parent_item, folder, depth):
-            if folder is moving or depth + 1 + height > engine.MAX_TREE_DEPTH:
-                return
-            item = QTreeWidgetItem(parent_item, [folder["name"]])
-            item.setData(0, ROLE, folder["id"])
-            if folder is current_parent:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
-            for child in folder["children"]:
-                if child["type"] == "folder":
-                    add(item, child, depth + 1)
-        add(self.tree, root, 0)
-        self.tree.expandAll()
-        self.tree.itemSelectionChanged.connect(lambda: ok.setEnabled(bool(self.tree.selectedItems())))
+ADD_ACCOUNT = "+ Account"
+EDIT = "Edit"
+RENAME_MANUAL = "Edit the service label, then save the entry."
+RENAME_GENERATED = "Edit the service label, then generate and save the entry."
 
 
 class AccountsTree(QGroupBox):
@@ -54,15 +26,12 @@ class AccountsTree(QGroupBox):
         self.search.setAccessibleName(self.search.placeholderText())
         layout.addWidget(self.search)
         create = QHBoxLayout()
-        add_button(create, "+ Folder", self.create_folder)
-        add_button(create, "+ Account", self.new_entry)
-        layout.addLayout(create)
-        actions = QHBoxLayout()
-        self.move_button = add_button(actions, "Move To...", self.move)
-        self.rename_button = add_button(actions, "Rename", self.rename)
-        self.delete_button = add_button(actions, "Delete", self.delete)
-        layout.addLayout(actions)
+        add_button(create, ADD_FOLDER, self.create_folder)
+        add_button(create, ADD_ACCOUNT, self.new_entry)
         self.tree = MoveTree()
+        self.actions = ItemActions(self.tree, self.rename, self.delete, account_actions=self.account_actions)
+        create.addWidget(self.actions)
+        layout.addLayout(create)
         self.tree.moved.connect(self.after_move)
         self.tree.warning.connect(lambda message: self.workspace.banner.notify(message, "warning"))
         self.tree.setColumnCount(2)
@@ -70,8 +39,6 @@ class AccountsTree(QGroupBox):
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.setAccessibleName("Account folders and entries")
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self.menu)
         layout.addWidget(self.tree, 1)
         self.empty_state = QLabel()
         self.empty_state.setProperty("muted", True)
@@ -110,7 +77,6 @@ class AccountsTree(QGroupBox):
             self.tree.setCurrentItem(current)
             self.tree.scrollToItem(current)
             self.filter()
-        self.buttons()
 
     def filter(self):
         query = self.search.text().strip().casefold()
@@ -144,7 +110,7 @@ class AccountsTree(QGroupBox):
                 self.tree.setCurrentItem(None)
                 self.tree.clearSelection()
             self.workspace.clear_filtered_selection()
-        self.buttons()
+        self.actions.refresh()
 
     def current(self):
         item = self.tree.currentItem()
@@ -157,14 +123,21 @@ class AccountsTree(QGroupBox):
         node = self.tree.node_for(item)
         return node if node["type"] == "folder" else self.tree.node_for(item.parent())
 
-    def buttons(self):
-        item = self.tree.currentItem()
-        movable = item is not None and item.parent() is not None and not item.isHidden()
-        for button in (self.move_button, self.rename_button, self.delete_button):
-            button.setEnabled(movable)
+    def account_actions(self, node):
+        actions = [(COPY_PASSWORD, self.copy)]
+        if node["identifier"]:
+            actions.append((COPY_LOGIN, self.copy_login))
+        actions.append((EDIT, self.workspace.edit_entry))
+        return actions
+
+    def copy_login(self):
+        node = self.current()
+        if node and node["type"] == "account" and node["identifier"]:
+            self.workspace.window.copy_password(node["identifier"])
 
     def choose(self, item, previous):
         if item is None:
+            self.actions.refresh()
             return
         node = self.current()
         if not self.workspace.select(node if node["type"] == "account" else None):
@@ -172,7 +145,7 @@ class AccountsTree(QGroupBox):
                 return
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(previous)
-        self.buttons()
+        self.actions.refresh()
 
     def new_entry(self):
         parent_id = self.parent_folder()["id"]
@@ -180,7 +153,7 @@ class AccountsTree(QGroupBox):
             self.search.clear()
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(self.tree.items[parent_id])
-            self.buttons()
+            self.actions.refresh()
             self.workspace.edit_entry(parent_id=parent_id)
             self.workspace.editor.label.setFocus()
 
@@ -210,23 +183,13 @@ class AccountsTree(QGroupBox):
             return
         if node["type"] == "account":
             self.workspace.rename_entry()
-            self.workspace.banner.notify("Edit the service label, then generate and save the entry.")
+            self.workspace.banner.notify(RENAME_MANUAL if node["mode"] == engine.MANUAL else RENAME_GENERATED)
             return
         name, ok = rename_text(QInputDialog.getText, self, "Rename folder", "Folder name", text=node["name"])
         if ok and name.strip() and name.strip() != node["name"]:
             node["name"] = name.strip()
             self.tree.refresh_folder(self.tree.items[node["id"]])
             self.workspace.mark_dirty()
-
-    def move(self):
-        node = self.current()
-        if node is None or node is self.root:
-            return
-        parent = self.tree.node_for(self.tree.currentItem().parent())
-        dialog = FolderPicker(self.root, node, parent, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            destination = self.tree.items[dialog.tree.selectedItems()[0].data(0, ROLE)]
-            self.tree.move_item(self.tree.items[node["id"]], destination)
 
     def after_move(self, node_id):
         self.rebuild(node_id)
@@ -254,23 +217,7 @@ class AccountsTree(QGroupBox):
             parent["children"].remove(node)
             self.workspace.load_form(None)
             self.rebuild(parent["id"])
-            self.workspace.mark_dirty()
-
-    def menu(self, point):
-        item = self.tree.itemAt(point)
-        if item is None:
-            return
-        self.tree.setCurrentItem(item)
-        if item is not self.tree.currentItem():
-            return
-        menu = QMenu(self)
-        menu.addAction("+ Folder", self.create_folder)
-        menu.addAction("+ Account", self.new_entry)
-        if self.current()["type"] == "account":
-            menu.addAction("Copy", self.copy)
-        for button in (self.move_button, self.rename_button, self.delete_button):
-            menu.addAction(button.text(), button.click).setEnabled(button.isEnabled())
-        menu.exec(self.tree.viewport().mapToGlobal(point))
+            self.workspace.accounts_changed()
 
     def dispose(self):
         with QSignalBlocker(self.search), QSignalBlocker(self.tree):

@@ -62,7 +62,9 @@ The desktop Gate always starts in Midnight Slate. Unlock applies the vault's pal
 
 `resolve_key2` and `VaultData.resolveKey2` use a nonempty account `custom_key2` first, followed by a matching `key2_profile_id`. A well-formed UUID with no match is detached. Only an explicit fallback request uses the deterministic default profile or, if absent, the first profile. An unresolved key returns empty text. Saving omits empty account overrides.
 
-The existing remember control reads and updates that default or first profile. Clearing it clears the key while retaining profile metadata and references. `delete_key2_profile` mutates the desktop vault and `VaultData.deleteKey2Profile` returns an updated Android vault. Both remove matching references throughout the account tree and leave custom overrides and stored passwords intact.
+On desktop, Settings lists each profile's name, four-character fingerprint and account count. `key2_profiles.py` counts UUID references across the whole tree without regard to case, including references on manual accounts and accounts with a custom override. Add and Edit use a masked key field and trim the name. Edit updates the existing dictionary in place. The dialog clears its key on completion or cancellation.
+
+Deleting a referenced profile requires confirmation showing how many accounts will be detached. `delete_key2_profile` mutates the desktop vault and `VaultData.deleteKey2Profile` returns an updated Android vault. Both remove matching references throughout the account tree and leave custom overrides and stored passwords intact. Editing a key also leaves stored passwords intact. The new key takes effect the next time the user generates a password with that profile.
 
 ### Manual accounts
 
@@ -78,25 +80,37 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | Area | Desktop (`pc/ui/`) | Android (`com/nazpass/ui/`) |
 | --- | --- | --- |
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `VaultCommit` |
-| Settings and saving | `settings`, `vault_saves`, `vault_commit` | `VaultSession`, `VaultCommit` |
-| Navigation and notes | `accounts_tree`, `tree_move`, `account_detail`, `notepad` | `Workspace`, `WorkspaceState`, `VaultTree` |
-| Editing and generation | `account_editor`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
+| Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `VaultSession`, `VaultCommit` |
+| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `VaultTree` |
+| Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
 | Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `ThemePalette`, `Components`, `EditorTransitions` |
 
 ### Desktop account lookup and editing
 
-`account_detail.py` opens each account with **Recipe & Details** collapsed. The breadcrumb, service and stored password stay in view. Login, note and custom fields appear when present. Expanding the section shows the version, mode, preset, length, pools and entropy estimate. Manual entries show the version, mode and unavailable entropy status.
+`account_detail.py` opens each account with **Recipe & Details** collapsed. The breadcrumb, service and stored password stay in view. Login, note and custom fields appear when present. Expanding the section shows the version, mode, preset, length, pools, entropy estimate and Key 2 source. Generated accounts show a profile name, Custom, Detached profile or Manual / Unsaved. The drawer never displays a Key 2 value. Manual entries show the version, mode and unavailable entropy status.
 
 `account_editor.py` uses a single scrollable form with a fixed action row. The identifier suggestions, mode and password share the form with Key 2, its fingerprint, the preset and live entropy for generated modes. **Advanced Rules** opens the version, mode-specific controls and preset actions inline. **Extra Details** opens automatically for an existing note or custom fields. Both sections use `CollapsibleSection` in `widgets.py`. Toggling a section leaves the draft unchanged.
 
+For new entries, `key2_source.py` selects the deterministic default profile if present, then the first profile, then temporary input. Existing entries prefer a nonempty custom key, followed by their own profile reference, then temporary input. An unmatched UUID stays selected as **Detached profile**. A note-only save preserves the UUID and stored password. Empty and detached keys disable generation.
+
+The selector holds profile IDs. It resolves the selected key directly from the vault and shows its fingerprint. Custom and temporary keys use separate masked fields that clear when the editor reloads or the vault locks. A generated save writes only the chosen profile ID or nonempty custom key. Temporary input writes neither. A manual save preserves existing Key 2 fields. Profile changes refresh the open draft and detail drawer. A renamed profile keeps its preview. Changing or deleting the selected key cancels pending generation and drops unsaved previews. Deletion returns existing accounts to temporary input and new drafts to the remaining default choice.
+
 `entry_password.py` keeps manual text separate from the read-only generated result and masks the field on mode changes. Manual accepts a nonempty password and hides generation controls. Generated previews are valid only for the matching recipe, ignoring minimums on disabled pools. Changing Key 2 invalidates the result. **Generate** previews a password. **Generate & Save** commits it through the same entry update as **Save Entry**. Each request belongs to the current form. Changes, navigation, loading another account and disposal invalidate outstanding callbacks.
 
-Generated entries retain their original derivation at the saved version, including the distinction between an omitted field and an explicit Format 1. New entries, upgrades from Manual and version changes use Format 2. Versions above the editor limit survive until **Change Version** is selected. Saving Manual removes the derivation field and keeps a positive version. The workspace updates the account in place, keeping Key 2 overrides and unknown account fields. The editor merges unrecognized config fields and each surviving custom field's original data into the saved values.
+Generated entries retain their original derivation at the saved version, including the distinction between an omitted field and an explicit Format 1. New entries, upgrades from Manual and version changes use Format 2. Versions above the editor limit survive until **Change Version** is selected. Saving Manual removes the derivation field and keeps a positive version. The workspace updates the account in place and preserves unknown account fields. The editor merges unrecognized config fields and each surviving custom field's original data into the saved values.
+
+### Desktop trees and Notepad
+
+The Accounts and Notepad toolbars keep creation actions beside a **⋯** button. `tree_actions.py` shares each selected item's menu with right-click and uses the same folder picker for both trees. `tree_move.py` handles drag-and-drop, ordering, cycle checks and depth limits. F2 renames the focused tree's selected non-root item. In the Accounts tree, Ctrl+C and Enter copy the stored password through the guarded clipboard. Ctrl+Shift+C copies a nonempty primary login. Enter toggles folders. Text fields retain their own key handling.
+
+Ctrl+F selects the active explorer's query. From Settings it opens Accounts search. `note_search.py` matches note titles, bodies and folder names case-insensitively. A matching folder keeps its branch visible. Search expands ancestors and restores the earlier expansion state when cleared. Hiding the selected note flushes pending edits and clears the editor.
+
+Notepad keeps the active note editable when its body stops matching the search and reapplies the filter on query changes, item switches and tree mutations. It uses Qt's native undo and redo for the current note. The reveal animation only paints the viewport. Edits, undo and redo update the vault text through the same document change handler and use the normal save debounce. Qt represents paragraph breaks uniformly, so `note_separators.py` keeps a snapshot of all separators for each undo step. Loading another note, clearing the editor or disposing the vault clears both Qt history stacks and the separator history.
 
 ### Desktop save lifecycle
 
-`workspace.py` keeps Accounts, Notepad and Settings beside the status indicator, vault menu and Lock. Ctrl+S and the menu's Save Vault action write the committed vault and leave open drafts untouched. Turning Auto-Save off reveals the toolbar save button and leaves the setting itself pending until a save. Turning it on saves outstanding edits. Both entry save actions mark the vault dirty and trigger a background write when Auto-Save is on. Changes to the remembered Key 2 update the profile independently through `saved_key2` and `set_saved_key2`.
+`workspace.py` keeps Accounts, Notepad and Settings beside the status indicator, vault menu and Lock. Ctrl+S and the menu's Save Vault action write the committed vault and leave open drafts untouched. Turning Auto-Save off reveals the toolbar save button and leaves the setting itself pending until a save. Turning it on saves outstanding edits. Both entry save actions mark the vault dirty and trigger a background write when Auto-Save is on. Profile changes follow the same save lifecycle. Typing in the account editor only changes its draft. Saving or deleting an account or deleting a folder refreshes the profile counts.
 
 `vault_saves.py` tracks the current edit version, the version being written and the last successful version. Discrete changes request an immediate snapshot. Notepad text restarts a 1,600 ms timer that flushes on note or tab changes, lock and close. The worker encrypts a private copy while the UI stays editable. Later edits share a single follow-up snapshot using the previous commit's returned revision. The worker clears its snapshot and key buffer on every exit. A failed write leaves the status Unsaved, reports the error and pauses automatic writes until manual retry or re-enabling Auto-Save.
 

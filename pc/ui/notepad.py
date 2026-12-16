@@ -1,15 +1,18 @@
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QInputDialog, QMenu, QSplitter, QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QSplitter, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .note_search import NoteSearch
 from .reveal_dialogs import rename_text
 from .theme import TOKENS
+from .tree_actions import ADD_FOLDER, ItemActions
 from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_depth, item_ancestors
 from .widgets import PrivateNoteEdit, add_button, confirm, size_explorer_splitter
 
 
+ADD_NOTE = "+ Note"
 NOTEPAD_SPLITTER_SIZES = (300, 520)
 
 
@@ -26,27 +29,29 @@ class Notepad(QSplitter):
         explorer = QWidget()
         layout = QVBoxLayout(explorer)
         layout.setContentsMargins(*TOKENS["no_margins"])
+        self.tree = MoveTree()
+        self.filter = NoteSearch(self.tree)
+        self.search = self.filter.search
+        self.empty_state = self.filter.empty_state
+        layout.addWidget(self.search)
         toolbar = QHBoxLayout()
-        add_button(toolbar, "+ Folder", lambda: self.create_item("folder"))
-        add_button(toolbar, "+ Note", lambda: self.create_item("note"))
-        self.rename_button = add_button(toolbar, "Rename", self.rename_item)
-        self.delete_button = add_button(toolbar, "Delete", self.delete_item)
-        toolbar.addStretch(1)
+        add_button(toolbar, ADD_FOLDER, lambda: self.create_item("folder"))
+        add_button(toolbar, ADD_NOTE, lambda: self.create_item("note"))
+        self.actions = ItemActions(self.tree, self.rename_item, self.delete_item)
+        toolbar.addWidget(self.actions)
         layout.addLayout(toolbar)
 
-        self.tree = MoveTree()
         self.tree.warning.connect(self.warning)
         self.tree.moved.connect(self.after_move)
         self.tree.setAccessibleName("Encrypted Notepad Explorer")
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self.show_menu)
         layout.addWidget(self.tree, 1)
+        layout.addWidget(self.empty_state)
         self.addWidget(explorer)
 
         self.editor = PrivateNoteEdit(copy)
         self.editor.setAccessibleName("Note content")
         self.editor.setPlaceholderText("Select or create a note")
-        self.editor.setUndoRedoEnabled(False)
+        self.editor.setUndoRedoEnabled(True)
         self.addWidget(self.editor)
         size_explorer_splitter(self, NOTEPAD_SPLITTER_SIZES)
 
@@ -55,6 +60,7 @@ class Notepad(QSplitter):
         root_item = self.add_item(self.tree, root)
         root_item.setExpanded(True)
         self.tree.setCurrentItem(root_item)
+        self.filter.apply()
 
     def add_item(self, parent, node):
         item = self.tree.add_item(parent, node, node["name"])
@@ -73,14 +79,13 @@ class Notepad(QSplitter):
             item = self.tree.items[node_id]
             self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
-        self.select_item(item, None)
+            self.filter.apply()
+        self.select_item(self.tree.currentItem(), None)
         self.changed.emit()
 
-    def select_item(self, item, _previous):
+    def select_item(self, item, previous):
         self.switching.emit()
-        can_modify = item is not None and item.parent() is not None
-        self.rename_button.setEnabled(can_modify)
-        self.delete_button.setEnabled(can_modify)
+        self.actions.refresh()
         node = self.tree.node_for(item) if item is not None else None
         is_note = node is not None and node["type"] == "note"
         with QSignalBlocker(self.editor):
@@ -88,6 +93,8 @@ class Notepad(QSplitter):
             self.editor.setPlainText(node["content"] if is_note else "")
         if is_note:
             self.editor.start_reveal()
+        if previous is not None and not previous.isHidden() and self.filter.expanded is not None:
+            self.filter.apply()
 
     def sync_content(self):
         item = self.tree.currentItem()
@@ -131,7 +138,8 @@ class Notepad(QSplitter):
         parent.setExpanded(True)
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
-        if kind == "note":
+        self.filter.apply()
+        if kind == "note" and not item.isHidden():
             self.editor.setFocus()
         self.changed.emit()
 
@@ -147,6 +155,7 @@ class Notepad(QSplitter):
                 self.tree.refresh_folder(item)
             else:
                 item.setText(0, name)
+            self.filter.apply()
             self.changed.emit()
 
     def delete_item(self):
@@ -167,21 +176,13 @@ class Notepad(QSplitter):
         self.tree.node_for(parent)["children"].remove(node)
         self.tree.unindex_branch(node)
         self.tree.refresh_folder(parent)
+        self.filter.apply()
         self.changed.emit()
 
-    def show_menu(self, point):
-        item = self.tree.itemAt(point) or self.tree.topLevelItem(0)
-        self.tree.setCurrentItem(item)
-        menu = QMenu(self)
-        menu.addAction("+ Folder", lambda: self.create_item("folder"))
-        menu.addAction("+ Note", lambda: self.create_item("note"))
-        menu.addSeparator()
-        can_modify = item.parent() is not None
-        menu.addAction("Rename", self.rename_item).setEnabled(can_modify)
-        menu.addAction("Delete", self.delete_item).setEnabled(can_modify)
-        menu.exec(self.tree.viewport().mapToGlobal(point))
-
     def dispose(self):
-        with QSignalBlocker(self.editor), QSignalBlocker(self.tree):
+        with QSignalBlocker(self.editor), QSignalBlocker(self.tree), QSignalBlocker(self.search):
+            self.search.setText("")
+            self.filter.expanded = None
+            self.editor.setReadOnly(True)
             self.editor.clear()
             self.tree.clear()

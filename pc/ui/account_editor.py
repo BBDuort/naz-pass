@@ -1,25 +1,23 @@
 from PyQt6.QtCore import QEvent, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import engine
 from .entry_password import PASSWORD_TITLE, EntryPassword
 from .extra_details import ExtraDetails
 from .generator_panel import GeneratorPanel
+from .key2_source import Key2Source
 from .reveal_widgets import LineReveal
 from .theme import TOKENS
 from .transitions import remaining_page_fade
-from .widgets import PrivateLineEdit, SecretField, StyledComboBox, StyledSpinBox, add_button, make_line_edit
+from .widgets import PrivateLineEdit, StyledComboBox, StyledSpinBox, add_button, make_line_edit
 
 
 SERVICE_TITLE = "Service / Label"
 LOGIN_TITLE = "Login / Identifier"
 SAVE_LOGIN = "Save"
 REMOVE_LOGIN = "Remove"
-KEY_TITLE = "Key 2"
-REMEMBER_TITLE = "Remember Key 2 in vault"
-FINGERPRINT_TITLE = "Fingerprint"
 VERSION_TITLE = "Version"
 CHANGE_VERSION = "Change Version"
 COPY_PASSWORD = "Copy password"
@@ -61,6 +59,8 @@ class AccountEditor(QWidget):
         self.generator = GeneratorPanel(vault["presets"])
         form.addWidget(self.generator)
         self.build_version(self.generator.advanced.content)
+        self.keys = Key2Source(vault["key2_profiles"], self.copy)
+        form.addWidget(self.keys)
         self.build_password(form)
         form.addWidget(self.generator.advanced)
         self.extra = ExtraDetails(copy)
@@ -86,12 +86,7 @@ class AccountEditor(QWidget):
         self.generator.changed.connect(self.form_changed)
         self.generator.presets_changed.connect(self.vault_changed)
         self.generator.message.connect(lambda message: self.message.emit(message, "warning"))
-        saved_key = engine.saved_key2(vault)
-        self.key2.entry.setText(saved_key)
-        self.remember.setChecked(bool(saved_key))
-        self.key2.entry.textChanged.connect(self.key_changed)
-        self.remember.toggled.connect(self.form_changed)
-        self.key_changed(saved_key)
+        self.keys.changed.connect(self.key_changed)
 
     def build_identity(self, layout):
         form = QFormLayout()
@@ -127,26 +122,6 @@ class AccountEditor(QWidget):
         layout.insertLayout(0, row)
 
     def build_password(self, layout):
-        self.key_controls = QWidget()
-        keys = QVBoxLayout(self.key_controls)
-        keys.setContentsMargins(*TOKENS["no_margins"])
-        keys.setSpacing(TOKENS["form_spacing"])
-        key_row = QHBoxLayout()
-        key_row.addWidget(QLabel(KEY_TITLE))
-        self.key2 = SecretField(copy=self.copy)
-        self.key2.entry.setAccessibleName(KEY_TITLE)
-        key_row.addWidget(self.key2, 1)
-        keys.addLayout(key_row)
-        options = QHBoxLayout()
-        self.remember = QCheckBox(REMEMBER_TITLE)
-        options.addWidget(self.remember)
-        options.addStretch()
-        self.fingerprint = QLabel()
-        self.fingerprint.setProperty("mono", True)
-        self.fingerprint.setProperty("badge", True)
-        options.addWidget(self.fingerprint)
-        keys.addLayout(options)
-        layout.addWidget(self.key_controls)
         output = QHBoxLayout()
         output.addWidget(QLabel(PASSWORD_TITLE))
         self.password = EntryPassword(self.copy)
@@ -168,6 +143,8 @@ class AccountEditor(QWidget):
 
     def hideEvent(self, event):
         self.pending_generation = None
+        self.keys.conceal()
+        self.password.conceal()
         super().hideEvent(event)
 
     def eventFilter(self, watched, event):
@@ -185,12 +162,12 @@ class AccountEditor(QWidget):
     def update_actions(self):
         manual = self.generator.manual
         if self.password.manual != manual:
-            self.key2.conceal()
-        self.key_controls.setVisible(not manual)
+            self.keys.conceal()
+        self.keys.setVisible(not manual)
         self.generate_button.setVisible(not manual)
         self.password.show_recipe(self.params())
         matching = self.password.usable()
-        can_generate = not manual and self.generator.valid and bool(self.key2.entry.text())
+        can_generate = not manual and self.generator.valid and bool(self.keys.resolved())
         self.copy_password.setEnabled(matching)
         self.generate_button.setEnabled(can_generate)
         self.primary.setText(SAVE_ENTRY if manual or matching else GENERATE_AND_SAVE)
@@ -203,16 +180,21 @@ class AccountEditor(QWidget):
     def snapshot(self):
         return self.params(), self.extra.custom_fields(), self.password.snapshot(), self.extra.note.vault_text()
 
-    def remembered_key(self):
-        return self.key2.entry.text() if self.remember.isChecked() else ""
-
-    def key_changed(self, text):
-        self.fingerprint.setText(f"{FINGERPRINT_TITLE}  {engine.fingerprint(text)}")
+    def key_changed(self):
+        self.password.conceal()
         self.password.invalidate_generated()
         self.form_changed()
 
+    def refresh_profiles(self, profile_id, key_changed):
+        if self.keys.refresh(profile_id, key_changed):
+            self.pending_generation = None
+            self.password.conceal()
+            if self.password.preview:
+                self.password.invalidate_generated()
+        self.update_actions()
+
     def draft(self):
-        return self.snapshot() != self.baseline
+        return self.snapshot() != self.baseline or self.keys.draft()
 
     def refresh_identifiers(self, text):
         with QSignalBlocker(self.identifier):
@@ -223,7 +205,7 @@ class AccountEditor(QWidget):
     def load(self, account):
         self.loading = True
         self.pending_generation = None
-        self.key2.conceal()
+        self.keys.load(account)
         self.label.setText(account["label"] if account else "")
         self.refresh_identifiers(account["identifier"] if account else "")
         self.stored_version = account["version"] if account else None
@@ -281,10 +263,12 @@ class AccountEditor(QWidget):
         return self.stored_derivation if params["version"] == self.stored_version else engine.FRAMED_DERIVATION
 
     def generate(self, *, save=False):
-        if self.loading or self.generator.manual or not self.generator.valid or not self.key2.entry.text():
+        if self.loading or self.generator.manual or not self.generator.valid:
+            return
+        key2 = self.keys.resolved()
+        if not key2:
             return
         params = self.params()
-        key2 = self.key2.entry.text()
         derivation = self.derivation(params) or engine.LEGACY_DERIVATION
         self.pending_generation = request = object()
 
@@ -319,13 +303,13 @@ class AccountEditor(QWidget):
             **params, "config": self.generator.config_extras | params["config"],
             "custom_fields": self.extra.custom_fields(), "password": self.password.entry.text(),
             "note": self.extra.note.vault_text(),
+            **({} if self.generator.manual else self.keys.fields()),
         })
 
     def dispose(self):
         self.loading = True
         self.pending_generation = None
-        self.key2.reset()
-        self.remember.setChecked(False)
+        self.keys.reset()
         self.password.clear()
         self.label.setText("")
         self.load_version(self.version.minimum())

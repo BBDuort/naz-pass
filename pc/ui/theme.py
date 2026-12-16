@@ -14,7 +14,7 @@ TOKENS = {
     "disclosure_arrow_width": 30, "fields_min_height": 102,
     "toolbar_spacing": 8, "status_width": 94, "status_radius": 10, "overflow_size": 30, "overflow_font_size": 18,
     "settings_margins": (12, 10, 12, 10), "settings_spacing": 10, "settings_column_spacing": 16,
-    "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
+    "profiles_min_height": 136, "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
     "text_size": 13, "heading_size": 23, "semibold_weight": 600,
     "card_radius": 11, "control_radius": 7, "badge_radius": 6, "small_radius": 5,
     "progress_radius": 3, "track_radius": 2,

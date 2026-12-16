@@ -8,13 +8,15 @@ from threading import Event
 from unittest.mock import patch
 
 from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
-from PyQt6.QtGui import QDrag, QPalette, QTextCursor
+from PyQt6.QtGui import QContextMenuEvent, QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QStyle, QStyleOptionButton, QTabWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QMenu, QPushButton, QStyle, QStyleOptionButton, QTabWidget
 
 from pc import engine
 from pc.ui.account_editor import AccountEditor
-from pc.ui.accounts_tree import FolderPicker
+from pc.ui.key2_profiles import ProfileDialog, REFERENCES_COLUMN
+from pc.ui.key2_source import CUSTOM, SESSION
+from pc.ui.tree_actions import FolderPicker
 from pc.ui.banner import NotificationBanner
 from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
 from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
@@ -111,6 +113,23 @@ class DesktopTests(unittest.TestCase):
         self.await_worker()
         return engine.load_vault(self.path, b"master")
 
+    def save_profile(self, name, key, *, edit=False):
+        manager = self.w.settings.profiles
+        dialogs = []
+
+        def fill(dialog):
+            dialogs.append(dialog)
+            dialog.name.setText(name)
+            dialog.key.entry.setText(key)
+            dialog.save.click()
+
+        with patch.object(ProfileDialog, "exec", fill):
+            (manager.edit if edit else manager.add).click()
+        self.assertEqual(dialogs[0].key.entry.text(), "")
+        self.assertFalse(dialogs[0].key.entry.isUndoAvailable())
+        self.assertEqual(dialogs[0].key.entry.echoMode(), QLineEdit.EchoMode.Password)
+        return manager.selected()
+
     def create_note(self):
         w = self.w
         w.tabs.setCurrentWidget(w.notes)
@@ -141,6 +160,205 @@ class DesktopTests(unittest.TestCase):
         selector = self.w.editor.generator.mode
         selector.setCurrentIndex(selector.findData(mode))
         self.assertEqual(selector.currentData(), mode)
+
+    def test_profile_dialog_validation_masking_and_lock_cleanup(self):
+        w = self.w
+        manager = w.settings.profiles
+        dialog = ProfileDialog(manager, None)
+        dialog.name.setText(" \t ")
+        dialog.key.entry.setText("private")
+        self.assertFalse(dialog.save.isEnabled())
+        self.assertEqual(dialog.key.entry.echoMode(), QLineEdit.EchoMode.Password)
+        self.assertIn(engine.fingerprint("private"), dialog.fingerprint.text())
+        dialog.key.reveal.click()
+        self.assertEqual(dialog.key.entry.echoMode(), QLineEdit.EchoMode.Normal)
+        dialog.reject()
+        self.assertFalse(dialog.key.entry.text())
+        self.assertFalse(dialog.key.entry.isUndoAvailable())
+        self.assertFalse(w.dirty)
+        w.new_entry()
+        keys = w.editor.keys
+        keys.session.entry.setText("temporary")
+        keys.session.reveal.click()
+        QTest.keyClicks(keys.session.entry, " key")
+        self.assertEqual(keys.session.entry.echoMode(), QLineEdit.EchoMode.Normal)
+        self.assertIn(engine.fingerprint("temporary key"), keys.fingerprint.text())
+        keys.selector.setCurrentIndex(keys.selector.findData(CUSTOM))
+        self.assertEqual(keys.session.entry.echoMode(), QLineEdit.EchoMode.Password)
+        self.assertFalse(keys.custom.entry.text())
+        keys.custom.entry.setText("custom")
+        keys.custom.reveal.click()
+        w.editor.generate_button.click()
+        self.await_worker()
+        self.assertTrue(w.editor.password.entry.text())
+        w.editor.password.reveal.click()
+        QTest.keyClicks(keys.custom.entry, "!")
+        self.assertEqual(keys.custom.entry.echoMode(), QLineEdit.EchoMode.Normal)
+        self.assertIn(engine.fingerprint("custom!"), keys.fingerprint.text())
+        self.assertFalse(w.editor.password.entry.text())
+        self.assertEqual(w.editor.password.entry.echoMode(), QLineEdit.EchoMode.Password)
+        w.tabs.setCurrentWidget(w.notes)
+        self.assertEqual(keys.custom.entry.echoMode(), QLineEdit.EchoMode.Password)
+        w.tabs.setCurrentWidget(w.accounts)
+        keys.custom.reveal.click()
+        self.set_mode(engine.MANUAL)
+        self.assertEqual(keys.custom.entry.echoMode(), QLineEdit.EchoMode.Password)
+        self.set_mode("password")
+        keys.custom.reveal.click()
+        self.assertEqual(keys.custom.entry.echoMode(), QLineEdit.EchoMode.Normal)
+        dialog = ProfileDialog(manager, None)
+        dialog.key.entry.setText("draft")
+        dialog.show()
+        self.win.auto_lock()
+        for field in (dialog.key, keys.custom, keys.session):
+            self.assertEqual(field.entry.echoMode(), QLineEdit.EchoMode.Password)
+            self.assertFalse(field.entry.text())
+            self.assertFalse(field.entry.isUndoAvailable())
+        self.assertFalse(self.path.exists())
+
+    def test_profile_live_sync_counts_and_non_destructive_detach(self):
+        w = self.w
+        w.settings.auto_save.click()
+        manager = w.settings.profiles
+        profile = self.save_profile("  Home  ", "private profile key")
+        self.assertEqual(profile["name"], "Home")
+        profile["future"] = {"data": [None, True]}
+        profile_id = profile["id"]
+        self.entry["key2_profile_id"] = profile_id.upper()
+        other = self.entry | dict(id=engine.new_id(), custom_key2="override")
+        self.group["children"].append(other)
+        w.explorer.rebuild(self.entry["id"])
+        w.load_form(self.entry)
+        w.detail.recipe.toggle.click()
+        self.assertEqual(w.detail.key_source.text(), "Key 2: Home")
+        w.edit_entry()
+        keys = w.editor.keys
+        self.assertFalse(keys.custom.isVisible() or keys.session.isVisible())
+        self.assertFalse(keys.custom.entry.text() or keys.session.entry.text())
+        self.assertEqual(keys.selector.currentData(), profile_id)
+        self.assertFalse(w.editor.draft())
+        w.editor.extra.note.setPlainText("keep my draft")
+        w.editor.generate_button.click()
+        self.await_worker()
+        preview = w.editor.password.entry.text()
+        self.assertTrue(preview)
+        w.tabs.setCurrentWidget(w.settings)
+        self.assertIs(self.save_profile("Personal", profile["key"], edit=True), profile)
+        self.assertEqual(w.editor.password.entry.text(), preview)
+        self.assertEqual(keys.selector.currentText(), "Personal")
+        self.assertEqual(w.detail.key_source.text(), "Key 2: Personal")
+        self.save_profile("Personal", "new secret", edit=True)
+        self.assertEqual(profile["id"], profile_id)
+        self.assertEqual(profile["future"], {"data": [None, True]})
+        self.assertIn(engine.fingerprint("new secret"), keys.fingerprint.text())
+        self.assertFalse(w.editor.password.entry.text() or w.editor.copy_password.isEnabled())
+        row = manager.tree.currentItem()
+        columns = [row.text(column) for column in range(manager.tree.columnCount())]
+        self.assertEqual(columns, ["Personal", engine.fingerprint("new secret"), "2 accounts"])
+        with patch("pc.ui.key2_profiles.confirm", return_value=False) as confirm:
+            manager.delete.click()
+            warning = confirm.call_args.args[-1]
+            for word in ("2 accounts", "detached", "passwords", "intact"):
+                self.assertIn(word, warning)
+        self.assertEqual(w.vault["key2_profiles"], [profile])
+        with patch("pc.ui.key2_profiles.confirm", return_value=True):
+            manager.delete.click()
+        self.assertFalse(w.vault["key2_profiles"])
+        for entry in (self.entry, other):
+            self.assertEqual(entry["password"], "123456")
+            self.assertNotIn("key2_profile_id", entry)
+        self.assertEqual(other["custom_key2"], "override")
+        self.assertEqual(keys.selector.currentData(), SESSION)
+        self.assertEqual(w.detail.key_source.text(), "Key 2: Manual / Unsaved")
+        self.assertEqual(w.editor.extra.note.vault_text(), "keep my draft")
+        self.assertFalse(w.editor.generate_button.isEnabled())
+        self.assertFalse(self.path.exists())
+
+    def test_default_profile_source_changes_update_account_references(self):
+        w = self.w
+        w.settings.auto_save.click()
+        manager = w.settings.profiles
+        first = self.save_profile("First", "first key")
+        second = self.save_profile("Default", "default key")
+        second["id"] = engine.DEFAULT_KEY2_PROFILE_ID
+        manager.refresh()
+        w.new_entry()
+        keys = w.editor.keys
+        self.assertEqual(keys.selector.currentData(), second["id"])
+        self.assertTrue(w.editor.primary.isEnabled())
+        w.editor.label.setText("Created")
+        w.editor.primary.click()
+        self.await_worker()
+        account = w.selected
+        self.assertEqual(account["key2_profile_id"], second["id"])
+
+        def references():
+            return [manager.tree.topLevelItem(index).text(REFERENCES_COLUMN)
+                    for index in range(manager.tree.topLevelItemCount())]
+
+        self.assertEqual(references(), ["0 accounts", "1 account"])
+        w.edit_entry()
+        keys.selector.setCurrentIndex(keys.selector.findData(CUSTOM))
+        self.assertFalse(w.editor.copy_password.isEnabled() or w.editor.primary.isEnabled())
+        keys.custom.entry.setText("account key")
+        w.editor.primary.click()
+        self.await_worker()
+        self.assertEqual(references(), ["0 accounts", "0 accounts"])
+        self.assertEqual(account["custom_key2"], "account key")
+        self.assertNotIn("key2_profile_id", account)
+        self.assertEqual(w.detail.key_source.text(), "Key 2: Custom")
+        w.edit_entry()
+        keys.selector.setCurrentIndex(keys.selector.findData(SESSION))
+        self.assertFalse(keys.session.entry.text())
+        keys.session.entry.setText("session only")
+        w.editor.primary.click()
+        self.await_worker()
+        self.assertNotIn("custom_key2", account)
+        self.assertNotIn("key2_profile_id", account)
+        self.assertNotIn("session only", str(w.vault))
+        w.edit_entry()
+        keys.selector.setCurrentIndex(keys.selector.findData(first["id"]))
+        w.editor.primary.click()
+        self.await_worker()
+        self.assertEqual(references(), ["1 account", "0 accounts"])
+        with patch("pc.ui.accounts_tree.confirm", return_value=True):
+            w.delete_entry()
+        self.assertEqual(references(), ["0 accounts", "0 accounts"])
+
+    def test_detached_note_save_and_manual_conversion_preserve_uuid(self):
+        w = self.w
+        profile = self.save_profile("Other", "available")
+        self.await_worker()
+        missing = engine.new_id().upper()
+        self.entry["key2_profile_id"] = missing
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        self.assertEqual(w.detail.key_source.text(), "Key 2: Detached profile")
+        w.edit_entry()
+        editor = w.editor
+        keys = editor.keys
+        self.assertEqual(keys.selector.currentText(), "Detached profile")
+        self.assertFalse(editor.draft() or editor.generate_button.isEnabled())
+        editor.extra.note.setPlainText("note only")
+        editor.primary.click()
+        self.assertEqual(self.saved_vault()["accounts"]["children"][-1]["key2_profile_id"], missing)
+        self.assertEqual(self.entry["password"], "123456")
+        w.edit_entry()
+        keys.selector.setCurrentIndex(keys.selector.findData(profile["id"]))
+        self.assertTrue(editor.generate_button.isEnabled())
+        self.set_mode(engine.MANUAL)
+        editor.password.entry.setText("direct")
+        editor.primary.click()
+        self.await_worker()
+        self.assertEqual(self.entry["key2_profile_id"], missing)
+        self.assertTrue(w.detail.key_source.isHidden())
+        self.entry["custom_key2"] = "old override"
+        w.load_form(self.entry)
+        w.edit_entry()
+        editor.extra.note.setPlainText("still manual")
+        editor.primary.click()
+        self.await_worker()
+        self.assertEqual(self.entry["key2_profile_id"], missing)
+        self.assertEqual(self.entry["custom_key2"], "old override")
 
     def test_recipe_disclosure_resets_and_manual_hides_generated_metadata(self):
         w = self.w
@@ -190,7 +408,7 @@ class DesktopTests(unittest.TestCase):
         panel.advanced.toggle.click()
         self.assertFalse(editor.draft())
         self.assertTrue(editor.version.isVisible() and panel.remove.isVisible())
-        editor.key2.entry.setText("demo")
+        editor.keys.session.entry.setText("demo")
         for mode, settings in engine.DEFAULTS.items():
             with self.subTest(mode=mode):
                 self.set_mode(mode)
@@ -219,14 +437,14 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(panel.advanced.body.isVisible())
             self.assertFalse(editor.draft())
 
-    def test_generate_and_save_commits_once_after_remembered_key_write(self):
+    def test_generate_and_save_commits_once_after_profile_write(self):
         w = self.w
         editor = w.editor
         w.new_entry()
         editor.label.setText("Service")
         editor.identifier.setEditText("demo")
-        editor.key2.entry.setText("demo key")
-        editor.remember.click()
+        profile = self.save_profile("Work", "demo key")
+        self.assertEqual(editor.keys.selector.currentData(), profile["id"])
         self.assertIsNotNone(self.win.thread)
         params = editor.params()
         self.click_editor_button("Generate && Save")
@@ -234,6 +452,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(w.selected)
         saved = self.saved_vault()
         self.assertEqual(saved["accounts"]["children"], [self.group, self.entry, w.selected])
+        self.assertEqual(w.selected["key2_profile_id"], profile["id"])
         self.assertEqual(w.selected["password"], engine.generate_secret(
             "demo key", **params, derivation=engine.FRAMED_DERIVATION))
         self.assertEqual(w.selected[engine.DERIVATION_FIELD], engine.FRAMED_DERIVATION)
@@ -248,7 +467,7 @@ class DesktopTests(unittest.TestCase):
         w.new_entry()
         editor.label.setText("Pattern")
         self.set_mode("pattern")
-        editor.key2.entry.setText("demo")
+        editor.keys.session.entry.setText("demo")
         with patch.object(engine, "generate_secret", side_effect=engine.VaultError("Try again")):
             editor.primary.click()
             self.await_worker()
@@ -269,8 +488,7 @@ class DesktopTests(unittest.TestCase):
         panel = editor.generator
         w.new_entry()
         self.set_mode(engine.MANUAL)
-        for widget in (panel.preset, panel.entropy, panel.advanced, editor.key2, editor.remember,
-                       editor.fingerprint, editor.generate_button):
+        for widget in (panel.preset, panel.entropy, panel.advanced, editor.keys, editor.generate_button):
             self.assertFalse(widget.isVisible())
         password = editor.password.entry
         self.assertFalse(password.isReadOnly())
@@ -303,6 +521,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(account["version"], engine.LIMITS["version"][0])
         self.assertEqual(account["config"], {})
         self.assertNotIn(engine.DERIVATION_FIELD, account)
+        self.assertNotIn("key2_profile_id", account)
+        self.assertNotIn("custom_key2", account)
         self.assertEqual(w.detail.password.entry.text(), value)
         w.edit_entry()
         self.assertFalse(editor.draft())
@@ -342,7 +562,9 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(editor.password.entry.isReadOnly())
         self.assertFalse(editor.copy_password.isEnabled())
         self.assertEqual(editor.password.entry.text(), "")
-        editor.key2.entry.setText("demo key")
+        self.assertEqual(editor.keys.selector.currentData(), CUSTOM)
+        self.assertEqual(editor.keys.custom.entry.text(), metadata["custom_key2"])
+        editor.keys.custom.entry.setText("demo key")
         params = editor.params()
         editor.primary.click()
         upgraded = self.saved_vault()["accounts"]["children"][-1]
@@ -350,9 +572,12 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(upgraded[engine.DERIVATION_FIELD], engine.FRAMED_DERIVATION)
         self.assertEqual(upgraded["password"], engine.generate_secret(
             "demo key", **params, derivation=engine.FRAMED_DERIVATION))
+        self.assertEqual(manual["custom_key2"], metadata["custom_key2"])
+        self.assertEqual(upgraded["custom_key2"], "demo key")
         for account in (manual, upgraded):
             self.assertEqual(account["version"], original_version)
-            self.assertEqual({key: account[key] for key in metadata}, metadata)
+            self.assertNotIn("key2_profile_id", account)
+            self.assertEqual(account["future"], metadata["future"])
             self.assertEqual(account["note"], "Updated note")
             self.assertEqual(account["config"]["future_rule"], config_extra["future_rule"])
             self.assertEqual(account["custom_fields"], [field_extra | {"key": "Player", "value": "Updated"}])
@@ -369,7 +594,7 @@ class DesktopTests(unittest.TestCase):
                     self.entry[engine.DERIVATION_FIELD] = engine.LEGACY_DERIVATION
                 w.load_form(self.entry)
                 w.edit_entry()
-                editor.key2.entry.setText("demo")
+                editor.keys.session.entry.setText("demo")
                 editor.label.setText(f"Renamed {explicit}")
                 params = editor.params()
                 editor.primary.click()
@@ -380,6 +605,7 @@ class DesktopTests(unittest.TestCase):
         w.edit_entry()
         editor.generator.advanced.toggle.click()
         editor.version.stepUp()
+        editor.keys.session.entry.setText("demo")
         params = editor.params()
         self.assertFalse(editor.copy_password.isEnabled())
         editor.primary.click()
@@ -393,9 +619,9 @@ class DesktopTests(unittest.TestCase):
         editor = w.editor
         w.new_entry()
         editor.label.setText("Draft")
-        editor.key2.entry.setText("demo")
+        editor.keys.session.entry.setText("demo")
         with patch.object(editor, "run_task") as run:
-            for change in (lambda: editor.key2.entry.setText("other"), lambda: w.tabs.setCurrentWidget(w.notes),
+            for change in (lambda: editor.keys.session.entry.setText("other"), lambda: w.tabs.setCurrentWidget(w.notes),
                            lambda: w.load_form(self.entry)):
                 editor.primary.click()
                 done = run.call_args.args[-1]
@@ -419,7 +645,7 @@ class DesktopTests(unittest.TestCase):
         with patch("pc.ui.workspace.confirm", return_value=False) as confirm:
             editor.back.click()
             confirm.assert_called_once()
-        editor.key2.entry.setText("demo")
+        editor.keys.session.entry.setText("demo")
         editor.generate_button.click()
         self.await_worker()
         self.assertIs(w.panes.currentWidget(), editor)
@@ -431,7 +657,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(editor.password.entry.text(), "unsaved manual value")
         self.set_mode("password")
         self.assertEqual(editor.password.entry.text(), preview)
-        editor.key2.entry.setText("new key")
+        editor.keys.session.entry.setText("new key")
         self.assertEqual(editor.password.entry.text(), "")
         self.assertFalse(editor.copy_password.isEnabled())
         self.assertEqual(editor.primary.text(), "Generate && Save")
@@ -441,7 +667,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(editor.baseline)
         self.assertFalse(self.path.exists())
 
-    def test_inspect_edit_generate_and_remember(self):
+    def test_inspect_edit_generate_and_reopen_without_session_key(self):
         w = self.w
         self.assertIsInstance(w.editor, AccountEditor)
         w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
@@ -469,7 +695,7 @@ class DesktopTests(unittest.TestCase):
         w.new_entry()
         w.editor.label.setText("fb")
         w.editor.identifier.setEditText("a@gmail.com")
-        w.editor.key2.entry.setText("sample key 2")
+        w.editor.keys.session.entry.setText("sample key 2")
         self.assertFalse(w.editor.copy_password.isEnabled())
         self.assertTrue(w.editor.primary.isEnabled())
         self.assertEqual(w.editor.primary.text(), "Generate && Save")
@@ -482,7 +708,9 @@ class DesktopTests(unittest.TestCase):
             managed_copy.assert_called_once_with(w.editor.password.entry.text())
         self.assertEqual(w.editor.password.reveal.text(), "Show")
         self.click_editor_button("Save Entry")
-        w.editor.remember.setChecked(True)
+        self.assertNotIn("key2_profile_id", w.selected)
+        self.assertNotIn("custom_key2", w.selected)
+        self.assertEqual(w.editor.keys.session.entry.text(), "")
         w.save()
         self.await_worker()
         self.win.lock()
@@ -492,8 +720,8 @@ class DesktopTests(unittest.TestCase):
         self.win.gate.submit()
         self.await_worker()
         w = self.win.workspace
-        self.assertEqual(w.editor.key2.entry.text(), "sample key 2")
-        self.assertTrue(w.editor.remember.isChecked())
+        self.assertEqual(w.editor.keys.session.entry.text(), "")
+        self.assertFalse(w.vault["key2_profiles"])
         account = w.vault["accounts"]["children"][1]
         w.explorer.tree.setCurrentItem(w.explorer.tree.items[account["id"]])
         self.assertEqual(w.detail.note.toPlainText(), note)
@@ -501,10 +729,9 @@ class DesktopTests(unittest.TestCase):
         w.editor.extra.note.clear()
         w.editor.save_entry()
         self.assertTrue(w.detail.note.isHidden())
-        w.editor.remember.setChecked(False)
         w.save()
         self.await_worker()
-        self.assertEqual(engine.load_vault(self.path, b"master")["saved_key2"], "")
+        self.assertFalse(self.saved_vault()["key2_profiles"])
 
     def test_editor_identifier_version_and_back_controls(self):
         w = self.w
@@ -563,7 +790,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIs(w.panes.currentWidget(), w.editor)
         self.assertEqual(w.draft_parent_id, self.group["id"])
 
-        w.editor.key2.entry.setText("sample key 2")
+        w.editor.keys.session.entry.setText("sample key 2")
         w.editor.generate()
         self.await_worker()
         w.editor.save_entry()
@@ -699,7 +926,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(field_name.scramble.active)
         editor.extra.toggle.click()
         self.assertFalse(field_name.scramble.active)
-        generator_key = editor.key2
+        generator_key = editor.keys.session
         generator_key.entry.setText("sample key")
         generator_key.reveal.setFocus()
         generator_key.toggle()
@@ -775,7 +1002,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIn("changed on disk", self.w.banner.message.text())
         self.assertEqual(engine.load_vault(self.path, b"external key"), external)
 
-    def test_discrete_account_folder_preset_and_remembered_key_saves(self):
+    def test_discrete_account_folder_preset_and_profile_saves(self):
         w = self.w
         tree = w.explorer.tree
         tree.setCurrentItem(tree.items[self.entry["id"]])
@@ -808,12 +1035,13 @@ class DesktopTests(unittest.TestCase):
         with patch("pc.ui.generator_panel.confirm", return_value=True):
             panel.delete_preset()
         self.assertEqual(self.saved_vault()["presets"], [])
-        w.editor.key2.entry.setText("remembered")
-        self.assertIsNone(self.win.thread)
-        w.editor.remember.setChecked(True)
-        self.assertEqual(engine.saved_key2(self.saved_vault()), "remembered")
-        w.editor.remember.setChecked(False)
-        self.assertEqual(engine.saved_key2(self.saved_vault()), "")
+        profile = self.save_profile("Work", "first")
+        self.assertEqual(self.saved_vault()["key2_profiles"], [profile])
+        self.save_profile("Home", "second", edit=True)
+        self.assertEqual(self.saved_vault()["key2_profiles"], [profile])
+        with patch("pc.ui.key2_profiles.confirm", return_value=True):
+            w.settings.profiles.delete.click()
+        self.assertFalse(self.saved_vault()["key2_profiles"])
 
     def test_overlapping_edits_coalesce_and_advance_revision(self):
         w = self.w
@@ -836,9 +1064,8 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(started.wait(WORKER_TIMEOUT_SECONDS))
                 self.assertTrue(w.isEnabled())
                 self.assertEqual(w.indicator.text(), "Saving…")
-                w.editor.key2.entry.setText("first")
-                w.editor.remember.setChecked(True)
-                w.editor.key2.entry.setText("latest")
+                self.save_profile("Work", "first")
+                self.save_profile("Home", "latest", edit=True)
                 w.settings.clipboard_clear.setValue(w.settings.clipboard_clear.minimum())
                 self.assertEqual(save.call_count, 1)
             finally:
@@ -980,13 +1207,13 @@ class DesktopTests(unittest.TestCase):
         editor = w.editor
         w.new_entry()
         editor.label.setText("private label")
-        editor.key2.entry.setText("private key")
+        editor.keys.session.entry.setText("private key")
         self.click_editor_button("Generate && Save")
         self.assertIs(self.win.work_screen, w)
         self.win.auto_lock()
         self.assertIsNone(self.win.workspace)
         self.assertIsNone(self.win.work_done)
-        self.assertEqual(editor.key2.entry.text(), "")
+        self.assertEqual(editor.keys.session.entry.text(), "")
         self.assertEqual(editor.label.text(), "")
         self.assertEqual(editor.password.entry.text(), "")
         self.assertFalse(w.explorer.tree.items or w.explorer.tree.nodes)
@@ -1271,9 +1498,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(w.editor.generator.settings()[0], "pin")
 
     def test_checkbox_indicators_in_all_themes(self):
-        self.w.edit_entry()
-        QTest.qWait(TOKENS["fade_ms"] + 100)
-        check = self.w.editor.remember
+        self.w.tabs.setCurrentWidget(self.w.settings)
+        self.await_fade(self.w.settings)
+        check = self.w.settings.auto_save
 
         def indicator_colors():
             option = QStyleOptionButton()
@@ -1300,6 +1527,340 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue({colors["disabled_mark"], colors["text"]} <= indicator_colors())
                 check.setChecked(False)
                 self.assertIn(colors["surface_alt"], indicator_colors())
+
+    def test_tree_action_menus_and_notepad_folder_picker(self):
+        w = self.w
+        w.settings.auto_save.click()
+        explorer = w.explorer
+        tree = explorer.tree
+        common = ["Move To...", "Rename", "Delete"]
+
+        def labels(actions):
+            return [action.text() for action in actions.menu().actions()]
+
+        self.assertFalse(explorer.actions.isEnabled())
+        tree.setCurrentItem(tree.items[self.group["id"]])
+        self.assertEqual(labels(explorer.actions), common)
+        tree.clearSelection()
+        self.assertFalse(explorer.actions.isEnabled())
+        item = tree.items[self.entry["id"]]
+        with patch.object(explorer.actions.menu(), "exec") as show:
+            tree.customContextMenuRequested.emit(tree.visualItemRect(item).center())
+            show.assert_called_once()
+        self.assertEqual(labels(explorer.actions), ["Copy Password", "Copy Login", "Edit", *common])
+        with patch.object(self.win, "copy_password") as copy:
+            for action, field in zip(explorer.actions.menu().actions(), ("password", "identifier")):
+                action.trigger()
+                copy.assert_called_with(self.entry[field])
+        self.entry.update(identifier="", mode=engine.MANUAL)
+        explorer.rebuild(self.entry["id"])
+        w.load_form(self.entry)
+        self.assertEqual(labels(explorer.actions), ["Copy Password", "Edit", *common])
+        explorer.rename()
+        self.assertNotIn("generate", w.banner.message.text().casefold())
+        self.assertIs(w.panes.currentWidget(), w.editor)
+
+        notes = w.notes
+        self.assertFalse(notes.actions.isEnabled())
+        self.create_note()
+        node = notes.tree.node_for(notes.tree.currentItem())
+        self.assertEqual(labels(notes.actions), common)
+        with patch.object(notes.actions.menu(), "exec") as show:
+            notes.tree.customContextMenuRequested.emit(notes.tree.visualItemRect(notes.tree.currentItem()).center())
+            show.assert_called_once()
+        with patch.object(notes, "prompt_name", return_value="Archive"):
+            notes.create_item("folder")
+        destination = notes.tree.node_for(notes.tree.currentItem())
+        notes.tree.setCurrentItem(notes.tree.items[node["id"]])
+
+        def choose_archive(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(0))
+            return dialog.DialogCode.Accepted
+
+        with patch.object(FolderPicker, "exec", choose_archive):
+            notes.actions.menu().actions()[0].trigger()
+        self.assertEqual(destination["children"], [node])
+        self.assertIs(notes.tree.currentItem(), notes.tree.items[node["id"]])
+        self.assertTrue(notes.tree.currentItem().parent().isExpanded())
+
+    def test_tree_shortcuts_and_tab_sensitive_find(self):
+        w = self.w
+        w.settings.auto_save.click()
+        explorer = w.explorer
+        tree = explorer.tree
+        control = Qt.KeyboardModifier.ControlModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+        tree.setCurrentItem(tree.items[self.entry["id"]])
+        tree.setFocus()
+        with patch.object(self.win, "copy_password") as copy:
+            for key, modifier in ((Qt.Key.Key_C, control), (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+                                  (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)):
+                QTest.keyClick(tree, key, modifier)
+                copy.assert_called_once_with(self.entry["password"])
+                copy.reset_mock()
+            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
+            copy.assert_called_once_with(self.entry["identifier"])
+            copy.reset_mock()
+            QTest.keyClick(tree, Qt.Key.Key_F2)
+            self.assertTrue(w.editor.label.hasFocus())
+            self.assertEqual(w.editor.label.selectedText(), self.entry["label"])
+            QTest.keyClick(w.editor.label, Qt.Key.Key_C, control)
+            QTest.keyClick(w.editor.label, Qt.Key.Key_F, control)
+            self.assertTrue(explorer.search.hasFocus())
+            explorer.search.setText("Example")
+            QTest.keyClick(explorer.search, Qt.Key.Key_C, control)
+            QTest.keyClick(explorer.search, Qt.Key.Key_F2)
+            copy.assert_not_called()
+            explorer.search.clear()
+            root = tree.topLevelItem(0)
+            tree.setCurrentItem(root)
+            tree.setFocus()
+            QTest.keyClick(tree, Qt.Key.Key_Return)
+            self.assertFalse(root.isExpanded())
+            QTest.keyClick(tree, Qt.Key.Key_Enter)
+            self.assertTrue(root.isExpanded())
+            QTest.keyClick(tree, Qt.Key.Key_F2)
+            copy.assert_not_called()
+        explorer.search.setText("alias")
+        w.tabs.setCurrentWidget(w.settings)
+        QTest.keyClick(w.settings.colors, Qt.Key.Key_F, control)
+        self.assertIs(w.tabs.currentWidget(), w.accounts)
+        self.assertEqual(explorer.search.selectedText(), "alias")
+        editor = self.create_note()
+        notes = w.notes
+        notes.search.setText("Daily")
+        QTest.keyClick(editor, Qt.Key.Key_F, control)
+        self.assertTrue(notes.search.hasFocus())
+        self.assertEqual(notes.search.selectedText(), "Daily")
+        with patch.object(notes, "prompt_name", return_value="Daily report") as prompt:
+            QTest.keyClick(notes.search, Qt.Key.Key_F2)
+            prompt.assert_not_called()
+            notes.tree.setFocus()
+            QTest.keyClick(notes.tree, Qt.Key.Key_F2)
+            prompt.assert_called_once()
+        self.assertEqual(notes.tree.currentItem().text(0), "Daily report")
+
+    def test_notepad_search_branches_expansion_and_flushing(self):
+        w = self.w
+        notes = w.notes
+        tree = notes.tree
+        self.assertEqual(notes.empty_state.text(), "Add a note or folder.")
+        outer, inner = folder("Archive"), folder("Projects")
+        first = dict(id=engine.new_id(), name="Expenses", type="note", content="Straße")
+        other = dict(id=engine.new_id(), name="List", type="note", content="different")
+        inner["children"].extend([first, other])
+        outer["children"].append(inner)
+        w.vault["notes"]["children"].append(outer)
+        w.tabs.setCurrentWidget(notes)
+        notes.after_move(first["id"])
+        self.await_worker()
+        notes.editor.moveCursor(QTextCursor.MoveOperation.End)
+        notes.editor.insertPlainText(" pending")
+        self.assertTrue(w.saves.debounce.isActive())
+        tree.items[inner["id"]].setExpanded(False)
+        before = tree.expanded_ids()
+        notes.search.setText("  STRASSE ")
+        self.assertFalse(tree.items[first["id"]].isHidden())
+        self.assertTrue(tree.items[other["id"]].isHidden())
+        self.assertTrue(tree.items[inner["id"]].isExpanded())
+        self.assertTrue(tree.items[outer["id"]].isExpanded())
+        notes.search.setText("arCHive")
+        self.assertFalse(tree.items[other["id"]].isHidden())
+        notes.search.setText("EXPENSES")
+        self.assertTrue(tree.items[other["id"]].isHidden())
+        notes.search.setText("missing")
+        self.assertFalse(w.saves.debounce.isActive())
+        self.assertIsNone(tree.currentItem())
+        self.assertFalse(tree.selectedItems() or notes.actions.isEnabled())
+        self.assertTrue(notes.editor.isReadOnly())
+        self.assertFalse(notes.editor.vault_text() or notes.editor.isUndoAvailable())
+        self.assertEqual(notes.empty_state.text(), "No matching notes.")
+        self.assertEqual(self.saved_vault()["notes"], w.vault["notes"])
+        self.assertEqual(first["content"], "Straße pending")
+        notes.search.clear()
+        self.assertEqual(tree.expanded_ids(), before)
+        self.assertFalse(notes.empty_state.text() or tree.items[other["id"]].isHidden())
+
+    def test_notepad_filtered_mutations_and_content_match_loss(self):
+        w = self.w
+        w.settings.auto_save.click()
+        notes = w.notes
+        tree = notes.tree
+        w.tabs.setCurrentWidget(notes)
+        notes.search.setText("topic")
+        with patch.object(notes, "prompt_name", side_effect=["topic", "Other", "Subject", "Topic renamed"]):
+            notes.create_item("folder")
+            notes.create_item("note")
+            note = tree.currentItem()
+            self.assertFalse(note.isHidden())
+            notes.rename_item()
+            self.assertEqual(note.text(0), "Subject")
+            self.assertTrue(tree.move_item(note, tree.topLevelItem(0)))
+            self.assertIsNone(tree.currentItem())
+            self.assertTrue(notes.editor.isReadOnly())
+            self.assertFalse(notes.empty_state.text())
+            tree.setCurrentItem(tree.topLevelItem(0).child(0))
+            notes.rename_item()
+        with patch("pc.ui.notepad.confirm", return_value=True):
+            notes.delete_item()
+        self.assertEqual(notes.empty_state.text(), "No matching notes.")
+        notes.search.clear()
+        tree.setCurrentItem(tree.topLevelItem(0).child(0))
+        notes.editor.setPlainText("Topic here")
+        notes.search.setText("topic")
+        self.assertFalse(notes.editor.isReadOnly())
+        notes.editor.selectAll()
+        active = tree.currentItem()
+        node = tree.node_for(active)
+        QTest.keyClicks(notes.editor, "gone")
+        self.assertIs(tree.currentItem(), active)
+        self.assertFalse(active.isHidden() or notes.editor.isReadOnly())
+        self.assertTrue(notes.editor.isUndoAvailable())
+        self.assertEqual(node["content"], "gone")
+        self.assertFalse(notes.empty_state.text())
+        tree.setCurrentItem(tree.topLevelItem(0))
+        self.assertTrue(active.isHidden())
+        self.assertTrue(notes.editor.isReadOnly())
+        self.assertEqual(notes.empty_state.text(), "No matching notes.")
+        notes.search.setText("gone")
+        tree.setCurrentItem(active)
+        self.assertEqual(notes.editor.vault_text(), "gone")
+        notes.editor.selectAll()
+        QTest.keyClicks(notes.editor, "finished editing")
+        self.assertIs(tree.currentItem(), active)
+        self.assertFalse(notes.editor.isReadOnly())
+        notes.search.setText("missing")
+        self.assertEqual(node["content"], "finished editing")
+        self.assertTrue(active.isHidden())
+        self.assertIsNone(tree.currentItem())
+        self.assertTrue(notes.editor.isReadOnly())
+        self.assertEqual(notes.editor.vault_text(), "")
+        self.assertEqual(notes.empty_state.text(), "No matching notes.")
+
+    def test_note_coalesced_backspace_undo_redo_preserves_all_separators(self):
+        self.w.settings.auto_save.click()
+        editor = self.create_note()
+        tree = self.w.notes.tree
+        node = tree.node_for(tree.currentItem())
+        document = editor.document()
+        removed = "\r\nA\u2029B\rC\r\n"
+        original = "Head" + removed + "Tail"
+        editor.setPlainText(original)
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        editor.moveCursor(QTextCursor.MoveOperation.StartOfBlock)
+        cursor = editor.textCursor()
+        initial_step = document.availableUndoSteps()
+
+        def check_note(expected):
+            self.assertEqual(len(editor.separators.breaks), document.blockCount() - 1)
+            self.assertEqual(editor.vault_text(), expected)
+            self.assertEqual(node["content"], expected)
+
+        for index, _ in enumerate(removed.replace("\r\n", "\n")):
+            if index:
+                cursor.joinPreviousEditBlock()
+            else:
+                cursor.beginEditBlock()
+            QTest.keyClick(editor, Qt.Key.Key_Backspace)
+            cursor.endEditBlock()
+            self.assertEqual(len(editor.separators.breaks), document.blockCount() - 1)
+        check_note("HeadTail")
+        final_step = document.availableUndoSteps()
+        QTest.keyClick(editor, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(document.availableUndoSteps(), initial_step)
+        check_note(original)
+        QTest.keyClick(editor, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(document.availableUndoSteps(), final_step)
+        check_note("HeadTail")
+        editor.undo()
+        check_note(original)
+
+    def test_note_undo_preserves_adjacent_breaks_and_drops_abandoned_history(self):
+        self.w.settings.auto_save.click()
+        editor = self.create_note()
+        original = "a\rb\u2029c\r\nd"
+        editor.setPlainText(original)
+        cursor = editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.NextBlock)
+        cursor.insertText("\n")
+        self.assertEqual(editor.vault_text(), "a\r\r\nb\u2029c\r\nd")
+        editor.undo()
+        self.assertEqual(editor.vault_text(), original)
+        editor.selectAll()
+        editor.insertPlainText("temporary")
+        editor.undo()
+        self.assertEqual(editor.vault_text(), original)
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        editor.insertPlainText("!")
+        self.assertFalse(editor.isRedoAvailable())
+        self.assertTrue(all(step < editor.document().availableUndoSteps() for step in editor.separators.history))
+        editor.undo()
+        self.assertEqual(editor.vault_text(), original)
+        editor.selectAll()
+        editor.insertPlainText("changed\nbody\n")
+        self.assertEqual(len(editor.separators.breaks), editor.document().blockCount() - 1)
+        editor.undo()
+        self.assertEqual(editor.vault_text(), original)
+        editor.redo()
+        self.assertEqual(editor.vault_text(), "changed\nbody\n")
+        editor.clear()
+        self.assertFalse(editor.separators.history)
+        self.assertFalse(editor.isUndoAvailable() or editor.isRedoAvailable())
+
+    def test_note_undo_redo_shortcuts_context_menu_and_history_isolation(self):
+        w = self.w
+        editor = self.create_note()
+        tree = w.notes.tree
+        first = tree.currentItem()
+        node = tree.node_for(first)
+        original = "first\r\n第二🔑\u2029third"
+        editor.setPlainText(original)
+        self.assertFalse(editor.isUndoAvailable())
+        editor.selectAll()
+        editor.insertPlainText("replacement")
+        self.assertTrue(editor.isUndoAvailable())
+        control = Qt.KeyboardModifier.ControlModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+        editor.start_reveal()
+        self.assertTrue(editor.scramble.active)
+        with patch.object(w.saves, "changed", wraps=w.saves.changed) as changed:
+            for key, modifiers, expected in (
+                (Qt.Key.Key_Z, control, original), (Qt.Key.Key_Y, control, "replacement"),
+                (Qt.Key.Key_Z, control, original), (Qt.Key.Key_Z, control | shift, "replacement"),
+            ):
+                QTest.keyClick(editor, key, modifiers)
+                self.assertFalse(editor.scramble.active)
+                self.assertEqual(editor.vault_text(), expected)
+                self.assertEqual(node["content"], expected)
+                changed.assert_called_once_with(typing=True)
+                changed.reset_mock()
+        self.assertTrue(w.saves.debounce.isActive())
+        event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint())
+        for label, expected in (("Undo", original), ("Redo", "replacement")):
+            with patch.object(QMenu, "exec"):
+                editor.contextMenuEvent(event)
+            menu = editor.findChildren(QMenu)[-1]
+            action = next(item for item in menu.actions() if item.text() == label)
+            self.assertTrue(action.isEnabled())
+            action.trigger()
+            self.assertEqual(node["content"], expected)
+        editor.undo()
+        self.assertTrue(editor.isRedoAvailable())
+        self.create_note()
+        self.assertFalse(editor.isUndoAvailable() or editor.isRedoAvailable())
+        editor.redo()
+        self.assertEqual(editor.vault_text(), "")
+        editor.insertPlainText("second private value")
+        tree.setCurrentItem(first)
+        editor.undo()
+        self.assertEqual(editor.vault_text(), original)
+        editor.insertPlainText("new")
+        self.assertTrue(editor.isUndoAvailable())
+        self.win.auto_lock()
+        self.assertFalse(editor.isUndoAvailable() or editor.isRedoAvailable())
+        self.assertFalse(editor.separators.history)
+        self.assertFalse(editor.vault_text() or editor.toPlainText())
+        self.await_worker()
 
     def test_tree_moves_depth_and_selection(self):
         w = self.w
