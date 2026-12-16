@@ -13,6 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.nazpass.engine.DEFAULT_PROTECT_SCREENSHOTS
+
+internal val LocalScreenshotProtection = staticCompositionLocalOf { DEFAULT_PROTECT_SCREENSHOTS }
 
 @Composable
 internal fun NazPass(session: VaultSession) {
@@ -20,29 +23,32 @@ internal fun NazPass(session: VaultSession) {
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(VaultDocuments.JSON)) {
         session.select(it, true)
     }
-    key(session.generation) {
-        VaultTheme(session.vault?.settings) {
-            PrivateContent(session) {
-                Column(Modifier.fillMaxSize().padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    val data = session.vault
-                    if (data == null) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Gate(session, { open.launch(arrayOf(ALL_FILES)) }, { create.launch(VaultDocuments.DEFAULT_NAME) })
+    CompositionLocalProvider(LocalScreenshotProtection provides session.protectScreenshots) {
+        key(session.generation) {
+            VaultTheme(session.vault?.settings, session.gateTheme) {
+                PrivateContent(session) {
+                    Column(Modifier.fillMaxSize().padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        val data = session.vault
+                        if (data == null) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Gate(session, { open.launch(arrayOf(ALL_FILES)) }, { create.launch(VaultDocuments.DEFAULT_NAME) })
+                            }
+                        } else {
+                            var confirmLock by remember { mutableStateOf(false) }
+                            val requestLock = { session.requestLock { confirmLock = true } }
+                            Workspace(session, data, Modifier.weight(1f), requestLock)
+                            if (confirmLock) Sheet(Ui.lockConfirmation, { confirmLock = false }) {
+                                Text(Ui.lockDiscardsChanges)
+                                Primary(Ui.lock, act = session::lock)
+                            }
                         }
-                    } else {
-                        var confirmLock by remember { mutableStateOf(false) }
-                        val requestLock = { session.requestLock { confirmLock = true } }
-                        Workspace(session, data, Modifier.weight(1f), requestLock)
-                        if (confirmLock) Sheet(Ui.lockConfirmation, { confirmLock = false }) {
-                            Text(Ui.lockDiscardsChanges)
-                            Primary(Ui.lock, act = session::lock)
-                        }
+                        SessionBanners(session)
                     }
-                    SessionBanners(session)
-                }
-                if (session.busy) Dialog({}, properties = DialogProperties(dismissOnBackPress = false,
-                    dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn)) {
-                    Surface(shape = MaterialTheme.shapes.large) { CircularProgressIndicator(Modifier.padding(gutter)) }
+                    val securePolicy = if (LocalScreenshotProtection.current) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+                    if (session.busy) Dialog({}, properties = DialogProperties(dismissOnBackPress = false,
+                        dismissOnClickOutside = false, securePolicy = securePolicy)) {
+                        Surface(shape = MaterialTheme.shapes.large) { CircularProgressIndicator(Modifier.padding(gutter)) }
+                    }
                 }
             }
         }

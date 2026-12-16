@@ -15,6 +15,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -77,11 +78,19 @@ internal fun Palette.scheme() = lightColorScheme(
 )
 
 @Composable
-internal fun VaultTheme(settings: VaultSettings? = null, content: @Composable () -> Unit) {
-    val target = remember(settings?.theme, settings?.customColors) { Palette(settings) }
-    val palette = if (settings == null) target else Palette(Token.entries.associateWith { token ->
-        animateColorAsState(target[token], motion(THEME_MS), label = token.field).value
-    })
+internal fun VaultTheme(
+    settings: VaultSettings? = null,
+    gateTheme: String = DEFAULT_THEME,
+    content: @Composable () -> Unit,
+) {
+    val target = remember(settings?.theme, settings?.customColors, settings?.customThemes, gateTheme) {
+        Palette(settings, gateTheme)
+    }
+    val palette = key(settings == null) {
+        Palette(Token.entries.associateWith { token ->
+            animateColorAsState(target[token], motion(THEME_MS), label = token.field).value
+        })
+    }
     val scheme = remember(palette) { palette.scheme() }
     MaterialTheme(colorScheme = scheme, shapes = vaultShapes) {
         Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().imePadding()) {

@@ -9,7 +9,8 @@ from .reveal_dialogs import rename_text
 from .theme import TOKENS
 from .tree_actions import ADD_FOLDER, COPY_LOGIN, COPY_PASSWORD, ItemActions
 from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_ancestors, item_depth
-from .widgets import add_button, confirm, make_line_edit
+from .search import SearchField
+from .widgets import add_button, confirm
 
 
 ADD_ACCOUNT = "+ Account"
@@ -29,8 +30,7 @@ class AccountsTree(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
         layout.setSpacing(TOKENS["explorer_spacing"])
-        self.search = make_line_edit(placeholder="Search by label, identifier, or field")
-        self.search.setAccessibleName(self.search.placeholderText())
+        self.search = SearchField("Search by label, identifier, or field")
         layout.addWidget(self.search)
         create = QHBoxLayout()
         add_button(create, ADD_FOLDER, self.create_folder)

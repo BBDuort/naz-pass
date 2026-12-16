@@ -6,10 +6,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import com.nazpass.engine.SHA_256
+import com.nazpass.engine.THEME_CARBON
+import com.nazpass.engine.THEME_CLEAN_LIGHT
 import com.nazpass.engine.VaultCrypto
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
-import com.nazpass.engine.SHA_256
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -42,6 +44,17 @@ internal class VaultDocuments(context: Context) {
     private val resolver = context.contentResolver
     private val recoveryDirectory = context.noBackupFilesDir
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    fun gateTheme(): String {
+        val stored = preferences.getString(GATE_THEME, THEME_CARBON)
+        return if (stored in GATE_THEMES) stored!! else THEME_CARBON
+    }
+
+    fun saveGateTheme(theme: String): String {
+        val normalized = if (theme in GATE_THEMES) theme else THEME_CARBON
+        preferences.edit().putString(GATE_THEME, normalized).apply()
+        return normalized
+    }
 
     fun hasRecent() = preferences.contains(URI)
 
@@ -256,6 +269,8 @@ internal class VaultDocuments(context: Context) {
         private const val ROTATION_URI = "rotation_uri"
         private const val ROTATION_NOTICE = "rotation_notice"
         private const val ROTATION_SEVERITY = "rotation_severity"
+        private const val GATE_THEME = "gate_theme"
+        private val GATE_THEMES = setOf(THEME_CARBON, THEME_CLEAN_LIGHT)
         private const val RECOVERY_NAME_FLAGS = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
     }
 }

@@ -17,6 +17,13 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 internal const val PAGE_MS = 220
+internal const val SHEET_MS = 165
+internal const val CLEAR_MS = 150
+internal const val CLEAR_SCALE = 0.6f
+internal const val SWATCH_MS = 90
+internal const val SWATCH_POP = 1.06f
+private const val SHEET_SCALE = 0.96f
+private val sheetLift = 10.dp
 internal const val THEME_MS = 220
 internal const val TAB_MS = 220
 internal const val SECTION_MS = 200
@@ -60,6 +67,18 @@ internal fun Modifier.pressFeedback(source: MutableInteractionSource, primary: B
     }.drawWithContent {
         drawContent()
         if (fraction > 0f) drawRoundRect(tint, cornerRadius = CornerRadius(controlRadius.toPx()), alpha = PRESS_TINT * fraction)
+    }
+}
+
+@Composable
+internal fun Modifier.sheetEntrance(): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(progress) { progress.animateTo(1f, motion(SHEET_MS)) }
+    return graphicsLayer {
+        alpha = progress.value
+        scaleX = SHEET_SCALE + (1f - SHEET_SCALE) * alpha
+        scaleY = scaleX
+        translationY = sheetLift.toPx() * (1f - alpha)
     }
 }
 

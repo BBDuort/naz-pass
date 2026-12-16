@@ -94,9 +94,25 @@ class VaultV4Test {
 
     @Test
     fun rejectsMalformedKnownFieldsAndInvalidExtensions() {
-        for (settings in listOf(null, false, mapOf("theme" to null), mapOf("auto_save" to INITIAL_VERSION),
-            mapOf("custom_colors" to mapOf("invalid" to null)), mapOf("custom_colors" to mapOf(UNPAIRED_SURROGATE to "")))) {
+        val customTheme = vault.settings.customThemes.first()
+        for (settings in listOf(
+            null, false, mapOf("theme" to null), mapOf("auto_save" to INITIAL_VERSION),
+            mapOf("custom_colors" to mapOf("invalid" to null)), mapOf("custom_colors" to mapOf(UNPAIRED_SURROGATE to "")),
+            mapOf(PROTECT_SCREENSHOTS_FIELD to null), mapOf(PROTECT_SCREENSHOTS_FIELD to INITIAL_VERSION),
+            mapOf(PROTECT_SCREENSHOTS_FIELD to "true"),
+            mapOf(CUSTOM_THEMES_FIELD to null), mapOf(CUSTOM_THEMES_FIELD to false),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(emptyMap<String, Any>())),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme, customTheme.copy(id = customTheme.id.uppercase())).map { it.toJsonObject() }),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme.copy(id = "bad").toJsonObject())),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme.copy(name = " \u0085").toJsonObject())),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme.toJsonObject() + (COLORS_FIELD to null))),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme.toJsonObject() + (COLORS_FIELD to mapOf("accent" to null)))),
+            mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme.toJsonObject() + (COLORS_FIELD to mapOf(UNPAIRED_SURROGATE to "#112233")))),
+        )) {
             assertThrows(VaultError::class.java) { validateVault(raw + (SETTINGS_FIELD to settings)) }
+        }
+        assertVaultError(DUPLICATE_JSON_FIELD) {
+            customTheme.copy(extras = mapOf(NAME_FIELD to "duplicate")).toJsonObject()
         }
         for (profiles in listOf(null, false, listOf(emptyMap<String, Any>()), listOf(work, work.copy(id = work.id.uppercase())).map { it.toJsonObject() },
             listOf(work.copy(id = "bad").toJsonObject()), listOf(work.copy(name = " \u0085").toJsonObject()),
@@ -109,5 +125,27 @@ class VaultV4Test {
             "future" to Double.NaN, "future" to Double.POSITIVE_INFINITY)) {
             assertThrows(VaultError::class.java) { validateVault(withManual { it + (key to bad) }) }
         }
+    }
+
+    @Test
+    fun sixBuiltinThemesDefaultsAndNextCustomThemeName() {
+        assertEquals(
+            listOf(
+                THEME_CARBON, THEME_PURE_BLACK, THEME_MIDNIGHT_SLATE,
+                THEME_CLEAN_LIGHT, THEME_COOL_SLATE_LIGHT, THEME_WARM_PAPER,
+            ),
+            BUILTIN_THEMES.toList(),
+        )
+        val defaults = VaultSettings()
+        assertEquals(THEME_CARBON, defaults.theme)
+        assertTrue(defaults.protectScreenshots)
+        assertTrue(defaults.customThemes.isEmpty())
+        assertEquals("Custom 1", nextCustomThemeName(emptyList()))
+        val themes = listOf(
+            CustomTheme(newId(), "custom 1", emptyMap()),
+            CustomTheme(newId(), "CUSTOM 3", emptyMap()),
+        )
+        assertEquals("Custom 2", nextCustomThemeName(themes))
+        assertEquals("Custom 4", nextCustomThemeName(themes + CustomTheme(newId(), " Custom 2 ", emptyMap())))
     }
 }

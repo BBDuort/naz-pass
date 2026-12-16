@@ -345,11 +345,18 @@ class VaultV4Tests(unittest.TestCase):
     def test_known_fields_and_future_json_are_strict(self):
         settings = self.vault["settings"]
         duplicate = self.work | {"id": self.work["id"].upper()}
+        custom_theme = settings["custom_themes"][0]
+        duplicate_theme = custom_theme | {"id": custom_theme["id"].upper()}
         for target, name, invalid in (
             (self.vault, "settings", [None, []]),
             (settings, "theme", [None, False]),
             (settings, "custom_colors", [[], {"token": None}, {"\ud800": "bad"}]),
             (settings, "auto_save", [None, 1]),
+            (settings, "protect_screenshots", [None, 1, "true"]),
+            (settings, "custom_themes", [None, {}, [{}], [custom_theme, duplicate_theme]]),
+            (custom_theme, "id", ["", "bad", None]),
+            (custom_theme, "name", [" \u0085", None]),
+            (custom_theme, "colors", [None, [], {"accent": None}, {"\ud800": "#112233"}]),
             (self.vault, "key2_profiles", [None, {}, [self.work, duplicate], [{}]]),
             (self.work, "id", ["", "bad"]),
             (self.work, "name", [" \u0085", None]),
@@ -368,6 +375,31 @@ class VaultV4Tests(unittest.TestCase):
                     target[name] = value
                     engine.validate_vault(self.vault)
             target[name] = original
+
+    def test_six_builtin_themes_defaults_and_next_custom_theme_name(self):
+        self.assertEqual(
+            engine.BUILTIN_THEMES,
+            (
+                vault_fields.THEME_CARBON,
+                vault_fields.THEME_PURE_BLACK,
+                vault_fields.THEME_MIDNIGHT_SLATE,
+                vault_fields.THEME_CLEAN_LIGHT,
+                vault_fields.THEME_COOL_SLATE_LIGHT,
+                vault_fields.THEME_WARM_PAPER,
+            ),
+        )
+        defaults = engine.default_settings()
+        self.assertEqual(defaults["theme"], vault_fields.THEME_CARBON)
+        self.assertTrue(defaults["protect_screenshots"])
+        self.assertEqual(defaults["custom_themes"], [])
+        self.assertEqual(engine.next_custom_theme_name([]), "Custom 1")
+        themes = [
+            {"id": engine.new_id(), "name": "custom 1", "colors": {}},
+            {"id": engine.new_id(), "name": "CUSTOM 3", "colors": {}},
+        ]
+        self.assertEqual(engine.next_custom_theme_name(themes), "Custom 2")
+        themes.append({"id": engine.new_id(), "name": " Custom 2 ", "colors": {}})
+        self.assertEqual(engine.next_custom_theme_name(themes), "Custom 4")
 
 
 class MigrationTests(unittest.TestCase):

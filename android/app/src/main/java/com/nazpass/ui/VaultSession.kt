@@ -7,7 +7,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import com.nazpass.engine.DEFAULT_PROTECT_SCREENSHOTS
 import com.nazpass.engine.NoteNode
+import com.nazpass.engine.THEME_CARBON
+import com.nazpass.engine.THEME_CLEAN_LIGHT
 import com.nazpass.engine.VaultData
 import com.nazpass.engine.VaultError
 import com.nazpass.engine.emptyVault
@@ -44,6 +47,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private var lockedCommit: Int? = null
     private var commitTimeout: Int? = null
     private var master = charArrayOf()
+    private var screenshotProtectionObserver: ((Boolean) -> Unit)? = null
     var navigation = WorkspaceState()
         private set
 
@@ -57,7 +61,10 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
     var creating by mutableStateOf(false)
         private set
-    var vault by mutableStateOf<VaultData?>(null)
+    private var vaultState by mutableStateOf<VaultData?>(null)
+    val vault: VaultData? get() = vaultState
+    val protectScreenshots: Boolean get() = vaultState?.settings?.protectScreenshots ?: DEFAULT_PROTECT_SCREENSHOTS
+    var gateTheme by mutableStateOf(documents.gateTheme())
         private set
     val dirty get() = saves.dirty
     val saving get() = saves.saving
@@ -69,6 +76,25 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     var notice by mutableStateOf(documents.writeNotice(document))
         private set
     val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true
+
+    fun observeScreenshotProtection(observer: (Boolean) -> Unit) {
+        screenshotProtectionObserver = observer
+        observer(protectScreenshots)
+    }
+
+    fun clearScreenshotProtectionObserver(observer: (Boolean) -> Unit) {
+        if (screenshotProtectionObserver === observer) screenshotProtectionObserver = null
+    }
+
+    private fun setVault(data: VaultData?) {
+        vaultState = data
+        screenshotProtectionObserver?.invoke(protectScreenshots)
+    }
+
+    fun toggleGateTheme() {
+        val next = if (gateTheme == THEME_CARBON) THEME_CLEAN_LIGHT else THEME_CARBON
+        gateTheme = documents.saveGateTheme(next)
+    }
 
     private fun expire() = lock(idle.minutes)
 
@@ -113,7 +139,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         val current = vault ?: return
         val previous = current.settings
         if (current.key2Profiles != data.key2Profiles) navigation.entry?.keys?.sync(data.key2Profiles)
-        vault = data
+        setVault(data)
         val settings = data.settings
         saves.changed(data, !previous.autoSave && settings.autoSave)
         if (!savePaused) notice = null
@@ -181,7 +207,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             saves.opened(opened)
             if (opened.recovered) notice = SessionNotice(Ui.recoveredDocument, NoticeSeverity.Warning)
             documents.clearWriteNotice(target)
-            vault = data
+            setVault(data)
             idle.configure(data.settings.idleLockMinutes)
             clipboard.configure(data.settings.clipboardClearSeconds)
             creating = false
@@ -194,6 +220,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     fun save() {
         if (busy || !touch()) return
         val target = document ?: return
+        navigation.themeDraft.apply(this)
         flushNote(save = false)
         val data = vault ?: return
         notice = null
@@ -396,7 +423,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         master.fill(ERASED)
         master = charArrayOf()
         navigation.clear()
-        vault = null
+        setVault(null)
         navigation = WorkspaceState()
         busy = lockedCommit != null || saving
         notice = when {

@@ -82,8 +82,10 @@ class ActionButton(QPushButton):
 
 
 class CopyButton(ActionButton):
-    def __init__(self, action, name):
-        super().__init__(COPY)
+    def __init__(self, action, name, *, label=COPY, result=COPIED):
+        super().__init__(label)
+        self.label = label
+        self.result = result
         self.setAccessibleName(name)
         self.action = action
         self.fraction = 0.0
@@ -98,7 +100,8 @@ class CopyButton(ActionButton):
 
     def sizeHint(self):
         size = super().sizeHint()
-        width = self.fontMetrics().horizontalAdvance(COPIED) + CHECK_WIDTH + CHECK_GAP + COPY_PADDING
+        width = max(self.fontMetrics().horizontalAdvance(self.label),
+                    self.fontMetrics().horizontalAdvance(self.result) + CHECK_WIDTH + CHECK_GAP) + COPY_PADDING
         size.setWidth(width)
         return size
 
@@ -106,14 +109,14 @@ class CopyButton(ActionButton):
         if self.action() and self.isVisible():
             if self.morph is None:
                 self.build_feedback()
-            self.setText(COPIED)
+            self.setText(self.result)
             self.morph.play(self.fraction, 1.0)
             self.hold.start()
         else:
             self.reset()
 
     def revert(self):
-        self.setText(COPY)
+        self.setText(self.label)
         self.morph.play(self.fraction, 0.0)
 
     def reset(self):
@@ -121,7 +124,7 @@ class CopyButton(ActionButton):
             return
         self.hold.stop()
         self.morph.stop()
-        self.setText(COPY)
+        self.setText(self.label)
         self.set_fraction(0.0)
 
     def hideEvent(self, event):
@@ -139,17 +142,17 @@ class CopyButton(ActionButton):
         progress = self.fraction
         painter.setOpacity(1 - progress)
         painter.setPen(option.palette.buttonText().color())
-        painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, COPY)
+        painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, self.label)
         if not progress:
             return
         pulse = progress * (1 - progress)
         self.tint(painter, "success", SUCCESS_TINT * progress + SUCCESS_PULSE * pulse)
         painter.setOpacity(progress)
-        ink = QColor(theme_colors()["success"])
+        ink = QColor(theme_colors()["accent_text" if self.property("primary") else "success"])
         painter.setPen(ink)
         space = CHECK_WIDTH + CHECK_GAP
-        painter.drawText(bounds.adjusted(space, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, COPIED)
-        left = bounds.center().x() - (space + self.fontMetrics().horizontalAdvance(COPIED)) / 2
+        painter.drawText(bounds.adjusted(space, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, self.result)
+        left = bounds.center().x() - (space + self.fontMetrics().horizontalAdvance(self.result)) / 2
         origin = QPointF(left, bounds.center().y())
         path = QPainterPath(origin + QPointF(*CHECK_POINTS[0]))
         for point in CHECK_POINTS[1:]:

@@ -942,11 +942,13 @@
         },
         "presets": [],
         "settings": {
-          "theme": "midnight_slate",
+          "theme": "carbon",
           "custom_colors": {},
           "auto_save": true,
           "idle_lock_minutes": 5,
-          "clipboard_clear_seconds": 20
+          "clipboard_clear_seconds": 20,
+          "protect_screenshots": true,
+          "custom_themes": []
         },
         "key2_profiles": []
       },
@@ -1017,11 +1019,13 @@
         },
         "presets": [],
         "settings": {
-          "theme": "midnight_slate",
+          "theme": "carbon",
           "custom_colors": {},
           "auto_save": true,
           "idle_lock_minutes": 5,
-          "clipboard_clear_seconds": 20
+          "clipboard_clear_seconds": 20,
+          "protect_screenshots": true,
+          "custom_themes": []
         },
         "key2_profiles": []
       }
@@ -1050,11 +1054,13 @@
         },
         "presets": [],
         "settings": {
-          "theme": "midnight_slate",
+          "theme": "carbon",
           "custom_colors": {},
           "auto_save": true,
           "idle_lock_minutes": 5,
-          "clipboard_clear_seconds": 20
+          "clipboard_clear_seconds": 20,
+          "protect_screenshots": true,
+          "custom_themes": []
         },
         "key2_profiles": [
           {
@@ -1167,6 +1173,20 @@
       "auto_save": false,
       "idle_lock_minutes": 15,
       "clipboard_clear_seconds": 45,
+      "protect_screenshots": false,
+      "custom_themes": [
+        {
+          "id": "fedcba00-1234-4567-8abc-0123456789ab",
+          "name": "Studio 🎨",
+          "colors": {
+            "accent": "#33aa77",
+            "future_token": "ignored"
+          },
+          "future_custom_theme": {
+            "version": 1
+          }
+        }
+      ],
       "future_settings": [
         null,
         "é"

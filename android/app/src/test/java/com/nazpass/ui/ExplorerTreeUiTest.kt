@@ -49,6 +49,31 @@ class ExplorerTreeUiTest : VaultUiFixture() {
         assertNull(session.navigation.drag.target)
     }
 
+    @Test fun searchClearRestoresFocusAndTabletTreeStaysInPlaceDuringSelection() {
+        accounts()
+        fun clear(label: String, browser: Browser) {
+            type(label, "missing")
+            ui.onNodeWithContentDescription(Ui.clearSearch).performSemanticsAction(
+                androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            ui.onNodeWithContentDescription(label).assertIsFocused()
+            assertEquals("", browser.query)
+            ui.onNodeWithContentDescription(Ui.clearSearch).assertDoesNotExist()
+        }
+        clear(Ui.search, session.navigation.accounts)
+        click(first.label)
+        ui.waitForIdle()
+        val anchor = ui.onNodeWithContentDescription(Ui.search).fetchSemanticsNode().boundsInRoot
+        ui.mainClock.autoAdvance = false
+        click(last.label)
+        ui.mainClock.advanceTimeBy(PAGE_MS / 2L)
+        ui.waitForIdle()
+        assertEquals(last.id, session.navigation.accounts.selected)
+        assertEquals(anchor, ui.onNodeWithContentDescription(Ui.search).fetchSemanticsNode().boundsInRoot)
+        ui.mainClock.autoAdvance = true
+        click(Ui.notes)
+        clear(Ui.searchNotes, session.navigation.notes)
+    }
+
     @Test fun touchDragReordersBothWaysAndMovesIntoCollapsedFolderAndBackToRoot() {
         accounts()
         drag(first.label, button(last.label), BOTTOM)

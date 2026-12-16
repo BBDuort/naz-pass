@@ -16,6 +16,7 @@ CUSTOM_KEY = "Interoperability fixture Key 2"
 VECTORS = Path(__file__).with_name("vectors.json")
 ANDROID_NOTE = "Updated on Android\r\nUnicode stays exact: 🔑\u2028e\u0301"
 ANDROID_VALUE = "Modified on Android 🔒"
+ANDROID_THEME_NAME = "Studio Renamed on Android"
 INITIAL_VERSION = engine.LIMITS["version"][0]
 
 
@@ -81,6 +82,8 @@ def verify(directory):
     assert engine.load_vault(original, ORIGINAL_KEY) == expected
     assert plaintext == compact(expected)
     expected["settings"]["auto_save"] = True
+    expected["settings"]["protect_screenshots"] = not expected["settings"]["protect_screenshots"]
+    expected["settings"]["custom_themes"][0]["name"] = ANDROID_THEME_NAME
     expected["key2_profiles"][0]["name"] = "Renamed on Android"
     expected["notes"]["children"][0]["children"][0]["content"] = ANDROID_NOTE
     expected["accounts"]["children"][0]["children"][0]["custom_fields"][0]["value"] = ANDROID_VALUE

@@ -5,18 +5,30 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModelProvider
 import com.nazpass.ui.NazPass
 import com.nazpass.ui.VaultSession
 
 class MainActivity : ComponentActivity() {
     private val session by lazy { ViewModelProvider(this)[VaultSession::class.java] }
+    private val screenshotProtectionObserver: (Boolean) -> Unit = ::applyScreenshotProtection
+
+    private fun applyScreenshotProtection(enabled: Boolean) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        applyScreenshotProtection(true)
         super.onCreate(savedInstanceState)
+        session.observeScreenshotProtection(screenshotProtectionObserver)
         enableEdgeToEdge()
-        setContent { NazPass(session) }
+        setContent {
+            val protect = session.protectScreenshots
+            SideEffect { applyScreenshotProtection(protect) }
+            NazPass(session)
+        }
     }
 
     override fun onUserInteraction() {
@@ -27,18 +39,26 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         session.checkDeadline()
+        applyScreenshotProtection(session.protectScreenshots)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             session.checkDeadline()
+            applyScreenshotProtection(session.protectScreenshots)
             session.clipboard.refresh()
         }
     }
 
     override fun finish() {
         session.lock()
+        applyScreenshotProtection(true)
         super.finish()
+    }
+
+    override fun onDestroy() {
+        session.clearScreenshotProtectionObserver(screenshotProtectionObserver)
+        super.onDestroy()
     }
 }

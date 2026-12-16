@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import QLabel
 
-from .widgets import make_line_edit
+from .search import SearchField
 
 
 SEARCH_NOTES = "Search by title, content, or folder"
@@ -11,8 +11,7 @@ NO_RESULTS = "No matching notes."
 class NoteSearch:
     def __init__(self, tree):
         self.tree = tree
-        self.search = make_line_edit(placeholder=SEARCH_NOTES)
-        self.search.setAccessibleName(SEARCH_NOTES)
+        self.search = SearchField(SEARCH_NOTES)
         self.empty_state = QLabel()
         self.empty_state.setProperty("muted", True)
         self.empty_state.setWordWrap(True)

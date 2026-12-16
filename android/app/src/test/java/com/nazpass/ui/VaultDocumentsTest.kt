@@ -2,6 +2,8 @@ package com.nazpass.ui
 
 import android.content.ContentResolver
 import android.net.Uri
+import com.nazpass.engine.THEME_CARBON
+import com.nazpass.engine.THEME_CLEAN_LIGHT
 import com.nazpass.engine.VaultError
 import com.nazpass.engine.emptyVault
 import org.junit.Assert.assertArrayEquals
@@ -140,6 +142,16 @@ class VaultDocumentsTest {
         assertEquals(vault, documents.read(otherDocument, key))
         documents.remember(otherDocument)
         assertEquals(persistent, VaultDocuments(app).recent())
+    }
+
+    @Test fun gateThemePersistsValidChoicesAndIgnoresInvalidValues() {
+        assertEquals(THEME_CARBON, documents.gateTheme())
+        assertEquals(THEME_CARBON, documents.saveGateTheme("unknown"))
+        assertEquals(THEME_CARBON, VaultDocuments(app).gateTheme())
+        assertEquals(THEME_CLEAN_LIGHT, documents.saveGateTheme(THEME_CLEAN_LIGHT))
+        assertEquals(THEME_CLEAN_LIGHT, VaultDocuments(app).gateTheme())
+        documents.forgetRecent()
+        assertEquals(THEME_CLEAN_LIGHT, VaultDocuments(app).gateTheme())
     }
 
     private companion object {

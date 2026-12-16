@@ -31,6 +31,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
     var pendingShortcut by remember { mutableStateOf<AccountShortcut?>(null) }
     fun switch(tab: WorkspaceTab): Boolean {
         if (nav.tab == tab) return true
+        if (nav.tab == WorkspaceTab.Settings) nav.themeDraft.apply(session)
         if (!session.commitNote()) return false
         if (nav.tab == WorkspaceTab.Notepad && nav.notes.filtering) {
             val note = session.vault?.notes?.locationIndex()?.get(nav.notes.selected)
@@ -97,7 +98,7 @@ internal fun Workspace(session: VaultSession, data: VaultData, modifier: Modifie
         val destination = when {
             nav.tab == WorkspaceTab.Settings -> Destination(nav.tab, Page.Explorer, null)
             nav.tab == WorkspaceTab.Accounts && nav.entry != null -> Destination(nav.tab, Page.Editor, nav.entry)
-            selection != null -> Destination(nav.tab, Page.Detail, selection)
+            !wide && selection != null -> Destination(nav.tab, Page.Detail, selection)
             else -> Destination(nav.tab, Page.Explorer, null)
         }
         DestinationEntrance(destination) { entrance ->
@@ -161,18 +162,23 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
                 }
             }, ::menu)
         }
-        if (wide || selected != null) key(nav.tab, selected?.node?.id) {
-            val pane = Modifier.weight(1f).fillMaxHeight()
-            when (val item = selected?.node) {
-                is AccountNode -> AccountDetail(item, data, pane,
-                    header = { DetailHeader(selected, ::back, ::menu) }, copy = session::copy,
-                    edit = { nav.entry = EntryDraft(item, selected.parents.last().id, data.key2Profiles) },
-                    delete = { operation = Operation(TreeAction.Delete, item.id) })
-                is NoteNode -> Pane(pane) {
-                    DetailHeader(selected, ::back, ::menu)
-                    NoteEditor(session, item)
+        if (wide || selected != null) {
+            val destination = Destination(nav.tab, if (selected == null) Page.Explorer else Page.Detail, selected?.node?.id)
+            DetailEntrance(wide, destination) { entrance ->
+                val pane = Modifier.weight(1f).fillMaxHeight().then(entrance)
+                key(destination) {
+                    when (val item = selected?.node) {
+                        is AccountNode -> AccountDetail(item, data, pane,
+                            header = { DetailHeader(selected, ::back, ::menu) }, copy = session::copy,
+                            edit = { nav.entry = EntryDraft(item, selected.parents.last().id, data.key2Profiles) },
+                            delete = { operation = Operation(TreeAction.Delete, item.id) })
+                        is NoteNode -> Pane(pane) {
+                            DetailHeader(selected, ::back, ::menu)
+                            NoteEditor(session, item)
+                        }
+                        else -> Pane(pane) { EmptyState(Ui.selectItem) }
+                    }
                 }
-                else -> Pane(pane) { EmptyState(Ui.selectItem) }
             }
         }
     }

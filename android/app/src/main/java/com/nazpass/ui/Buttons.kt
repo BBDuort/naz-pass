@@ -61,11 +61,17 @@ internal fun Primary(label: String, enabled: Boolean = true, modifier: Modifier 
 }
 
 @Composable
-private fun CopyFeedback(copy: () -> Boolean, content: @Composable (Float, Boolean, () -> Unit) -> Unit) {
+private fun CopyFeedback(copy: () -> Boolean, confirmation: Int = 0, content: @Composable (Float, Boolean, () -> Unit) -> Unit) {
     val touch = LocalTouch.current
     var request by remember { mutableIntStateOf(0) }
     var copied by remember { mutableStateOf(false) }
     val fraction = remember { Animatable(0f) }
+    LaunchedEffect(confirmation) {
+        if (confirmation != 0) {
+            copied = true
+            request++
+        }
+    }
     if (request != 0) LaunchedEffect(request) {
         if (copied) {
             fraction.animateTo(1f, motion(COPY_MS))
@@ -83,24 +89,31 @@ private fun CopyFeedback(copy: () -> Boolean, content: @Composable (Float, Boole
 private fun successTint(progress: Float) = SUCCESS_TINT * progress + SUCCESS_PULSE * progress * (1f - progress)
 
 @Composable
-internal fun CopyButton(value: String, enabled: Boolean = value.isNotEmpty(), copy: () -> Boolean) {
+internal fun CopyButton(value: String, enabled: Boolean = value.isNotEmpty(), label: String = Ui.copy, copy: () -> Boolean) {
     key(value, enabled) {
-        CopyFeedback(copy) { progress, copied, click ->
-            val colors = MaterialTheme.colorScheme
-            val ink = LocalPalette.current[Token.Success]
-            val source = remember { MutableInteractionSource() }
-            OutlinedButton(click, Modifier.pressFeedback(source), enabled, shape = MaterialTheme.shapes.small,
-                interactionSource = source, border = BorderStroke(edgeWidth, colors.edge),
-                contentPadding = PaddingValues(horizontal = gap, vertical = gap),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = lerp(colors.surfaceVariant, ink, successTint(progress)), contentColor = colors.onSurface)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(Ui.copy, Modifier.alpha(1f - progress).visibleLabel(!copied))
-                    Row(Modifier.alpha(progress).visibleLabel(copied), horizontalArrangement = Arrangement.spacedBy(checkGap),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Checkmark(ink, progress)
-                        Text(Ui.copied, color = ink)
-                    }
+        FeedbackButton(label, Ui.copied, enabled, act = copy)
+    }
+}
+
+@Composable
+internal fun FeedbackButton(label: String, result: String, enabled: Boolean, primary: Boolean = false,
+                            confirmation: Int = 0, act: () -> Boolean) {
+    CopyFeedback(act, confirmation) { progress, confirmed, click ->
+        val colors = MaterialTheme.colorScheme
+        val ink = if (primary) colors.onPrimary else LocalPalette.current[Token.Success]
+        val source = remember { MutableInteractionSource() }
+        val fill = if (primary) colors.primary else colors.surfaceVariant
+        OutlinedButton(click, Modifier.pressFeedback(source, primary), enabled, shape = MaterialTheme.shapes.small,
+            interactionSource = source, border = BorderStroke(edgeWidth, if (primary) fill else colors.edge),
+            contentPadding = PaddingValues(horizontal = gap, vertical = gap),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = lerp(fill, ink, successTint(progress)),
+                contentColor = if (primary) colors.onPrimary else colors.onSurface)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(label, Modifier.alpha(1f - progress).visibleLabel(!confirmed))
+                Row(Modifier.alpha(progress).visibleLabel(confirmed), horizontalArrangement = Arrangement.spacedBy(checkGap),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkmark(ink, progress)
+                    Text(result, color = ink)
                 }
             }
         }
@@ -109,11 +122,14 @@ internal fun CopyButton(value: String, enabled: Boolean = value.isNotEmpty(), co
 
 private fun Modifier.visibleLabel(visible: Boolean) = if (visible) this else clearAndSetSemantics { }
 
+internal fun copyMarkColor(selected: Boolean, colors: ColorScheme, palette: Palette) =
+    if (selected) colors.onPrimary else palette[Token.Success]
+
 @Composable
-internal fun CopyIconButton(value: String, tint: Color, copy: () -> Boolean) {
+internal fun CopyIconButton(value: String, tint: Color, selected: Boolean, copy: () -> Boolean) {
     key(value) {
         CopyFeedback(copy) { progress, copied, click ->
-            val ink = LocalPalette.current[Token.Success]
+            val ink = copyMarkColor(selected, MaterialTheme.colorScheme, LocalPalette.current)
             IconButton(click, Modifier.semantics {
                 contentDescription = Ui.copy
                 if (copied) stateDescription = Ui.copied

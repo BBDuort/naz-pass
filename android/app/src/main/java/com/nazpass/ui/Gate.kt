@@ -29,7 +29,8 @@ internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit)
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
                 Icon(Icons.Outlined.Lock, null, Modifier.padding(inset))
             }
-            Text(Ui.app, style = MaterialTheme.typography.headlineMedium)
+            Text(Ui.app, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            GateToggle(session.gateTheme == Preset.CleanLight.id, session::toggleGateTheme)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
             Action(Ui.open, act = browse)

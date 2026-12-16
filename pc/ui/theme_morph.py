@@ -1,5 +1,5 @@
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QPainter, QPixmap
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt
+from PyQt6.QtGui import QPainter, QPixmap, QRegion
 from PyQt6.QtWidgets import QWidget
 
 from .motion import Tween
@@ -40,5 +40,10 @@ class ThemeMorph(QWidget):
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
+            window = self.parentWidget()
+            if window.workspace is None:
+                toggle = window.gate.theme_toggle
+                icon = QRect(toggle.mapTo(window, QPoint()), toggle.size())
+                painter.setClipRegion(QRegion(self.rect()).subtracted(QRegion(icon)))
             painter.setOpacity(self.opacity)
             painter.drawPixmap(self.rect(), self.image)

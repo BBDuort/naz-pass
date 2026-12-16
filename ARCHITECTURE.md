@@ -18,12 +18,12 @@ NazPass has two offline clients. They exchange one encrypted vault file and shar
 
 ## v4 vault contract
 
-The encrypted file is the only source of vault data, settings, colors and Key 2 profiles. Unlocking an older vault leaves its file untouched. The next manual or automatic save writes the v4 shape without a separate schema version or `saved_key2` field.
+The encrypted file holds all vault data, vault settings, saved themes and Key 2 profiles. Unlocking an older vault leaves its file untouched. The next manual or automatic save writes the v4 shape without a separate schema version or `saved_key2` field.
 
 ### Structure and compatibility
 
 - The root requires `identifiers` (strings), `accounts` and `notes` (folder trees), and `presets` (named mode and config objects). Each tree starts at `root`, named `Accounts` or `Notes`. Folders nest up to 20 levels. Descendant UUID v4 IDs are unique within each tree, ignoring case. Folder, note, preset and profile names must contain non-whitespace text.
-- v4 preserves unknown JSON fields on the root, settings, profiles, folders, accounts, notes, custom fields, presets and both kinds of config. Python retains the dictionaries. Kotlin carries extension maps through data-class copies. Configs retain their original fields while generation uses only settings recognized for the selected mode. A client editing one field must carry the other fields through unchanged.
+- v4 preserves unknown JSON fields on the root, settings, custom themes, profiles, folders, accounts, notes, custom fields, presets and both kinds of config. Python retains the dictionaries. Kotlin carries extension maps through data-class copies. Configs retain their original fields while generation uses only settings recognized for the selected mode. A client editing one field must carry the other fields through unchanged.
 - Both readers reject duplicate JSON keys, non-JSON numeric constants, malformed UTF-8 and unpaired surrogates, including in extensions. Known fields keep their type and range checks. Unknown values may contain nested arrays, objects, nulls and precise decimal numbers. Compact encoding preserves fractional number tokens across clients. The outer envelope still requires exactly its three fields.
 - Old flat accounts and notes migrate to trees. Older tree vaults without either v4 block use an existing account note, then the legacy `key2_hint`, then empty text. In v4, `note` is required and an extra `key2_hint` is preserved.
 
@@ -33,17 +33,21 @@ The encrypted file is the only source of vault data, settings, colors and Key 2 
 
 | Field | Default | Accepted values |
 | --- | --- | --- |
-| `theme` | `midnight_slate` | Any string. Built-ins are `midnight_slate`, `carbon`, `cool_slate_light` and `warm_paper`. Preserve an unrecognized ID for a future client. |
+| `theme` | `carbon` | Built-in ID, saved theme UUID or an unrecognized string preserved for future clients |
+| `custom_themes` | `[]` | Ordered objects with a UUID v4 `id` unique within the list ignoring case, a nonblank `name` and a string-to-string `colors` map |
+| `protect_screenshots` | `true` | Boolean controlling capture protection while unlocked |
 | `custom_colors` | `{}` | UTF-8 string token names mapped to UTF-8 string values |
 | `auto_save` | `true` | Boolean |
 | `idle_lock_minutes` | `5` | Integer from 1 through 60 |
 | `clipboard_clear_seconds` | `20` | Integer from 5 through 300 |
 
-Both clients show the Gate in Midnight Slate. Unlock applies the vault's palette and timer values. Lock and close restore the defaults and stop the idle timer. The Settings tab edits individual fields in place, preserving extensions. Changing clipboard expiry recalculates the time left from the original copy, including the progress bar. Expiry still checks clipboard ownership.
+The Gate header switches between Carbon (`carbon`, the default) and Clean Light (`clean_light`). Desktop stores the local `gate_theme` preference in Qt `QSettings` and Android uses `SharedPreferences`. Unlock applies the vault palette and timers. Lock and idle expiry restore the local Gate palette and stop the idle timer. Changing clipboard expiry recalculates the time left from the original copy. Expiry still checks clipboard ownership.
+
+The Gate always requests screenshot protection. The unlocked window and its dialogs follow `protect_screenshots` immediately. On Windows, `SetWindowDisplayAffinity` requests `WDA_EXCLUDEFROMCAPTURE` with a fallback to `WDA_MONITOR`, and uses `WDA_NONE` when disabled. This is best effort and depends on platform support. On Android the activity toggles `FLAG_SECURE` and Compose dialogs use the matching secure policy.
 
 ### Shared color tokens
 
-`palettes.py` and `PaletteResolver.kt` define the four presets and resolve overrides. The shared token names are case sensitive. Each value is a `#RRGGBB` string with exactly six hexadecimal digits. The editor checks the JSON object and string types before Apply. Unknown tokens and malformed colors survive a save but have no visual effect. An unknown theme displays Midnight Slate until the user chooses a preset. Reset Custom Colors clears just the override object.
+`palettes.py` and `PaletteResolver.kt` define six presets in the same order. These are Carbon (`carbon`), Pure Black (`pure_black`), Midnight Slate (`midnight_slate`), Clean Light (`clean_light`), Cool Slate Light (`cool_slate_light`) and Warm Paper (`warm_paper`). A saved theme resolves its colors over Carbon. Unknown IDs also fall back to Carbon. Both clients apply `custom_colors` last. Rendering accepts case-sensitive token names and exactly six hexadecimal digits after `#`. Unsupported keys and malformed strings have no visual effect.
 
 | Tokens | Purpose |
 | --- | --- |
@@ -53,7 +57,17 @@ Both clients show the Gate in Midnight Slate. Unlock applies the vault's palette
 | `accent`, `accent_text` | Primary actions, selection and focus, plus ink on filled actions and selections |
 | `danger`, `success`, `warning` | Destructive controls and message severity |
 
-`theme.py` applies the resolved palette to Qt, the window stylesheet and custom checkbox drawing. Hover, disabled and badge colors derive from the shared tokens. `ThemePalette.kt` maps the same colors to solid Material 3 surfaces and controls. Banners and status pills use the semantic colors directly. The vault stores only explicit overrides.
+`theme.py` applies the resolved palette to Qt, the window stylesheet and custom checkbox drawing. Hover, disabled and badge colors derive from the shared tokens. `ThemePalette.kt` maps the same colors to solid Material 3 surfaces and controls. Banners and status pills use the semantic colors directly. The vault stores preset edits as differences from the base palette.
+
+### Live Custom Theme Studio
+
+The selector lists the six presets followed by saved themes in vault order. Three dots preview background, surface and accent. Unsaved overrides on a preset or an unknown ID display **Custom**. Selecting a theme clears overrides. The eleven labeled swatches open a desktop `QColorDialog` with live preview or an Android sheet with RGB sliders and hex input. Cancel leaves the stored colors unchanged.
+
+The monospace editor starts with the resolved palette as two-space-indented JSON. Each edit must parse as an object with unique keys and string values. Invalid text stays in the field with inline feedback and cancels pending application. After a 180 ms pause, a valid edit updates only differences from the base, including extra keys. The usual vault save policy applies. **Reset** discards the draft and overrides. **Copy JSON** uses the managed clipboard.
+
+**Save Theme** proposes the first available numbered name and selects the new UUID. **Update** writes changes to the selected saved theme. Both store a resolved palette, clear overrides and draw a confirmation checkmark. **Rename** preserves the ID and list position. Confirmed deletion of the active theme returns to Carbon.
+
+The Gate glyph uses one fraction to rotate and resize the disc, slide the crescent cutout and reveal eight rays over 220 ms. Swatches grow to 1.06× over 90 ms on hover or press. Accounts and Notepad share a trailing search control that fades and scales from 0.6× to full size over 150 ms. Clearing restores input focus. These transitions use interruptible OutCubic easing. Lock and idle timeout have no exit animation or delay.
 
 ### Key 2 profiles
 
@@ -80,22 +94,23 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | --- | --- | --- |
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `IdleTimer` |
 | Settings and saving | `settings`, `key2_profiles`, `vault_saves`, `vault_commit` | `Settings`, `Key2Profiles`, `VaultSaves`, `VaultCommit`, `VaultDocuments` |
-| Navigation and notes | `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `ExplorerTree`, `TreeActions`, `TreeController`, `TreeDrag`, `VaultTree`, `AccountDetail`, `NoteSearch`, `NoteHistory` |
+| Theme Studio and Gate icon | `theme_studio`, `theme_swatches`, `gate_icons` | `ThemeStudio`, `ThemeDraft`, `ThemeSwatches`, `ColorPickerSheet`, `GateToggle` |
+| Navigation and notes | `search`, `accounts_tree`, `tree_actions`, `tree_move`, `account_detail`, `notepad`, `note_search`, `note_separators` | `Workspace`, `WorkspaceState`, `ExplorerTree`, `TreeActions`, `TreeController`, `TreeDrag`, `VaultTree`, `AccountDetail`, `NoteSearch`, `NoteHistory` |
 | Editing and generation | `account_editor`, `key2_source`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `Key2Source`, `AdvancedRules`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
 | Shared presentation | `palettes`, `theme`, `theme_morph`, `widgets`, `buttons`, `controls`, `disclosure`, `motion`, `transitions`, `tree_icons`, `banner` | `Ui`, `PaletteResolver`, `ThemePalette`, `Components`, `Motion`, `Buttons`, `Controls`, `SlidingTabBar`, `Disclosure`, `EditorTransitions`, `TreeIcons`, `Banners` |
 
 ### Android workspace and settings
 
-`NazPass` reads the theme from the open vault. The Gate has no theme control. Done submits the master key, with Next moving to confirmation during creation. The SAF recent-document pointer and its clear action remain available without unlocking. Secure windows and the disabled Compose saveable state registry keep fields out of screenshots and saved UI state.
+`NazPass` reads the theme from the open vault. Done submits the master key, with Next moving to confirmation during creation. The SAF recent-document pointer and its clear action remain available without unlocking. The Compose saveable state registry stays disabled for private fields.
 
-`WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. The color editor validates its local text with `VaultJson.parse` and `readSettings`. Only Apply or Reset changes the stored overrides. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
+`WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. `ThemeDraft` validates text with `VaultJson.parse` and `readSettings`. A save or tab switch applies pending valid changes. Session teardown clears the draft. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
 
 ### Android presentation and motion
 
-`NazPass` keys the theme, private content, dialogs and banners together by `VaultSession.generation`. The Gate always resolves Midnight Slate and skips interpolation. While unlocked, `ThemePalette` animates preset and custom colors over 220 ms. The same palette supplies Material surfaces, 1 dp pane borders, semantic ink and custom Canvas controls. Lock and idle expiry synchronously clear live session state. The next composition drops the entire previous generation, including any unfinished animation. No exit transition or completion callback participates in key disposal.
+`NazPass` keys the theme, private content, dialogs and banners together by `VaultSession.generation`. `ThemePalette` animates all eleven tokens over 220 ms within the Gate or workspace. Keying the animated state by `settings == null` installs the new palette in one frame when crossing that boundary. `Sheet` fades in over 165 ms, scaling from 0.96× and lifting 10 dp. The same palette supplies Material surfaces, 1 dp pane borders, semantic ink and custom Canvas controls. Lock and idle expiry synchronously clear live session state. The next composition drops the entire previous generation, including any unfinished animation. No exit transition or completion callback participates in key disposal.
 
-`Motion` centralizes the desktop timings and OutCubic easing. `EditorTransitions` compares the incoming tab and page depth with the previous destination. The incoming page fades and slides horizontally by 18 dp over 220 ms. Replacing the destination cancels the previous entrance. `LocalEntranceComplete` gates the text sweep in `RevealNoteField`. Scrambling is confined to opened account values, note bodies, editing and confirmation. Gate keys and tree rows skip it.
+`Motion` centralizes shared timings and OutCubic easing. `EditorTransitions` compares the incoming tab and page depth with the previous destination. The incoming page fades and slides horizontally by 18 dp over 220 ms. At 720 dp and wider, item selection animates only the detail pane. The tree stays anchored while tabs and the full-screen editor retain page transitions. Replacing the destination cancels the previous entrance. `LocalEntranceComplete` gates the text sweep in `RevealNoteField`. Scrambling is confined to opened account values, note bodies, editing and confirmation. Gate keys and tree rows skip it.
 
 `SlidingTabBar` moves a 3 dp accent line independently of page content. `Controls` draws the save status, generator gauge and toggle switches. The status breathes only during a write. `Buttons` shares press feedback and draws a checkmark after a successful copy. Changing the copied field or disabling or disposing the button drops the feedback. A repeated tap restarts the hold. Gate failures advance `errorTick` even for identical notices, and validation failures can restart a damped shake.
 
@@ -105,7 +120,7 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 
 Accounts and Notepad each keep a rooted tree with independent expansion, scrolling, search and selection. Tapping a folder or its chevron toggles its children in place. The count includes all immediate children. Opening a leaf shows the detail beside the tree at 720 dp and wider. On narrower screens Back returns to the tree. Back handles an entry draft first, followed by the selected item, the query and finally a lock request.
 
-The top **+** creates at the root. A row’s **⋯** button and long press open the same actions as the detail header. Folder actions create inside that folder and explain the nesting limit at maximum depth. Account copy actions use `VaultSession.copy`. Settings counts profile references from the current account tree after each edit or deletion.
+The top **+** creates at the root. A row’s **⋯** button and long press open the same actions as the detail header. Folder actions create inside that folder and explain the nesting limit at maximum depth. Account copy actions use `VaultSession.copy`. Hover tints unselected rows. The quick-copy checkmark uses `onPrimary` (`accent_text`) on a selected row and `success` elsewhere. Settings counts profile references from the current account tree after each edit or deletion.
 
 The leading 48 dp touch target contains a folder, key or folded page drawn by `TreeIcons` on the desktop’s 24-unit artboard. Tapping the icon opens the item. Folder branches and disclosures share a 200 ms expansion, fade and chevron turn. Drag the icon to place an item before or after another row, or drop in the middle of a folder or on the root heading to append there. `TreeDrag` tracks the source, lifts it with scale, tint and shadow, and animates the insertion edge or destination frame. Leaving the tree, switching tabs or locking cancels the gesture. **Move To...** offers Earlier, Later and eligible folders. Both paths use `VaultTree` to reject cycles, check the entire branch against the depth limit and adjust same-parent indices. `TreeController` commits pending note text before applying a move by ID to the latest tree, then expands the destination path.
 
@@ -137,9 +152,9 @@ A requested lock waits for saves, stays open on failure and asks before discardi
 
 ### Desktop presentation and motion
 
-`theme.py` supplies shared sizes, timing and focus styles. The palette resolver supplies semantic colors to the stylesheet and custom painters. Choosing a preset or applying custom colors updates the live palette and both icon sets immediately. While Settings is visible, `theme_morph.py` fades out a mouse-transparent image of the previous window appearance. This image stays in memory and is released on completion, navigation, resize, hide or session reset.
+`theme.py` supplies shared sizes, timing and focus styles. The palette resolver supplies semantic colors to the stylesheet and custom painters. Choosing a preset or applying custom colors updates the live palette and both icon sets immediately. While Settings or the Gate is visible, `theme_morph.py` fades out a mouse-transparent image of the previous window over 220 ms. The Gate icon animates independently. This image stays in memory and is released on completion, navigation, resize, hide or session reset.
 
-`motion.py` uses Qt's animation clock. Each `Tween` can restart from the current visual value and settles on hide. `OffsetEffect` translates the painted surface without moving layout children. `transitions.py` keeps one directional page transition per window and a separate sliding tab indicator. Switching pages removes the previous effect first. `remaining_page_fade` coordinates the scramble start with the incoming page. Reveals stay on opened account values, note bodies and edit or confirmation surfaces. Tree text remains stable. A rename dialog reuses its line reveal if shown again.
+`motion.py` uses Qt's animation clock. Each `Tween` can restart from the current visual value and settles on hide. `OffsetEffect` translates the painted surface without moving layout children. `transitions.py` keeps one directional page transition per window and a separate sliding tab indicator. Switching pages removes the previous effect first. `remaining_page_fade` coordinates the scramble start with the incoming page. Reveals stay on opened account values, note bodies and edit or confirmation surfaces. Tree text remains stable. A rename dialog reuses its line reveal if shown again. `reveal_dialogs.py` fades in supported dialog windows over 165 ms, skipping headless platforms and Wayland. Dialog dismissal remains synchronous.
 
 `disclosure.py` drives section height, opacity and chevron rotation from one fraction. A reversal starts at the current fraction. At rest the section releases its height limit and removes the opacity effect. Loading an entry restores section state immediately. Only completing a user expansion scrolls Recipe & Details into view.
 

@@ -1,8 +1,23 @@
 from PyQt6.QtCore import QEvent, QObject
 from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit
 
-from .motion import MotionTimer
+from .motion import MotionTimer, Tween
+from .system import HEADLESS_PLATFORMS
+from .theme import TOKENS
 from .reveal_widgets import LineReveal
+
+
+def fade_dialog(dialog, window):
+    if QApplication.platformName() in HEADLESS_PLATFORMS or QApplication.platformName().startswith("wayland"):
+        return
+    owner = dialog.parentWidget()
+    while owner is not None and owner is not window:
+        owner = owner.parentWidget()
+    if owner is None:
+        return
+    if not hasattr(dialog, "entrance"):
+        dialog.entrance = Tween(dialog, TOKENS["dialog_ms"], dialog.setWindowOpacity)
+    dialog.entrance.play(0.0, 1.0)
 
 
 class RenameReveal(QObject):

@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QFrame, QHBoxLa
 
 from . import engine
 from .banner import NotificationBanner
+from .gate_icons import GateToggle
 from .motion import Shake
 from .system import check_vault_path, create_vault
 from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
@@ -32,7 +33,11 @@ class Gate(QWidget):
         layout.addWidget(panel, 1, alignment=Qt.AlignmentFlag.AlignCenter)
         title = QLabel(APP_NAME)
         title.setProperty("heading", True)
-        form.addWidget(title)
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        self.theme_toggle = GateToggle(window)
+        header.addWidget(self.theme_toggle)
+        form.addLayout(header)
 
         actions = QHBoxLayout()
         add_button(actions, "Open Existing Vault...", self.browse)

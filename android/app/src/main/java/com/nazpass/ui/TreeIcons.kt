@@ -13,9 +13,9 @@ import com.nazpass.engine.AccountNode
 import com.nazpass.engine.FolderNode
 import com.nazpass.engine.TreeNode
 
-private val treeIconSize = 18.dp
-private const val ARTBOARD = 24f
-private const val ICON_STROKE = 1.8f
+internal val treeIconSize = 18.dp
+internal const val ARTBOARD = 24f
+internal const val ICON_STROKE = 1.8f
 private val keyCenter = Offset(7f, 8f)
 private const val KEY_RADIUS = 5f
 private val outline = Stroke(ICON_STROKE, cap = StrokeCap.Round, join = StrokeJoin.Round)

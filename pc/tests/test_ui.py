@@ -5,13 +5,13 @@ import tempfile
 import time
 import unittest
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QTimer, Qt
-from PyQt6.QtGui import QContextMenuEvent, QDrag, QPalette, QTextCursor
+from PyQt6.QtCore import QAbstractAnimation, QEvent, QPoint, QSettings, QTimer, Qt
+from PyQt6.QtGui import QColor, QContextMenuEvent, QDrag, QPalette, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QApplication, QColorDialog, QDialog, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QTabWidget, QWidget, QWIDGETSIZE_MAX,
 )
 
@@ -29,7 +29,10 @@ from pc.ui.reveal_widgets import LineReveal
 from pc.ui.settings import SettingsView
 from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
 from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
-from pc.ui.system import PROTECTED_NAMES, _source_filenames, check_vault_path
+from pc.ui.system import (
+    PROTECTED_NAMES, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE, _source_filenames, check_vault_path,
+    load_gate_theme, save_gate_theme, set_screenshot_protection,
+)
 from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
 from pc.ui.theme import TOKENS
 from pc.ui.transitions import remaining_page_fade
@@ -41,6 +44,7 @@ from pc.ui.window import VaultWindow
 
 
 WORKER_TIMEOUT_SECONDS = 10
+JSON_INDENT = 2
 EVENT_POLL_MS = 10
 MODAL_TIMEOUT_MS = 5000
 ANIMATION_TIMEOUT_SECONDS = 3
@@ -48,6 +52,9 @@ DEBOUNCE_MARGIN_MS = 200
 CUSTOM_BACKGROUND = "#192a38"
 CUSTOM_ACCENT = "#7DBBCA"
 CLIPBOARD_SEQUENCE = 31
+FAKE_HWND = 4242
+CUSTOM_THEME_ACCENT = "#44aa88"
+CUSTOM_THEME_BACKGROUND = "#12161a"
 
 
 def folder(name):
@@ -101,7 +108,15 @@ class DesktopTests(unittest.TestCase):
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
+        self.settings_directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name, "vault")
+        self.gate_ini = str(Path(self.settings_directory.name, "gate.ini"))
+        self.qsettings_patch = patch(
+            "pc.ui.system.QSettings",
+            side_effect=lambda *args, **kwargs: QSettings(self.gate_ini, QSettings.Format.IniFormat),
+        )
+        self.qsettings_patch.start()
+        self.addCleanup(self.qsettings_patch.stop)
         self.win = VaultWindow()
         self.win.appkey[:] = b"master"
         vault = engine.empty_vault()
@@ -167,6 +182,7 @@ class DesktopTests(unittest.TestCase):
         self.win.deleteLater()
         self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.directory.cleanup()
+        self.settings_directory.cleanup()
 
     def set_mode(self, mode):
         selector = self.w.editor.generator.mode
@@ -1062,8 +1078,8 @@ class DesktopTests(unittest.TestCase):
         colors = {"azúl色": CUSTOM_ACCENT}
         vault["settings"]["custom_colors"] = colors
         settings = SettingsView(vault, self.win.copy_password, self.w.change_master_key)
-        self.assertIn("azúl色", settings.colors.toPlainText())
-        self.assertEqual(settings.validate_colors(), colors)
+        self.assertIn("azúl色", settings.studio.colors.toPlainText())
+        self.assertEqual(settings.studio.validate_colors(), colors)
 
     def test_failed_write_after_close_and_idle_lock_keeps_gate_open(self):
         error = "Failed to replace file."
@@ -1448,13 +1464,15 @@ class DesktopTests(unittest.TestCase):
 
     def test_theme_selector_and_neutral_gate(self):
         w = self.w
-        selector = w.settings.theme
+        selector = w.settings.studio.theme
         self.assertEqual(tuple(PRESETS), engine.BUILTIN_THEMES)
         for theme, colors in PRESETS.items():
             with self.subTest(theme=theme):
                 self.assertEqual(tuple(colors), COLOR_TOKENS)
                 selector.setCurrentIndex(selector.findData(theme))
                 self.assertEqual(selector.currentText(), THEME_NAMES[theme])
+                self.assertFalse(selector.itemIcon(selector.currentIndex()).isNull())
+                self.assertEqual(w.settings.studio.colors.toPlainText(), json.dumps(colors, indent=JSON_INDENT))
                 self.assertEqual(w.vault["settings"]["theme"], theme)
                 self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), colors["background"])
                 self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), colors["accent"])
@@ -1481,7 +1499,7 @@ class DesktopTests(unittest.TestCase):
         gate.submit()
         self.await_worker()
         w = self.win.workspace
-        self.assertEqual(w.settings.theme.currentData(), DEFAULT_THEME)
+        self.assertEqual(w.settings.studio.theme.currentText(), "Custom")
         self.assertEqual(w.vault["settings"], settings)
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(resolve_colors("future-theme", overrides), PRESETS[DEFAULT_THEME] | dict(accent=CUSTOM_ACCENT))
@@ -1501,32 +1519,207 @@ class DesktopTests(unittest.TestCase):
 
     def test_color_json_validation_apply_and_reset(self):
         w = self.w
-        view = w.settings
-        w.tabs.setCurrentWidget(view)
+        view = w.settings.studio
+        w.tabs.setCurrentWidget(w.settings)
         for invalid in ('{', '[]', 'null', '{"text":4}', '{"x":"one","x":"two"}', r'{"x":"\ud800"}'):
             with self.subTest(value=invalid):
                 view.colors.setPlainText(invalid)
-                self.assertFalse(view.apply.isEnabled())
+                self.assertFalse(view.save_theme.isEnabled())
+                self.assertTrue(view.colors.property("invalid"))
                 self.assertTrue(view.feedback.text())
-                view.apply.click()
+                self.assertFalse(view.debounce.isActive())
                 self.assertEqual(w.vault["settings"]["custom_colors"], {})
                 self.assertFalse(w.dirty)
         overrides = dict(background=CUSTOM_BACKGROUND, text="bad", future=CUSTOM_ACCENT)
         view.colors.setPlainText(json.dumps(overrides))
-        self.assertTrue(view.apply.isEnabled())
+        self.assertTrue(view.debounce.isActive())
         self.assertIn("ignored", view.feedback.text())
         self.assertIsNone(self.win.thread)
-        view.apply.click()
+        QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
+        self.assertEqual(view.theme.currentText(), "Custom")
         self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), CUSTOM_BACKGROUND)
         self.assertEqual(self.app.palette().color(QPalette.ColorRole.Text).name(), PRESETS[DEFAULT_THEME]["text"])
         self.assertEqual(self.saved_vault()["settings"]["custom_colors"], overrides)
-        view.theme.setCurrentIndex(view.theme.findData(engine.vault_fields.THEME_CARBON))
+        view.colors.setPlainText("{")
         self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), CUSTOM_BACKGROUND)
+        self.assertEqual(view.colors.toPlainText(), "{")
         view.reset.click()
-        self.assertEqual(view.colors.toPlainText(), "{}")
+        self.assertEqual(json.loads(view.colors.toPlainText()), PRESETS[DEFAULT_THEME])
+        self.assertEqual(self.saved_vault()["settings"]["custom_colors"], {})
+        view.colors.setPlainText(json.dumps(overrides))
+        view.theme.setCurrentIndex(view.theme.findData(engine.vault_fields.THEME_MIDNIGHT_SLATE))
+        self.assertFalse(view.debounce.isActive())
         self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(),
                          PRESETS[view.theme.currentData()]["background"])
         self.assertEqual(self.saved_vault()["settings"]["custom_colors"], {})
+
+    def test_live_studio_saves_updates_renames_copies_and_deletes(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.settings)
+        w.settings.auto_save.click()
+        view = w.settings.studio
+        settings = w.vault["settings"]
+        base = PRESETS[DEFAULT_THEME]
+        changed = base | dict(accent=CUSTOM_ACCENT)
+        view.colors.setPlainText(json.dumps(changed, indent=JSON_INDENT))
+        QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
+        self.assertEqual(settings["custom_colors"], dict(accent=CUSTOM_ACCENT))
+        self.assertEqual(view.theme.currentText(), "Custom")
+        with patch.object(view, "copy", return_value=True) as copy:
+            view.copy_json.click()
+            copy.assert_called_once_with(view.colors.toPlainText())
+            self.assertEqual(view.copy_json.text(), COPIED)
+        for name in ("Custom 1", "Custom 2"):
+            with patch.object(QInputDialog, "getText", return_value=(name, True)) as prompt:
+                view.save_theme.click()
+                self.assertEqual(prompt.call_args.kwargs["text"], name)
+            self.assertEqual(view.save_theme.text(), "Saved")
+            self.assertEqual(view.theme.currentText(), name)
+            self.assertEqual(view.active["colors"], changed)
+            self.assertEqual(settings["custom_colors"], {})
+            self.assertFalse(view.update_theme.isEnabled())
+        view.active["extension"] = "keep"
+        view.colors.setPlainText(json.dumps(base))
+        QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
+        self.assertTrue(view.update_theme.isEnabled())
+        view.update_theme.click()
+        self.assertEqual(view.update_theme.text(), "Saved")
+        self.assertEqual(view.active["colors"], base)
+        self.assertEqual(view.active["extension"], "keep")
+        with patch.object(QInputDialog, "getText", return_value=("My Theme", True)) as prompt:
+            view.rename.click()
+            self.assertEqual(prompt.call_args.kwargs["text"], "Custom 2")
+        self.assertEqual(view.theme.currentText(), "My Theme")
+        view.theme.setCurrentIndex(view.theme.findText("Custom 1"))
+        self.assertEqual(json.loads(view.colors.toPlainText()), changed)
+        with patch("pc.ui.theme_studio.confirm", side_effect=[False, True]):
+            view.delete.click()
+            self.assertEqual(view.theme.currentText(), "Custom 1")
+            view.delete.click()
+        self.assertEqual(settings["theme"], DEFAULT_THEME)
+        self.assertEqual([item["name"] for item in view.themes], ["My Theme"])
+        w.save()
+        self.assertEqual(self.saved_vault()["settings"], settings)
+
+    def test_picker_previews_without_writing_and_idle_lock_cancels_pending_edits(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.settings)
+        view = w.settings.studio
+        w.settings.auto_save.click()
+        chip = view.swatches["accent"]
+
+        def preview(dialog):
+            dialog.setCurrentColor(QColor(CUSTOM_ACCENT))
+            self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), CUSTOM_ACCENT.lower())
+            self.assertEqual(view.settings["custom_colors"], {})
+            return result
+
+        with patch.object(QColorDialog, "exec", preview):
+            result = QDialog.DialogCode.Rejected
+            chip.click()
+            self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), PRESETS[DEFAULT_THEME]["accent"])
+            result = QDialog.DialogCode.Accepted
+            chip.click()
+        self.assertEqual(view.settings["custom_colors"], dict(accent=CUSTOM_ACCENT.lower()))
+        self.assertEqual(json.loads(view.colors.toPlainText())["accent"], CUSTOM_ACCENT.lower())
+        view.colors.setPlainText("{}")
+        self.assertTrue(view.debounce.isActive())
+        self.win.auto_lock()
+        self.assertFalse(view.debounce.isActive())
+        self.assert_no_motion()
+
+    def test_picker_dialog_protection_and_instant_idle_dismissal(self):
+        self.w.tabs.setCurrentWidget(self.w.settings)
+        studio = self.w.settings.studio
+        observed = []
+
+        def expire():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QColorDialog):
+                observed.append(dialog)
+                dialog.setCurrentColor(QColor(CUSTOM_ACCENT))
+            self.win.auto_lock()
+
+        with patch("pc.ui.window.set_screenshot_protection") as protect:
+            QTimer.singleShot(0, expire)
+            studio.swatches["accent"].click()
+            self.assertTrue(observed)
+            protect.assert_any_call(observed[0], True)
+        self.assertIsNone(self.win.workspace)
+        self.assertFalse(observed[0].isVisible())
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), PRESETS[DEFAULT_THEME]["accent"])
+        self.assert_no_motion()
+
+    def test_picker_idle_lock_preserves_gate_theme_over_vault_theme(self):
+        fields = engine.vault_fields
+        self.win.set_gate_theme(fields.THEME_CLEAN_LIGHT)
+        self.w.tabs.setCurrentWidget(self.w.settings)
+        self.w.settings.auto_save.click()
+        studio = self.w.settings.studio
+        studio.theme.setCurrentIndex(studio.theme.findData(fields.THEME_WARM_PAPER))
+        self.assertEqual(
+            self.app.palette().color(QPalette.ColorRole.Window).name(),
+            PRESETS[fields.THEME_WARM_PAPER]["background"],
+        )
+        observed = []
+
+        def expire():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QColorDialog):
+                observed.append(dialog)
+                dialog.setCurrentColor(QColor(CUSTOM_ACCENT))
+            self.win.auto_lock()
+
+        QTimer.singleShot(0, expire)
+        studio.swatches["accent"].click()
+        self.assertTrue(observed)
+        self.assertIsNone(self.win.workspace)
+        self.assertIsNone(studio.settings)
+        self.assertEqual(
+            self.app.palette().color(QPalette.ColorRole.Window).name(),
+            PRESETS[fields.THEME_CLEAN_LIGHT]["background"],
+        )
+        self.assertEqual(
+            self.app.palette().color(QPalette.ColorRole.Highlight).name(),
+            PRESETS[fields.THEME_CLEAN_LIGHT]["accent"],
+        )
+        self.assert_no_motion()
+
+    def test_search_clear_appears_and_restores_focus_in_both_explorers(self):
+        for explorer in (self.w.explorer, self.w.notes):
+            if explorer is self.w.notes:
+                self.w.tabs.setCurrentWidget(explorer)
+            field = explorer.search
+            button = field.clear_button
+            field.setText("missing")
+            self.assertTrue(button.fade.running)
+            button.fade.settle()
+            self.assertTrue(button.isVisible())
+            button.click()
+            self.assertEqual(field.text(), "")
+            self.assertTrue(field.hasFocus())
+            button.fade.settle()
+            self.assertTrue(button.isHidden())
+
+    def test_gate_toggle_morph_interrupts_and_lock_snaps(self):
+        self.win.lock()
+        toggle = self.win.gate.theme_toggle
+        self.assertEqual(toggle.accessibleName(), "Switch to Light Mode")
+        toggle.click()
+        self.assertEqual(load_gate_theme(), engine.vault_fields.THEME_CLEAN_LIGHT)
+        self.assertEqual(toggle.accessibleName(), "Switch to Dark Mode")
+        self.assertTrue(self.win.morph.fade.running)
+        toggle.morph.setCurrentTime(TOKENS["theme_ms"] // 2)
+        start = toggle.fraction
+        self.assertTrue(0 < start < 1)
+        toggle.click()
+        self.assertEqual(toggle.fraction, start)
+        self.assertEqual(load_gate_theme(), DEFAULT_THEME)
+        self.win.open_vault(str(self.path), engine.empty_vault())
+        self.assertTrue(self.win.morph.image.isNull())
+        self.win.auto_lock()
+        self.assertEqual(toggle.fraction, 0.0)
+        self.assert_no_motion()
 
     def test_live_session_limits_and_shorter_clipboard_expiry(self):
         view = self.w.settings
@@ -1582,7 +1775,7 @@ class DesktopTests(unittest.TestCase):
         w.save_button.click()
         self.assertFalse(self.saved_vault()["settings"]["auto_save"])
         w.settings.idle_lock.setValue(w.settings.idle_lock.maximum())
-        QTest.keyClick(w.settings.colors, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(w.settings.studio.colors, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
         self.assertEqual(self.saved_vault()["settings"], w.vault["settings"])
         editor.setPlainText("keep this")
         self.assertIsNone(self.win.thread)
@@ -1704,11 +1897,11 @@ class DesktopTests(unittest.TestCase):
         w.settings.auto_save.click()
         item = w.explorer.tree.items["root"]
         original = item.icon(0).cacheKey()
-        w.settings.theme.setCurrentIndex(w.settings.theme.findData(engine.vault_fields.THEME_CARBON))
+        w.settings.studio.theme.setCurrentIndex(w.settings.studio.theme.findData(engine.vault_fields.THEME_MIDNIGHT_SLATE))
         self.assertTrue(self.win.morph.fade.running)
         self.assertNotEqual(item.icon(0).cacheKey(), original)
-        w.settings.colors.setPlainText(json.dumps(dict(accent=CUSTOM_ACCENT)))
-        w.settings.apply.click()
+        w.settings.studio.colors.setPlainText(json.dumps(dict(accent=CUSTOM_ACCENT)))
+        QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
         self.assertTrue(self.win.morph.fade.running)
         image = item.icon(0).pixmap(w.explorer.tree.iconSize()).toImage()
         colors = {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
@@ -1761,7 +1954,7 @@ class DesktopTests(unittest.TestCase):
             return {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
 
         for theme in engine.BUILTIN_THEMES:
-            self.w.settings.theme.setCurrentIndex(self.w.settings.theme.findData(theme))
+            self.w.settings.studio.theme.setCurrentIndex(self.w.settings.studio.theme.findData(theme))
             colors = control_colors(PRESETS[theme])
             with self.subTest(theme=theme):
                 check.setEnabled(True)
@@ -1874,7 +2067,7 @@ class DesktopTests(unittest.TestCase):
             copy.assert_not_called()
         explorer.search.setText("alias")
         w.tabs.setCurrentWidget(w.settings)
-        QTest.keyClick(w.settings.colors, Qt.Key.Key_F, control)
+        QTest.keyClick(w.settings.studio.colors, Qt.Key.Key_F, control)
         self.assertIs(w.tabs.currentWidget(), w.accounts)
         self.assertEqual(explorer.search.selectedText(), "alias")
         editor = self.create_note()
@@ -2283,3 +2476,141 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(self.w.banner.seconds.text(), "0s")
             self.assertEqual(self.w.banner.progress.value(), 0)
             self.assertFalse(self.w.banner.clear_button.isVisible())
+
+    def test_custom_theme_resolution_precedence_and_six_presets(self):
+        fields = engine.vault_fields
+        self.assertEqual(DEFAULT_THEME, fields.THEME_CARBON)
+        self.assertEqual(tuple(PRESETS), engine.BUILTIN_THEMES)
+        self.assertEqual(tuple(THEME_NAMES), engine.BUILTIN_THEMES)
+        custom_id = engine.new_id()
+        custom_themes = [dict(
+            id=custom_id,
+            name="Studio",
+            colors=dict(
+                background=CUSTOM_THEME_BACKGROUND,
+                accent=CUSTOM_THEME_ACCENT,
+                text="not-hex",
+                future="#123456",
+            ),
+            future_extension=True,
+        )]
+        resolved = resolve_colors(custom_id.upper(), None, custom_themes)
+        expected = PRESETS[fields.THEME_CARBON] | dict(
+            background=CUSTOM_THEME_BACKGROUND,
+            accent=CUSTOM_THEME_ACCENT,
+        )
+        self.assertEqual(resolved, expected)
+        overridden = resolve_colors(custom_id.upper(), dict(accent=CUSTOM_ACCENT, border="bad"), custom_themes)
+        self.assertEqual(overridden, expected | dict(accent=CUSTOM_ACCENT))
+        unknown = resolve_colors("unrecognized-theme", dict(accent=CUSTOM_ACCENT), custom_themes)
+        self.assertEqual(unknown, PRESETS[fields.THEME_CARBON] | dict(accent=CUSTOM_ACCENT))
+
+    def test_screenshot_protection_win32_fallback_and_guards(self):
+        class StubWidget:
+            def __init__(self, handle, created=True):
+                self.handle = handle
+                self.created = created
+
+            def testAttribute(self, _attribute):
+                return self.created
+
+            def winId(self):
+                if isinstance(self.handle, Exception):
+                    raise self.handle
+                return self.handle
+
+        calls = []
+        fake_user32 = MagicMock()
+
+        def fake_affinity(hwnd, affinity):
+            calls.append((hwnd, affinity))
+            return 0 if affinity == WDA_EXCLUDEFROMCAPTURE else 1
+
+        fake_user32.SetWindowDisplayAffinity.side_effect = fake_affinity
+        fake_windll = MagicMock(user32=fake_user32)
+        widget = StubWidget(FAKE_HWND)
+        with patch("ctypes.windll", fake_windll, create=True), patch("pc.ui.system.os.name", "nt"):
+            with patch.dict(os.environ, {"QT_QPA_PLATFORM": "windows"}):
+                self.assertTrue(set_screenshot_protection(widget, True))
+                self.assertEqual(calls, [(FAKE_HWND, WDA_EXCLUDEFROMCAPTURE), (FAKE_HWND, WDA_MONITOR)])
+                calls.clear()
+                self.assertTrue(set_screenshot_protection(widget, False))
+                self.assertEqual(calls, [(FAKE_HWND, WDA_NONE)])
+                calls.clear()
+                self.assertFalse(set_screenshot_protection(StubWidget(FAKE_HWND, created=False), True))
+                self.assertFalse(set_screenshot_protection(StubWidget(RuntimeError("no handle")), True))
+                self.assertEqual(calls, [])
+            with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
+                self.assertFalse(set_screenshot_protection(widget, True))
+                self.assertEqual(calls, [])
+        with patch("pc.ui.system.os.name", "posix"):
+            self.assertFalse(set_screenshot_protection(widget, True))
+
+    def test_protect_screenshots_toggle_modal_dialogs_and_immediate_relock(self):
+        w = self.w
+        self.assertTrue(w.settings.protect_screenshots.isChecked())
+        self.assertTrue(self.win.screenshot_protection_enabled())
+        with patch("pc.ui.window.set_screenshot_protection") as protect:
+            w.settings.protect_screenshots.click()
+            self.assertFalse(w.vault["settings"]["protect_screenshots"])
+            self.assertFalse(self.win.screenshot_protection_enabled())
+            self.assertEqual(protect.call_args_list[-1].args, (self.win, False))
+            self.assertFalse(self.saved_vault()["settings"]["protect_screenshots"])
+            dialog = QDialog(self.win)
+            dialog.show()
+            self.app.processEvents()
+            self.assertIn((dialog, False), [call.args for call in protect.call_args_list])
+            dialog.close()
+            protect.reset_mock()
+            self.win.lock()
+            self.assertTrue(self.win.screenshot_protection_enabled())
+            self.assertEqual(protect.call_args_list[-1].args, (self.win, True))
+            protect.reset_mock()
+            self.win.gate.set_path(str(self.path), creating=False)
+            self.win.gate.key.entry.setText("master")
+            self.win.gate.submit()
+            self.await_worker()
+            self.assertFalse(self.win.screenshot_protection_enabled())
+            self.assertEqual(protect.call_args_list[-1].args, (self.win, False))
+            protect.reset_mock()
+            self.win.auto_lock()
+            self.assertTrue(self.win.screenshot_protection_enabled())
+            self.assertEqual(protect.call_args_list[-1].args, (self.win, True))
+
+    def test_gate_theme_preference_persists_and_stays_isolated_from_vault_themes(self):
+        fields = engine.vault_fields
+        self.assertEqual(load_gate_theme(), fields.THEME_CARBON)
+        self.assertEqual(save_gate_theme("invalid"), fields.THEME_CARBON)
+        self.assertEqual(save_gate_theme(fields.THEME_CLEAN_LIGHT), fields.THEME_CLEAN_LIGHT)
+        self.assertEqual(load_gate_theme(), fields.THEME_CLEAN_LIGHT)
+        second = VaultWindow()
+        try:
+            self.assertEqual(second.gate_theme, fields.THEME_CLEAN_LIGHT)
+            self.assertEqual(
+                self.app.palette().color(QPalette.ColorRole.Window).name(),
+                PRESETS[fields.THEME_CLEAN_LIGHT]["background"],
+            )
+            vault = engine.empty_vault()
+            vault["settings"]["theme"] = fields.THEME_WARM_PAPER
+            second.open_vault(str(self.path), vault)
+            self.assertEqual(
+                self.app.palette().color(QPalette.ColorRole.Window).name(),
+                PRESETS[fields.THEME_WARM_PAPER]["background"],
+            )
+            self.assertEqual(load_gate_theme(), fields.THEME_CLEAN_LIGHT)
+            second.reset()
+            self.assertEqual(second.gate_theme, fields.THEME_CLEAN_LIGHT)
+            self.assertEqual(
+                self.app.palette().color(QPalette.ColorRole.Window).name(),
+                PRESETS[fields.THEME_CLEAN_LIGHT]["background"],
+            )
+            second.toggle_gate_theme()
+            self.assertEqual(load_gate_theme(), fields.THEME_CARBON)
+            self.assertEqual(
+                self.app.palette().color(QPalette.ColorRole.Window).name(),
+                PRESETS[fields.THEME_CARBON]["background"],
+            )
+        finally:
+            second.reset()
+            second.close()
+            second.deleteLater()

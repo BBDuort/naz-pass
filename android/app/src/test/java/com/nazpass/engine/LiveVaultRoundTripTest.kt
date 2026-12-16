@@ -30,6 +30,7 @@ class LiveVaultRoundTripTest {
         assertTrue(manual.customKey2.isNotEmpty() && manual.key2ProfileId.isNotEmpty())
         assertTrue(pc.extras.isNotEmpty() && pc.settings.extras.isNotEmpty())
         assertTrue(pc.key2Profiles.first().extras.isNotEmpty() && work.extras.isNotEmpty())
+        assertTrue(!pc.settings.protectScreenshots && pc.settings.customThemes.first().extras.isNotEmpty())
         assertTrue(accounts.first().explicitLegacyDerivation)
         for (account in accounts.filterNot { it.mode == MANUAL }) {
             assertEquals(account.password, generateSecret(pc.resolveKey2(account), account.label, account.identifier,
@@ -40,7 +41,12 @@ class LiveVaultRoundTripTest {
         val journal = pc.notes.children.single() as FolderNode
         val note = (journal.children.single() as NoteNode).copy(content = ANDROID_NOTE)
         val edited = pc.copy(
-            settings = pc.settings.copy(autoSave = true),
+            settings = pc.settings.copy(
+                autoSave = true,
+                protectScreenshots = !pc.settings.protectScreenshots,
+                customThemes = listOf(pc.settings.customThemes.first().copy(name = ANDROID_THEME_NAME)) +
+                    pc.settings.customThemes.drop(1),
+            ),
             key2Profiles = listOf(pc.key2Profiles.first().copy(name = "Renamed on Android")) + pc.key2Profiles.drop(1),
             accounts = pc.accounts.copy(children = listOf(work.copy(children = listOf(updated) + accounts.drop(1)))),
             notes = pc.notes.copy(children = listOf(journal.copy(children = listOf(note)))),
@@ -69,5 +75,6 @@ class LiveVaultRoundTripTest {
         const val ROTATED_KEY = "Android interoperability fixture key"
         const val ANDROID_VALUE = "Modified on Android 🔒"
         const val ANDROID_NOTE = "Updated on Android\r\nUnicode stays exact: 🔑\u2028e\u0301"
+        const val ANDROID_THEME_NAME = "Studio Renamed on Android"
     }
 }

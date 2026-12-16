@@ -332,6 +332,7 @@ class Workspace(QWidget):
         self.write_vault()
 
     def write_vault(self, new_key=None):
+        self.settings.studio.flush()
         self.saves.request(new_key)
 
     def can_leave(self):
@@ -343,7 +344,7 @@ class Workspace(QWidget):
     def dispose(self):
         self.saves.debounce.stop()
         stop_motion(self)
-        self.settings.colors.clear()
+        self.settings.studio.dispose()
         self.settings.profiles.tree.clear()
         self.detail.clear()
         self.editor.dispose()

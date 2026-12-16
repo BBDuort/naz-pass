@@ -6,6 +6,10 @@ from .palettes import control_colors, resolve_colors
 
 
 TOKENS = {
+    "dialog_ms": 165, "clear_ms": 150, "clear_scale": 0.6, "clear_size": 24, "clear_half": 5,
+    "gate_toggle_size": 34, "swatch_ms": 90, "swatch_pop": 1.06, "swatch_size": 36,
+    "swatch_radius": 11, "ring_gap": 3, "ring_width": 2, "swatch_columns": 4, "swatch_font_size": 11, "swatch_label_height": 16, "studio_columns": 3,
+    "dot_size": 10, "dot_spacing": 4, "color_debounce_ms": 180,
     "fade_ms": 220, "slide_offset": 18, "tab_ms": 220, "theme_ms": 220,
     "tab_indicator": 3, "tab_inset": 10, "section_ms": 200, "toggle_ms": 165,
     "hover_ms": 145, "press_ms": 85, "copy_ms": 185, "copy_hold_ms": 1100,
@@ -19,7 +23,7 @@ TOKENS = {
     "disclosure_arrow_width": 30, "fields_min_height": 102,
     "toolbar_spacing": 10, "status_width": 102, "status_radius": 14, "overflow_size": 32, "overflow_font_size": 18,
     "settings_margins": (12, 10, 12, 10), "settings_spacing": 10, "settings_column_spacing": 16,
-    "profiles_min_height": 136, "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
+    "profiles_min_height": 136, "settings_editor_height": 230, "settings_title_size": 15, "menu_padding": "6px 14px",
     "text_size": 13, "heading_size": 23, "semibold_weight": 600,
     "card_radius": 11, "control_radius": 7, "badge_radius": 6, "small_radius": 5,
     "progress_radius": 3, "track_radius": 2,
@@ -106,6 +110,9 @@ QComboBox QLineEdit, QSpinBox QLineEdit {{ border: none; padding: 0; background:
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover,
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ background: {surface}; }}
+QPlainTextEdit[invalid="true"], QPlainTextEdit[invalid="true"]:focus,
+QPlainTextEdit[invalid="true"]:hover {{ border-color: {danger}; }}
+QLabel[invalid="true"] {{ color: {danger}; }}
 QComboBox[badge="true"] {{ color: {text}; background: {badge}; border-color: {accent}; }}
 QLabel[badge="true"] {{
     color: {text}; background: {badge}; border: {border_width}px solid {accent};
@@ -223,7 +230,9 @@ def theme_colors():
 
 
 def apply_theme(window, settings):
-    colors = control_colors(resolve_colors(settings["theme"], settings["custom_colors"]))
+    colors = control_colors(
+        resolve_colors(settings["theme"], settings["custom_colors"], settings.get("custom_themes"))
+    )
     app = QApplication.instance()
     style = app.findChild(VaultStyle)
     if style is None:

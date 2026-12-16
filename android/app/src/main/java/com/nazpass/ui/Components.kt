@@ -69,6 +69,7 @@ internal fun Field(
     fieldModifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val touch = LocalTouch.current
     val colors = MaterialTheme.colorScheme
@@ -86,7 +87,7 @@ internal fun Field(
     val minLines = if (multiline) MULTILINE_ROWS else SINGLE_LINE_ROWS
     if (!secret && !revealOnOpen) {
         OutlinedTextField(value, { if (touch()) change(it) }, modifier, label = { Text(label) },
-            shape = MaterialTheme.shapes.small, colors = fieldColors,
+            shape = MaterialTheme.shapes.small, colors = fieldColors, trailingIcon = trailing,
             enabled = enabled, readOnly = readOnly, singleLine = !multiline, minLines = minLines, keyboardOptions = options, keyboardActions = keyboardActions)
         return
     }
@@ -175,7 +176,8 @@ internal fun Pane(modifier: Modifier = Modifier, scroll: ScrollState = rememberS
 internal fun Heading(title: String) = Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
 @Composable
-internal fun Choice(label: String, value: String, options: List<String>, revealOptions: Boolean = false, choose: (Int) -> Unit) {
+internal fun Choice(label: String, value: String, options: List<String>, revealOptions: Boolean = false,
+                    preview: (@Composable (Int?) -> Unit)? = null, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val touch = LocalTouch.current
     Column(verticalArrangement = Arrangement.spacedBy(tight)) {
@@ -188,13 +190,17 @@ internal fun Choice(label: String, value: String, options: List<String>, revealO
                 border = BorderStroke(edgeWidth, if (expanded) colors.primary else colors.edge),
                 contentPadding = PaddingValues(horizontal = inset, vertical = gap),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.background, contentColor = colors.onSurface)) {
+                preview?.invoke(null)
                 Text(value, Modifier.weight(1f))
                 Chevron(expanded)
             }
             DropdownMenu(expanded, { if (touch()) expanded = false }, Modifier.trackTouch(touch)) {
                 options.forEachIndexed { index, item ->
                     DropdownMenuItem({
-                        if (revealOptions) RevealText(item, MaterialTheme.typography.labelLarge) else Text(item)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            preview?.invoke(index)
+                            if (revealOptions) RevealText(item, MaterialTheme.typography.labelLarge) else Text(item)
+                        }
                     }, {
                         if (touch()) {
                             expanded = false
@@ -211,12 +217,13 @@ internal fun Choice(label: String, value: String, options: List<String>, revealO
 internal fun Sheet(title: String, cancel: () -> Unit, revealTitle: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val touch = LocalTouch.current
     val dismiss = { if (touch()) cancel() }
-    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+    val securePolicy = if (LocalScreenshotProtection.current) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = securePolicy)) {
         CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
             Box(Modifier.fillMaxSize().trackTouch(touch).safeDrawingPadding().imePadding().padding(gutter),
                 contentAlignment = Alignment.Center) {
                 Spacer(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
-                Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
+                Pane(Modifier.widthIn(max = formWidth).fillMaxWidth().sheetEntrance()) {
                     if (revealTitle) RevealText(title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
                     else Heading(title)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

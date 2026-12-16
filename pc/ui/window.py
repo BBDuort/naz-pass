@@ -5,8 +5,9 @@ from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
 from .gate import Gate
+from .reveal_dialogs import fade_dialog
 from . import engine
-from .system import VaultWorker, windows_clipboard
+from .system import VaultWorker, load_gate_theme, save_gate_theme, set_screenshot_protection, windows_clipboard
 from .theme import TOKENS, apply_theme
 from .theme_morph import ThemeMorph
 from .motion import stop_motion
@@ -27,7 +28,9 @@ class VaultWindow(QWidget):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
         self.setObjectName("vaultWindow")
-        apply_theme(self, engine.default_settings())
+        self.gate_theme = load_gate_theme()
+        self.workspace = None
+        apply_theme(self, self.gate_settings())
         self.resize(*WINDOW_DEFAULT_SIZE)
         self.setMinimumSize(*WINDOW_MIN_SIZE)
         self.appkey = bytearray()
@@ -60,7 +63,6 @@ class VaultWindow(QWidget):
         self.pending_key = None
         self.stack = QStackedWidget()
         self.gate = Gate(self)
-        self.workspace = None
         self.stack.addWidget(self.gate)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
@@ -69,14 +71,50 @@ class VaultWindow(QWidget):
         self.morph = ThemeMorph(self)
         QApplication.instance().installEventFilter(self)
 
+    def gate_settings(self):
+        return engine.default_settings() | {"theme": self.gate_theme}
+
+    def set_gate_theme(self, theme_id):
+        self.gate_theme = save_gate_theme(theme_id)
+        if self.workspace is None:
+            self.apply_settings(self.gate_settings(), "theme")
+
+    def toggle_gate_theme(self):
+        fields = engine.vault_fields
+        target = fields.THEME_CLEAN_LIGHT if self.gate_theme == fields.THEME_CARBON else fields.THEME_CARBON
+        self.set_gate_theme(target)
+
+    def screenshot_protection_enabled(self):
+        if self.workspace is None:
+            return True
+        return self.workspace.vault["settings"]["protect_screenshots"]
+
+    def apply_screenshot_protection(self):
+        enabled = self.screenshot_protection_enabled()
+        set_screenshot_protection(self, enabled)
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QDialog) and widget.isVisible():
+                set_screenshot_protection(widget, enabled)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.apply_screenshot_protection()
+
     def apply_settings(self, settings, key=None):
-        if key in (None, "theme", "custom_colors"):
-            if key is not None and self.workspace is not None and self.workspace.settings.isVisible():
+        if key in (None, "theme", "custom_colors", "custom_themes"):
+            visible = self.gate.isVisible() if self.workspace is None else self.workspace.settings.isVisible()
+            if key is not None and visible:
                 self.morph.capture()
+            elif key is None:
+                self.morph.clear()
+            if self.workspace is None:
+                self.gate.theme_toggle.sync(self.gate_theme, animate=key is not None)
             apply_theme(self, settings)
             if self.workspace is not None:
                 self.workspace.explorer.tree.refresh_icons()
                 self.workspace.notes.tree.refresh_icons()
+        if key in (None, "protect_screenshots"):
+            self.apply_screenshot_protection()
         if key in (None, "idle_lock_minutes"):
             self.idle_timer.setInterval(settings["idle_lock_minutes"] * MILLISECONDS_PER_MINUTE)
         if key in (None, "clipboard_clear_seconds"):
@@ -86,7 +124,14 @@ class VaultWindow(QWidget):
                 self.tick_clipboard()
 
     def eventFilter(self, watched, event):
-        if self.workspace is not None and event.type() in (
+        event_type = event.type()
+        if isinstance(watched, QDialog) and event_type in (QEvent.Type.Show, QEvent.Type.WinIdChange):
+            set_screenshot_protection(watched, self.screenshot_protection_enabled())
+            if event_type == QEvent.Type.Show:
+                fade_dialog(watched, self)
+        elif watched is self and event_type == QEvent.Type.WinIdChange:
+            set_screenshot_protection(self, self.screenshot_protection_enabled())
+        if self.workspace is not None and event_type in (
             QEvent.Type.KeyPress, QEvent.Type.KeyRelease, QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
             QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.TouchBegin,
@@ -269,7 +314,7 @@ class VaultWindow(QWidget):
             workspace.dispose()
             self.stack.removeWidget(workspace)
             workspace.deleteLater()
-        self.apply_settings(engine.default_settings())
+        self.apply_settings(self.gate_settings())
 
     def lock(self):
         if self.workspace is None:

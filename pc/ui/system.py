@@ -2,7 +2,8 @@ import os
 import tempfile
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtWidgets import QApplication
 
 from . import engine
 
@@ -10,6 +11,14 @@ from . import engine
 LEGACY_SOURCE_NAMES = {"engine.py", "ui.py"}
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 2
+WDA_NONE = 0x00
+WDA_MONITOR = 0x01
+WDA_EXCLUDEFROMCAPTURE = 0x11
+HEADLESS_PLATFORMS = {"offscreen", "minimal"}
+GATE_SETTINGS_ORG = "NazPass"
+GATE_SETTINGS_APP = "NazPass"
+GATE_THEME_KEY = "gate_theme"
+GATE_THEMES = (engine.vault_fields.THEME_CARBON, engine.vault_fields.THEME_CLEAN_LIGHT)
 
 
 def _source_filenames(package_root):
@@ -85,6 +94,62 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
     finally:
         user.CloseClipboard()
     return sequence()
+
+
+def _is_headless_platform():
+    configured = os.environ.get("QT_QPA_PLATFORM", "").casefold()
+    if configured:
+        return configured in HEADLESS_PLATFORMS
+    app = QApplication.instance()
+    return app is not None and app.platformName().casefold() in HEADLESS_PLATFORMS
+
+
+def _native_hwnd(widget):
+    if widget is None or os.name != "nt" or _is_headless_platform():
+        return None
+    if hasattr(widget, "testAttribute") and not widget.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+        return None
+    try:
+        hwnd = int(widget.winId())
+    except (RuntimeError, TypeError, ValueError):
+        return None
+    return hwnd or None
+
+
+def set_screenshot_protection(widget, enabled):
+    hwnd = _native_hwnd(widget)
+    if hwnd is None:
+        return False
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    try:
+        user = c.windll.user32
+        set_affinity = user.SetWindowDisplayAffinity
+        set_affinity.argtypes = (w.HWND, w.DWORD)
+        set_affinity.restype = w.BOOL
+        if not enabled:
+            return bool(set_affinity(hwnd, WDA_NONE))
+        return bool(set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE) or set_affinity(hwnd, WDA_MONITOR))
+    except (AttributeError, OSError):
+        return False
+
+
+def _normalize_gate_theme(theme_id):
+    return theme_id if theme_id in GATE_THEMES else engine.vault_fields.THEME_CARBON
+
+
+def load_gate_theme():
+    settings = QSettings(GATE_SETTINGS_ORG, GATE_SETTINGS_APP)
+    return _normalize_gate_theme(settings.value(GATE_THEME_KEY, engine.vault_fields.THEME_CARBON))
+
+
+def save_gate_theme(theme_id):
+    normalized = _normalize_gate_theme(theme_id)
+    settings = QSettings(GATE_SETTINGS_ORG, GATE_SETTINGS_APP)
+    settings.setValue(GATE_THEME_KEY, normalized)
+    settings.sync()
+    return normalized
 
 
 def check_vault_path(path):

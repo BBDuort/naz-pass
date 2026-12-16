@@ -2,6 +2,10 @@ package com.nazpass.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -51,7 +55,13 @@ internal fun ExplorerTree(
             CreateMenu(tree.notes, create)
         }
         Field(if (tree.notes) Ui.searchNotes else Ui.search, browser.query, tree::search,
-            fieldModifier = Modifier.focusRequester(focus).onFocusChanged { searchFocused(it.isFocused) })
+            fieldModifier = Modifier.focusRequester(focus).onFocusChanged { searchFocused(it.isFocused) },
+            trailing = {
+                ClearSearch(browser.query.isNotEmpty()) {
+                    tree.search("")
+                    focus.requestFocus()
+                }
+            })
         when {
             matches != null && matches.isEmpty() -> EmptyState(if (tree.notes) Ui.noMatchingNotes else Ui.noResults)
             root.children.isEmpty() -> EmptyState(if (tree.notes) Ui.emptyNotes else Ui.emptyAccounts)
@@ -62,7 +72,21 @@ internal fun ExplorerTree(
     }
 }
 
+@Composable
+private fun ClearSearch(visible: Boolean, clear: () -> Unit) {
+    val touch = LocalTouch.current
+    val fraction by animateFloatAsState(if (visible) 1f else 0f, motion(CLEAR_MS), label = "clearSearch")
+    if (visible || fraction > 0f) {
+        IconButton({ if (touch()) clear() }, Modifier.graphicsLayer {
+            alpha = fraction
+            scaleX = CLEAR_SCALE + (1f - CLEAR_SCALE) * fraction
+            scaleY = scaleX
+        }, enabled = visible) { Icon(Icons.Outlined.Close, Ui.clearSearch, Modifier.size(treeIconSize)) }
+    }
+}
+
 private const val ROOT_LEVEL = 0
+private const val ROW_HOVER_TINT = 0.12f
 private const val SUBTITLE_LINES = 2
 
 @Composable
@@ -111,12 +135,15 @@ private fun TreeRow(
     copy: (String) -> Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val hover by animateFloatAsState(if (hovered) ROW_HOVER_TINT else 0f, motion(DRAG_MS), label = "rowHover")
     val foreground = if (selected) colors.onPrimary else colors.onSurface
     val secondary = if (selected) colors.onPrimary else colors.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(start = minOf(gap * level, maxTreeIndent))
         .dropRow(surface, node).clip(MaterialTheme.shapes.small)
-        .background(if (selected) colors.primary else colors.surface)
-        .combinedClickable(onLongClickLabel = Ui.itemActions, onLongClick = actions, onClick = open)
+        .background(if (selected) colors.primary else lerp(colors.surface, colors.primary, hover))
+        .combinedClickable(interactionSource = interactions, onLongClickLabel = Ui.itemActions, onLongClick = actions, onClick = open)
         .heightIn(min = touchTarget), verticalAlignment = Alignment.CenterVertically) {
         DragHandle(surface, node, expanded, selected, open, move)
         Column(Modifier.weight(1f).padding(vertical = gap)) {
@@ -129,7 +156,7 @@ private fun TreeRow(
             }
         }
         if (node is FolderNode) FolderChevron(node, expanded, open)
-        if (node is AccountNode) CopyIconButton(node.password, foreground) { copy(node.password) }
+        if (node is AccountNode) CopyIconButton(node.password, foreground, selected) { copy(node.password) }
         IconButton(actions) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions, tint = foreground) }
     }
 }

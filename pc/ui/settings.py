@@ -1,5 +1,3 @@
-import json
-
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
@@ -8,9 +6,9 @@ from PyQt6.QtWidgets import (
 from . import engine
 from .controls import ToggleSwitch
 from .key2_profiles import ProfileManager
-from .palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, supported_color
+from .theme_studio import ThemeStudio
 from .theme import TOKENS
-from .widgets import PrivateNoteEdit, StyledComboBox, StyledSpinBox, add_button
+from .widgets import StyledSpinBox, add_button
 
 
 def section(layout, title):
@@ -47,43 +45,15 @@ class SettingsView(QScrollArea):
         for column in (appearance, session):
             column.setSpacing(TOKENS["settings_spacing"])
             columns.addLayout(column, 1)
-        self.build_appearance(appearance, copy)
+        section(appearance, "Appearance")
+        self.studio = ThemeStudio(self.settings, copy)
+        self.studio.changed.connect(self.changed)
+        appearance.addWidget(self.studio)
+        appearance.addStretch()
         self.build_session(session, change_key)
         self.profiles = ProfileManager(vault, copy)
         layout.addWidget(self.profiles, 1)
         self.setWidget(body)
-
-    def build_appearance(self, layout, copy):
-        section(layout, "Appearance")
-        self.theme = StyledComboBox()
-        self.theme.setAccessibleName("Theme")
-        for theme, name in THEME_NAMES.items():
-            self.theme.addItem(name, theme)
-        stored = self.settings["theme"]
-        self.theme.setCurrentIndex(self.theme.findData(stored if stored in THEME_NAMES else DEFAULT_THEME))
-        self.theme.currentIndexChanged.connect(self.select_theme)
-        self.theme.activated.connect(self.select_theme)
-        layout.addWidget(self.theme)
-
-        title = "Custom UI Color JSON"
-        layout.addWidget(QLabel(title))
-        self.colors = PrivateNoteEdit(copy)
-        self.colors.setAccessibleName(title)
-        self.colors.setProperty("mono", True)
-        self.colors.setFixedHeight(TOKENS["settings_editor_height"])
-        self.colors.setPlainText(json.dumps(self.settings["custom_colors"], ensure_ascii=False, separators=(",", ":")))
-        layout.addWidget(self.colors)
-        self.feedback = hint(layout, "")
-        actions = QHBoxLayout()
-        self.apply = add_button(actions, "Apply Colors", self.apply_colors)
-        self.apply.setProperty("primary", True)
-        self.reset = add_button(actions, "Reset Custom Colors", self.reset_colors)
-        actions.addStretch()
-        layout.addLayout(actions)
-        hint(layout, "Available tokens · " + ", ".join(COLOR_TOKENS))
-        layout.addStretch()
-        self.colors.textChanged.connect(self.validate_colors)
-        self.validate_colors()
 
     def build_session(self, layout, change_key):
         section(layout, "Saving")
@@ -106,6 +76,10 @@ class SettingsView(QScrollArea):
         timers.addRow("Clipboard Auto-Clear", self.clipboard_clear)
         layout.addLayout(timers)
         section(layout, "Vault security")
+        self.protect_screenshots = ToggleSwitch("Protect Screenshots")
+        self.protect_screenshots.setChecked(self.settings["protect_screenshots"])
+        self.protect_screenshots.toggled.connect(lambda enabled: self.update_setting("protect_screenshots", enabled))
+        layout.addWidget(self.protect_screenshots)
         self.change_key = add_button(layout, "Change Master Key", change_key)
         hint(layout, "Settings are stored inside this encrypted vault.")
         layout.addStretch()
@@ -128,38 +102,3 @@ class SettingsView(QScrollArea):
         if self.settings[key] != value:
             self.settings[key] = value
             self.changed.emit(key)
-
-    def select_theme(self):
-        self.update_setting("theme", self.theme.currentData())
-
-    def validate_colors(self):
-        try:
-            colors = engine.vault_json.parse_json(self.colors.toPlainText().encode("utf-8"))
-            engine.vault_fields.read_settings({"custom_colors": colors})
-        except json.JSONDecodeError as exc:
-            message = f"Invalid JSON at line {exc.lineno}, column {exc.colno}."
-        except (ValueError, RecursionError, OverflowError):
-            message = "Use a JSON object with unique keys and string values."
-        else:
-            ignored = sum(not supported_color(key, value) for key, value in colors.items())
-            if ignored:
-                message = f"{ignored} ignored here. Use listed tokens and #RRGGBB values."
-            else:
-                example = json.dumps({"accent": PRESETS[DEFAULT_THEME]["accent"]})
-                message = f"Use #RRGGBB values, for example {example}."
-            self.feedback.setText(message)
-            self.apply.setEnabled(colors != self.settings["custom_colors"])
-            return colors
-        self.feedback.setText(message)
-        self.apply.setEnabled(False)
-        return None
-
-    def apply_colors(self):
-        colors = self.validate_colors()
-        if colors is not None:
-            self.update_setting("custom_colors", colors)
-            self.apply.setEnabled(False)
-
-    def reset_colors(self):
-        self.colors.setPlainText("{}")
-        self.apply_colors()

@@ -3,6 +3,7 @@ package com.nazpass.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.*
+import com.nazpass.engine.THEME_CLEAN_LIGHT
 import com.nazpass.engine.THEME_WARM_PAPER
 import com.nazpass.engine.VaultSettings
 import org.junit.Assert.*
@@ -98,5 +99,53 @@ class PaletteMotionUiTest {
         ui.waitForIdle()
         ui.mainClock.advanceTimeByFrame()
         for (token in Token.entries) assertEquals(midnight[token], current[token])
+    }
+
+    @Test fun gateInterpolatesAllTokensAndCanReverseBeforeCompletion() {
+        var gate by mutableStateOf(DEFAULT_THEME)
+        val dark = Palette(null)
+        val light = Palette(null, THEME_CLEAN_LIGHT)
+        var current = dark
+        ui.setContent {
+            VaultTheme(gateTheme = gate) {
+                val palette = LocalPalette.current
+                SideEffect { current = palette }
+            }
+        }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        ui.runOnUiThread { gate = THEME_CLEAN_LIGHT }
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(THEME_MS / 2L)
+        ui.waitForIdle()
+        for (token in Token.entries) {
+            assertNotEquals(dark[token], current[token])
+            assertNotEquals(light[token], current[token])
+        }
+        ui.runOnUiThread { gate = DEFAULT_THEME }
+        ui.mainClock.advanceTimeByFrame()
+        assertNotEquals(dark[Token.Background], current[Token.Background])
+        ui.mainClock.advanceTimeBy(THEME_MS * 2L)
+        ui.waitForIdle()
+        for (token in Token.entries) assertEquals(dark[token], current[token])
+    }
+
+    @Test fun gateSnapsToSavedLightGateThemeInOneFrameOnLock() {
+        val lightGate = Palette(null, THEME_CLEAN_LIGHT)
+        val warm = VaultSettings(theme = THEME_WARM_PAPER)
+        var settings by mutableStateOf<VaultSettings?>(warm)
+        var current = Palette(warm)
+        ui.setContent {
+            VaultTheme(settings, THEME_CLEAN_LIGHT) {
+                val palette = LocalPalette.current
+                SideEffect { current = palette }
+            }
+        }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        ui.runOnUiThread { settings = null }
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeByFrame()
+        for (token in Token.entries) assertEquals(lightGate[token], current[token])
     }
 }

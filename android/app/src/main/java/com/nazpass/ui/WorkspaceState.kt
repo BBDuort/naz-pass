@@ -54,6 +54,7 @@ internal enum class WorkspaceTab(val label: String) {
 }
 
 internal class WorkspaceState {
+    val themeDraft = ThemeDraft()
     val accounts = Browser()
     val notes = Browser()
     val drag = TreeDrag()
@@ -104,6 +105,7 @@ internal class WorkspaceState {
 
     fun clear() {
         drag.cancel()
+        themeDraft.clear()
         accounts.clear()
         notes.clear()
         entry = null

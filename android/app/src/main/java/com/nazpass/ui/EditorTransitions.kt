@@ -18,17 +18,25 @@ internal data class Destination(val tab: WorkspaceTab, val page: Page, val selec
 }
 
 @Composable
-internal fun DestinationEntrance(destination: Destination, content: @Composable (Modifier) -> Unit) {
+internal fun DetailEntrance(wide: Boolean, destination: Destination, content: @Composable (Modifier) -> Unit) {
+    if (wide) DestinationEntrance(destination, skipInitial = true, content = content)
+    else content(Modifier)
+}
+
+@Composable
+internal fun DestinationEntrance(destination: Destination, skipInitial: Boolean = false, content: @Composable (Modifier) -> Unit) {
     var previous by remember { mutableStateOf(destination) }
     val direction = remember(destination) { destination.directionFrom(previous) }
     SideEffect { previous = destination }
-    val progress = remember(destination) { Animatable(0f) }
-    var complete by remember(destination) { mutableStateOf(false) }
+    val initial = remember(destination) { skipInitial && previous == destination }
+    val parentComplete = LocalEntranceComplete.current
+    val progress = remember(destination) { Animatable(if (initial) 1f else 0f) }
+    var complete by remember(destination) { mutableStateOf(initial) }
     LaunchedEffect(progress) {
-        progress.animateTo(1f, motion(PAGE_MS))
+        if (!initial) progress.animateTo(1f, motion(PAGE_MS))
         complete = true
     }
-    CompositionLocalProvider(LocalEntranceComplete provides complete) {
+    CompositionLocalProvider(LocalEntranceComplete provides (complete && parentComplete)) {
         content(Modifier.graphicsLayer {
             alpha = progress.value
             translationX = direction * pageOffset.toPx() * (1f - alpha)

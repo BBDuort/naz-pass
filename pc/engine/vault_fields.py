@@ -5,23 +5,71 @@ from .vault_json import VaultError, _text
 
 
 ITEM_UUID_VERSION = 4
-THEME_MIDNIGHT_SLATE = "midnight_slate"
 THEME_CARBON = "carbon"
+THEME_PURE_BLACK = "pure_black"
+THEME_MIDNIGHT_SLATE = "midnight_slate"
+THEME_CLEAN_LIGHT = "clean_light"
 THEME_COOL_SLATE_LIGHT = "cool_slate_light"
 THEME_WARM_PAPER = "warm_paper"
-BUILTIN_THEMES = (THEME_MIDNIGHT_SLATE, THEME_CARBON, THEME_COOL_SLATE_LIGHT, THEME_WARM_PAPER)
+BUILTIN_THEMES = (
+    THEME_CARBON, THEME_PURE_BLACK, THEME_MIDNIGHT_SLATE,
+    THEME_CLEAN_LIGHT, THEME_COOL_SLATE_LIGHT, THEME_WARM_PAPER,
+)
 IDLE_LOCK_MINUTES_RANGE = (1, 60)
 CLIPBOARD_CLEAR_SECONDS_RANGE = (5, 300)
 DEFAULT_AUTO_SAVE = True
 DEFAULT_IDLE_LOCK_MINUTES = 5
 DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
+DEFAULT_PROTECT_SCREENSHOTS = True
+CUSTOM_THEME_FIELDS = {"id", "name", "colors"}
+CUSTOM_THEME_NAME_PREFIX = "Custom "
+FIRST_CUSTOM_THEME_INDEX = 1
 DEFAULT_KEY2_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
 DEFAULT_KEY2_PROFILE_NAME = "Default"
 
 
 def default_settings():
-    return dict(theme=THEME_MIDNIGHT_SLATE, custom_colors={}, auto_save=DEFAULT_AUTO_SAVE,
-                idle_lock_minutes=DEFAULT_IDLE_LOCK_MINUTES, clipboard_clear_seconds=DEFAULT_CLIPBOARD_CLEAR_SECONDS)
+    return dict(
+        theme=THEME_CARBON,
+        custom_colors={},
+        auto_save=DEFAULT_AUTO_SAVE,
+        idle_lock_minutes=DEFAULT_IDLE_LOCK_MINUTES,
+        clipboard_clear_seconds=DEFAULT_CLIPBOARD_CLEAR_SECONDS,
+        protect_screenshots=DEFAULT_PROTECT_SCREENSHOTS,
+        custom_themes=[],
+    )
+
+
+def _read_color_map(raw, message):
+    if not isinstance(raw, dict):
+        raise VaultError(message)
+    for token, value in raw.items():
+        _text(token)
+        _text(value)
+    return raw
+
+
+def _read_custom_themes(raw):
+    if not isinstance(raw, list):
+        raise VaultError("Invalid custom theme list.")
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict) or not CUSTOM_THEME_FIELDS <= item.keys():
+            raise VaultError("Invalid custom theme.")
+        validate_id(item["id"], seen)
+        _text(item["name"])
+        if not item["name"].strip():
+            raise VaultError("Custom theme names must contain text.")
+        _read_color_map(item["colors"], "Invalid custom theme colors.")
+    return raw
+
+
+def next_custom_theme_name(custom_themes):
+    taken = {item["name"].strip().casefold() for item in custom_themes}
+    index = FIRST_CUSTOM_THEME_INDEX
+    while f"{CUSTOM_THEME_NAME_PREFIX}{index}".casefold() in taken:
+        index += 1
+    return f"{CUSTOM_THEME_NAME_PREFIX}{index}"
 
 
 def read_settings(raw):
@@ -29,16 +77,14 @@ def read_settings(raw):
         raise VaultError("Invalid vault settings.")
     settings = default_settings() | raw
     _text(settings["theme"])
-    colors = settings["custom_colors"]
-    if not isinstance(colors, dict):
-        raise VaultError("Invalid custom colors.")
-    for token, value in colors.items():
-        _text(token)
-        _text(value)
+    _read_color_map(settings["custom_colors"], "Invalid custom colors.")
     if not isinstance(settings["auto_save"], bool):
         raise VaultError("Invalid auto-save setting.")
     _integer(settings["idle_lock_minutes"], *IDLE_LOCK_MINUTES_RANGE, "Idle lock minutes")
     _integer(settings["clipboard_clear_seconds"], *CLIPBOARD_CLEAR_SECONDS_RANGE, "Clipboard clear seconds")
+    if not isinstance(settings["protect_screenshots"], bool):
+        raise VaultError("Invalid screenshot protection setting.")
+    _read_custom_themes(settings["custom_themes"])
     return settings
 
 
