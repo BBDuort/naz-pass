@@ -19,10 +19,22 @@ from pc.ui.banner import NotificationBanner
 from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
 from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
 from pc.ui.system import PROTECTED_NAMES, _source_filenames, check_vault_path
-from pc.ui.theme import DARK, LIGHT, TOKENS
+from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
+from pc.ui.theme import TOKENS
 from pc.ui.transitions import FadeTabs
-from pc.ui.widgets import CLIPBOARD_TIMEOUT_MS, SecretField
+from pc.ui.vault_saves import NOTEPAD_DEBOUNCE_MS
+from pc.ui.widgets import (
+    CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS, MILLISECONDS_PER_MINUTE, MILLISECONDS_PER_SECOND, SecretField,
+)
 from pc.ui.window import VaultWindow
+
+
+WORKER_TIMEOUT_SECONDS = 10
+EVENT_POLL_MS = 10
+DEBOUNCE_MARGIN_MS = 200
+CUSTOM_BACKGROUND = "#192a38"
+CUSTOM_ACCENT = "#7DBBCA"
+CLIPBOARD_SEQUENCE = 31
 
 
 def folder(name):
@@ -91,10 +103,22 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
 
     def await_worker(self):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
         while self.win.thread is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+            QTest.qWait(EVENT_POLL_MS)
         self.assertIsNone(self.win.thread)
+
+    def saved_vault(self):
+        self.await_worker()
+        return engine.load_vault(self.path, b"master")
+
+    def create_note(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.notes)
+        with patch.object(w.notes, "prompt_name", return_value="Daily"):
+            w.notes.create_item("note")
+        self.await_worker()
+        return w.notes.editor
 
     def await_fade(self, widget):
         deadline = time.monotonic() + 3
@@ -391,7 +415,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(editor.scramble.active)
         editor.grab()
         self.assertEqual(editor.vault_text(), note["content"])
-        self.assertEqual(w.indicator.text(), "Unsaved")
+        self.assertEqual(w.indicator.text(), "Saving…")
         w.save()
         self.await_worker()
         self.assertEqual(engine.load_vault(self.path, b"master")["notes"]["children"][0], note)
@@ -442,11 +466,211 @@ class DesktopTests(unittest.TestCase):
         external["identifiers"] = ["external"]
         engine.save_vault(self.path, bytearray(b"external key"), external)
         self.w.mark_dirty()
-        self.w.save()
         self.await_worker()
         self.assertTrue(self.w.dirty)
+        self.assertEqual(self.w.indicator.text(), "Unsaved")
         self.assertIn("changed on disk", self.w.banner.message.text())
         self.assertEqual(engine.load_vault(self.path, b"external key"), external)
+
+    def test_discrete_account_folder_preset_and_remembered_key_saves(self):
+        w = self.w
+        tree = w.explorer.tree
+        tree.setCurrentItem(tree.items[self.entry["id"]])
+        w.edit_entry()
+        w.editor.note.setPlainText("new account note")
+        self.assertIsNone(self.win.thread)
+        w.editor.save_entry()
+        self.assertEqual(self.saved_vault(), w.vault)
+        with patch("pc.ui.accounts_tree.QInputDialog.getText", return_value=("New", True)):
+            w.explorer.create_folder()
+        self.assertEqual(self.saved_vault(), w.vault)
+        target = w.explorer.current()
+        with patch("pc.ui.accounts_tree.rename_text", return_value=("Renamed", True)):
+            w.explorer.rename()
+        self.assertEqual(target["name"], "Renamed")
+        self.assertEqual(self.saved_vault(), w.vault)
+        self.assertTrue(tree.move_item(tree.items[self.entry["id"]], tree.items[target["id"]]))
+        self.assertEqual(self.saved_vault(), w.vault)
+        with patch("pc.ui.accounts_tree.confirm", return_value=True):
+            w.delete_entry()
+            self.assertEqual(self.saved_vault(), w.vault)
+            tree.setCurrentItem(tree.items[target["id"]])
+            w.explorer.delete()
+        self.assertEqual(self.saved_vault()["accounts"]["children"], [self.group])
+        panel = w.editor.generator
+        with patch("pc.ui.generator_panel.QInputDialog.getText", return_value=("Personal", True)):
+            panel.save_preset()
+        self.assertEqual(self.saved_vault()["presets"][0]["name"], "Personal")
+        panel.preset.setCurrentIndex(panel.preset.findText("Personal"))
+        with patch("pc.ui.generator_panel.confirm", return_value=True):
+            panel.delete_preset()
+        self.assertEqual(self.saved_vault()["presets"], [])
+        w.editor.key2.entry.setText("remembered")
+        self.assertIsNone(self.win.thread)
+        w.editor.remember.setChecked(True)
+        self.assertEqual(engine.saved_key2(self.saved_vault()), "remembered")
+        w.editor.remember.setChecked(False)
+        self.assertEqual(engine.saved_key2(self.saved_vault()), "")
+
+    def test_overlapping_edits_coalesce_and_advance_revision(self):
+        w = self.w
+        started, release = Event(), Event()
+        revisions = []
+        save_vault = engine.save_vault
+
+        def hold_first(*args, **kwargs):
+            if not started.is_set():
+                started.set()
+                if not release.wait(WORKER_TIMEOUT_SECONDS):
+                    raise AssertionError("Timed out waiting for edits")
+            revision = save_vault(*args, **kwargs)
+            revisions.append(revision)
+            return revision
+
+        with patch.object(engine, "save_vault", side_effect=hold_first) as save:
+            try:
+                w.settings.idle_lock.setValue(w.settings.idle_lock.maximum())
+                self.assertTrue(started.wait(WORKER_TIMEOUT_SECONDS))
+                self.assertTrue(w.isEnabled())
+                self.assertEqual(w.indicator.text(), "Saving…")
+                w.editor.key2.entry.setText("first")
+                w.editor.remember.setChecked(True)
+                w.editor.key2.entry.setText("latest")
+                w.settings.clipboard_clear.setValue(w.settings.clipboard_clear.minimum())
+                self.assertEqual(save.call_count, 1)
+            finally:
+                release.set()
+            self.assertEqual(self.saved_vault(), w.vault)
+            self.assertEqual(save.call_count, 2)
+            self.assertEqual(save.call_args.kwargs["expected_revision"], revisions[0])
+            for call in save.call_args_list:
+                self.assertFalse(any(call.args[1]))
+                self.assertFalse(call.args[2])
+        self.assertEqual(w.indicator.text(), "Saved")
+        self.assertFalse(w.dirty)
+
+    def test_failed_autosave_stops_until_manual_retry(self):
+        w = self.w
+        editor = self.create_note()
+        error = "Could not write vault."
+        with patch.object(engine, "save_vault", side_effect=engine.VaultError(error)) as save:
+            w.settings.idle_lock.setValue(w.settings.idle_lock.minimum())
+            editor.setPlainText("after snapshot")
+            self.await_worker()
+            self.assertFalse(w.saves.debounce.isActive())
+            self.assertEqual(w.banner.message.text(), error)
+            self.assertEqual(w.banner.badge.property("severity"), "error")
+            self.assertEqual(w.indicator.text(), "Unsaved")
+            self.assertTrue(w.dirty)
+            w.tabs.setCurrentWidget(w.accounts)
+            self.assertEqual(save.call_count, 1)
+        w.overflow.menu().actions()[0].trigger()
+        self.assertEqual(self.saved_vault(), w.vault)
+        self.assertEqual(w.indicator.text(), "Saved")
+
+    def test_disabling_autosave_during_write_keeps_later_changes_manual(self):
+        w = self.w
+        with patch.object(engine, "save_vault", wraps=engine.save_vault) as save:
+            w.settings.idle_lock.setValue(w.settings.idle_lock.maximum())
+            w.settings.clipboard_clear.setValue(w.settings.clipboard_clear.minimum())
+            w.settings.auto_save.click()
+            saved = self.saved_vault()["settings"]
+            save.assert_called_once()
+        self.assertTrue(saved["auto_save"])
+        self.assertEqual(saved["idle_lock_minutes"], w.settings.idle_lock.maximum())
+        self.assertNotEqual(saved["clipboard_clear_seconds"], w.settings.clipboard_clear.value())
+        self.assertTrue(w.dirty)
+        self.assertEqual(w.indicator.text(), "Unsaved")
+        w.save_button.click()
+        self.assertEqual(self.saved_vault(), w.vault)
+
+    def test_notepad_debounce_and_note_and_tab_flushes(self):
+        w = self.w
+        editor = self.create_note()
+        tree = w.notes.tree
+        note = tree.currentItem()
+        with patch.object(engine, "save_vault", wraps=engine.save_vault) as save:
+            QTest.keyClicks(editor, "first")
+            self.assertTrue(w.saves.debounce.isActive())
+            self.assertEqual(w.saves.debounce.interval(), NOTEPAD_DEBOUNCE_MS)
+            QTest.qWait(NOTEPAD_DEBOUNCE_MS - DEBOUNCE_MARGIN_MS)
+            QTest.keyClicks(editor, " second")
+            QTest.qWait(DEBOUNCE_MARGIN_MS)
+            save.assert_not_called()
+            QTest.qWait(NOTEPAD_DEBOUNCE_MS)
+            self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "first second")
+            save.assert_called_once()
+            editor.setPlainText("switch note")
+            tree.setCurrentItem(tree.topLevelItem(0))
+            self.assertFalse(w.saves.debounce.isActive())
+            self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "switch note")
+            tree.setCurrentItem(note)
+            editor.setPlainText("switch tab")
+            w.tabs.setCurrentWidget(w.settings)
+            self.assertFalse(w.saves.debounce.isActive())
+            self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "switch tab")
+            self.assertEqual(save.call_count, 3)
+
+    def test_lock_flushes_notepad_before_disposal(self):
+        editor = self.create_note()
+        editor.setPlainText("lock")
+        self.win.lock()
+        self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "lock")
+        self.assertIsNone(self.win.workspace)
+        self.assertFalse(any(self.win.appkey))
+
+    def test_close_failure_keeps_edits_and_close_retries_after_manual_save(self):
+        editor = self.create_note()
+        editor.setPlainText("recover")
+        with patch.object(engine, "save_vault", side_effect=engine.VaultError("Save failed.")):
+            self.win.close()
+            self.await_worker()
+        self.assertTrue(self.win.isVisible())
+        self.assertTrue(self.w.isEnabled())
+        self.assertTrue(self.w.dirty)
+        self.assertEqual(editor.vault_text(), "recover")
+        self.w.save()
+        self.await_worker()
+        editor.setPlainText("close")
+        self.win.close()
+        self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "close")
+        self.assertFalse(self.win.isVisible())
+        self.assertFalse(any(self.win.appkey))
+        self.assertIsNone(self.win.workspace)
+
+    def test_idle_lock_flushes_latest_note_while_save_is_running(self):
+        editor = self.create_note()
+
+        def start():
+            self.w.settings.idle_lock.setValue(self.w.settings.idle_lock.minimum())
+            editor.setPlainText("latest before timeout")
+            self.assertTrue(self.w.saves.debounce.isActive())
+
+        self.lock_during_write(start, entered_commit=False)
+        self.assertEqual(self.saved_vault()["notes"]["children"][0]["content"], "latest before timeout")
+        self.assertFalse(any(self.win.appkey))
+        self.assertFalse(self.w.vault)
+        self.assertTrue(self.win.gate.isEnabled())
+        self.assertIn("Vault saved.", self.win.gate.banner.message.text())
+
+    def test_idle_lock_wipes_queued_snapshot_if_first_write_fails(self):
+        editor = self.create_note()
+        error = "Could not replace vault."
+        with patch.object(engine, "save_vault", side_effect=engine.VaultError(error)) as save:
+            self.w.settings.idle_lock.setValue(self.w.settings.idle_lock.minimum())
+            editor.setPlainText("queued note")
+            self.win.auto_lock()
+            queued = self.win.final_write
+            self.assertIsNotNone(queued)
+            self.assertIsNone(self.win.workspace)
+            self.assertFalse(any(self.win.appkey))
+            self.await_worker()
+            save.assert_called_once()
+        self.assertFalse(queued.snapshot)
+        self.assertFalse(any(queued.key))
+        self.assertIsNone(self.win.final_write)
+        self.assertIn(error, self.win.gate.banner.message.text())
+        self.assertTrue(self.win.gate.isEnabled())
 
     def test_idle_lock_drops_pending_editor_result(self):
         w = self.w
@@ -566,38 +790,160 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(TOKENS["fade_ms"] + 100)
         self.assertIsNone(self.win.gate.graphicsEffect())
 
-    def test_theme_fade_reverses_and_updates_both_screens(self):
-        transition = self.win.theme_transition
-        animation = transition.animation
-        button = self.w.theme_button
-        self.assertEqual(button.text(), "Switch to Light")
-
-        def check_finished(colors):
-            deadline = time.monotonic() + 2
-            while animation.state() == QAbstractAnimation.State.Running and time.monotonic() < deadline:
-                QTest.qWait(10)
-            self.assertFalse(transition.isVisible())
-            self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), colors["base"])
-
-        button.click()
-        self.assertTrue(transition.isVisible())
-        self.assertEqual(animation.state(), QAbstractAnimation.State.Running)
-        animation.setCurrentTime(animation.duration() // 3)
-        self.assertGreater(transition.veil.alphaF(), 0)
-        button.click()
-        self.assertEqual(animation.direction(), QAbstractAnimation.Direction.Backward)
-        check_finished(DARK)
-
-        button.click()
-        check_finished(LIGHT)
-        self.assertEqual(button.text(), "Switch to Dark")
+    def test_theme_selector_and_neutral_gate(self):
+        w = self.w
+        selector = w.settings.theme
+        self.assertEqual(tuple(PRESETS), engine.BUILTIN_THEMES)
+        for theme, colors in PRESETS.items():
+            with self.subTest(theme=theme):
+                self.assertEqual(tuple(colors), COLOR_TOKENS)
+                selector.setCurrentIndex(selector.findData(theme))
+                self.assertEqual(selector.currentText(), THEME_NAMES[theme])
+                self.assertEqual(w.vault["settings"]["theme"], theme)
+                self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), colors["background"])
+                self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), colors["accent"])
         self.win.lock()
-        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        gate_button = self.win.gate.theme_button
-        self.assertEqual(gate_button.text(), "Switch to Dark")
-        gate_button.click()
-        check_finished(DARK)
-        self.assertEqual(gate_button.text(), "Switch to Light")
+        self.await_worker()
+        self.assertIsNone(self.win.workspace)
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), PRESETS[DEFAULT_THEME]["background"])
+        self.assertEqual(engine.load_vault(self.path, b"master")["settings"]["theme"], engine.vault_fields.THEME_WARM_PAPER)
+
+    def test_unlock_unknown_theme_and_custom_colors_preserves_extensions(self):
+        self.win.reset()
+        vault = engine.empty_vault()
+        fields = engine.vault_fields
+        overrides = dict(accent=CUSTOM_ACCENT, text="#fff", border="red", future="url(file)")
+        settings = vault["settings"]
+        settings.update(theme="future-theme", custom_colors=overrides, future={"keep": [True, None]},
+                        idle_lock_minutes=fields.IDLE_LOCK_MINUTES_RANGE[0],
+                        clipboard_clear_seconds=fields.CLIPBOARD_CLEAR_SECONDS_RANGE[1])
+        engine.save_vault(self.path, b"master", vault)
+        original = self.path.read_bytes()
+        gate = self.win.gate
+        gate.set_path(str(self.path), creating=False)
+        gate.key.entry.setText("master")
+        gate.submit()
+        self.await_worker()
+        w = self.win.workspace
+        self.assertEqual(w.settings.theme.currentData(), DEFAULT_THEME)
+        self.assertEqual(w.vault["settings"], settings)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(resolve_colors("future-theme", overrides), PRESETS[DEFAULT_THEME] | dict(accent=CUSTOM_ACCENT))
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), CUSTOM_ACCENT.lower())
+        self.assertNotIn("url(file)", self.win.styleSheet())
+        self.assertEqual(self.win.idle_timer.interval(), settings["idle_lock_minutes"] * MILLISECONDS_PER_MINUTE)
+        self.assertEqual(self.win.clipboard_timeout_ms, settings["clipboard_clear_seconds"] * MILLISECONDS_PER_SECOND)
+        w.settings.idle_lock.setValue(w.settings.idle_lock.maximum())
+        settings["idle_lock_minutes"] = w.settings.idle_lock.maximum()
+        self.assertEqual(self.saved_vault()["settings"], settings)
+        self.win.lock()
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Highlight).name(), PRESETS[DEFAULT_THEME]["accent"])
+        self.assertEqual(self.win.idle_timer.interval(), IDLE_LOCK_MS)
+        self.assertFalse(self.win.idle_timer.isActive())
+        self.assertEqual(self.win.clipboard_timeout_ms, CLIPBOARD_TIMEOUT_MS)
+        self.assertEqual(list(Path(self.directory.name).iterdir()), [self.path])
+
+    def test_color_json_validation_apply_and_reset(self):
+        w = self.w
+        view = w.settings
+        w.tabs.setCurrentWidget(view)
+        for invalid in ('{', '[]', 'null', '{"text":4}', '{"x":"one","x":"two"}', r'{"x":"\ud800"}'):
+            with self.subTest(value=invalid):
+                view.colors.setPlainText(invalid)
+                self.assertFalse(view.apply.isEnabled())
+                self.assertTrue(view.feedback.text())
+                view.apply.click()
+                self.assertEqual(w.vault["settings"]["custom_colors"], {})
+                self.assertFalse(w.dirty)
+        overrides = dict(background=CUSTOM_BACKGROUND, text="bad", future=CUSTOM_ACCENT)
+        view.colors.setPlainText(json.dumps(overrides))
+        self.assertTrue(view.apply.isEnabled())
+        self.assertIn("ignored", view.feedback.text())
+        self.assertIsNone(self.win.thread)
+        view.apply.click()
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), CUSTOM_BACKGROUND)
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Text).name(), PRESETS[DEFAULT_THEME]["text"])
+        self.assertEqual(self.saved_vault()["settings"]["custom_colors"], overrides)
+        view.theme.setCurrentIndex(view.theme.findData(engine.vault_fields.THEME_CARBON))
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(), CUSTOM_BACKGROUND)
+        view.reset.click()
+        self.assertEqual(view.colors.toPlainText(), "{}")
+        self.assertEqual(self.app.palette().color(QPalette.ColorRole.Window).name(),
+                         PRESETS[view.theme.currentData()]["background"])
+        self.assertEqual(self.saved_vault()["settings"]["custom_colors"], {})
+
+    def test_live_session_limits_and_shorter_clipboard_expiry(self):
+        view = self.w.settings
+        fields = engine.vault_fields
+        idle, clip = view.idle_lock, view.clipboard_clear
+        self.assertEqual((idle.minimum(), idle.maximum()), fields.IDLE_LOCK_MINUTES_RANGE)
+        self.assertEqual((clip.minimum(), clip.maximum()), fields.CLIPBOARD_CLEAR_SECONDS_RANGE)
+        idle.setValue(idle.minimum())
+        self.assertEqual(self.win.idle_timer.interval(), idle.minimum() * MILLISECONDS_PER_MINUTE)
+        self.assertTrue(self.win.idle_timer.isActive())
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE) as clipboard:
+            clip.setValue(clip.maximum())
+            self.win.copy_password("private")
+            banner = self.w.banner
+            self.assertEqual(banner.seconds.text(), f"{clip.maximum()}s")
+            self.assertEqual(banner.progress.maximum(), clip.maximum() * MILLISECONDS_PER_SECOND)
+            self.assertEqual(banner.animation.duration(), banner.progress.maximum())
+            with patch.object(self.win, "clipboard_elapsed") as elapsed:
+                elapsed.elapsed.return_value = clip.minimum() * MILLISECONDS_PER_SECOND
+                clip.setValue(clip.minimum())
+            self.assertFalse(self.win.clipboard_timer.isActive())
+            self.assertEqual(banner.seconds.text(), "0s")
+            if os.name == "nt":
+                clipboard.assert_called_with(int(self.win.winId()), expected_sequence=CLIPBOARD_SEQUENCE)
+        self.await_worker()
+        self.win.auto_lock()
+        self.assertIn("1 minute of inactivity", self.win.gate.banner.message.text())
+
+    def test_toolbar_manual_mode_shortcut_and_reenable(self):
+        w = self.w
+        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["Accounts", "Notepad", "Settings"])
+        self.assertTrue(w.save_button.isHidden())
+        self.assertEqual(w.indicator.text(), "Saved")
+        self.assertEqual(w.overflow.text(), "⋯")
+        actions = w.overflow.menu().actions()
+        self.assertEqual([item.text() for item in actions], ["Save Vault", "Change Master Key"])
+        actions[0].trigger()
+        self.assertEqual(w.indicator.text(), "Saving…")
+        self.assertTrue(self.saved_vault()["settings"]["auto_save"])
+        w.settings.auto_save.click()
+        self.assertTrue(w.save_button.isVisible())
+        self.assertEqual(w.indicator.text(), "Unsaved")
+        editor = self.create_note()
+        editor.setPlainText("manual")
+        w.tabs.setCurrentWidget(w.settings)
+        self.assertFalse(w.saves.debounce.isActive())
+        self.assertIsNone(self.win.thread)
+        self.assertEqual(self.saved_vault()["notes"]["children"], [])
+        with patch("pc.ui.workspace.confirm", return_value=False) as confirm:
+            self.win.lock()
+            confirm.assert_called_once()
+        self.assertIs(self.win.workspace, w)
+        w.save_button.click()
+        self.assertFalse(self.saved_vault()["settings"]["auto_save"])
+        w.settings.idle_lock.setValue(w.settings.idle_lock.maximum())
+        QTest.keyClick(w.settings.colors, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self.saved_vault()["settings"], w.vault["settings"])
+        editor.setPlainText("keep this")
+        self.assertIsNone(self.win.thread)
+        w.settings.auto_save.click()
+        self.assertTrue(w.save_button.isHidden())
+        self.assertEqual(self.saved_vault(), w.vault)
+        self.assertEqual(w.indicator.text(), "Saved")
+        w.new_entry()
+        w.editor.label.setText("never committed")
+        self.assertEqual(w.indicator.text(), "Entry draft")
+        QTest.keyClick(w.editor.label, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+        self.assertIsNotNone(self.win.thread)
+        self.assertEqual(self.saved_vault(), w.vault)
+        with patch("pc.ui.workspace.confirm", return_value=False) as confirm:
+            self.win.close()
+            confirm.assert_called_once()
+        self.assertIs(self.win.workspace, w)
 
     def test_tab_fades_follow_visible_pages_and_clean_up(self):
         w = self.w
@@ -628,7 +974,7 @@ class DesktopTests(unittest.TestCase):
         self.await_fade(page)
         self.assertEqual(w.editor.generator.settings()[0], "pin")
 
-    def test_checkbox_indicators_in_both_themes(self):
+    def test_checkbox_indicators_in_all_themes(self):
         self.w.edit_entry()
         self.w.editor.tabs.setCurrentIndex(1)
         QTest.qWait(TOKENS["fade_ms"] + 100)
@@ -641,25 +987,24 @@ class DesktopTests(unittest.TestCase):
             image = check.grab(rect).toImage()
             return {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
 
-        for colors in (DARK, LIGHT):
-            with self.subTest(theme=colors["base"]):
+        for theme in engine.BUILTIN_THEMES:
+            self.w.settings.theme.setCurrentIndex(self.w.settings.theme.findData(theme))
+            colors = control_colors(PRESETS[theme])
+            with self.subTest(theme=theme):
                 check.setEnabled(True)
                 check.setTristate(False)
                 check.setChecked(False)
                 check.setFocus()
-                self.assertTrue({colors["inset"], colors["focus"]} <= indicator_colors())
+                self.assertTrue({colors["background"], colors["accent"]} <= indicator_colors())
                 QTest.keyClick(check, Qt.Key.Key_Space)
                 self.assertTrue(check.isChecked())
-                self.assertTrue({colors["mark"], colors["check_ink"]} <= indicator_colors())
+                self.assertTrue({colors["accent"], colors["accent_text"]} <= indicator_colors())
                 check.setCheckState(Qt.CheckState.PartiallyChecked)
-                self.assertIn(colors["check_ink"], indicator_colors())
+                self.assertIn(colors["accent_text"], indicator_colors())
                 check.setEnabled(False)
-                self.assertTrue({colors["disabled_mark"], colors["disabled_check_ink"]} <= indicator_colors())
+                self.assertTrue({colors["disabled_mark"], colors["text"]} <= indicator_colors())
                 check.setChecked(False)
-                self.assertIn(colors["disabled_bg"], indicator_colors())
-            if colors is DARK:
-                self.win.toggle_theme()
-                QTest.qWait(TOKENS["theme_ms"] + 100)
+                self.assertIn(colors["surface_alt"], indicator_colors())
 
     def test_tree_moves_depth_and_selection(self):
         w = self.w
@@ -704,7 +1049,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(notes.tree.items[parent["id"]].text(0), f"{parent['name']} · 0 items")
         self.assertIs(root["children"][0], note)
         engine.validate_vault(w.vault)
-        self.assertEqual(w.indicator.text(), "Unsaved")
+        self.assertEqual(w.indicator.text(), "Saving…")
 
     def test_idle_lock_during_rotation_wipes_live_containers(self):
         w = self.w

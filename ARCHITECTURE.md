@@ -19,7 +19,7 @@ NazPass has two offline clients. They exchange one encrypted vault file and shar
 
 ## v4 vault contract
 
-The encrypted file is the only source of vault data, settings, colors and Key 2 profiles. Unlocking an older vault leaves its file untouched. The next explicit save writes the v4 shape without a separate schema version or `saved_key2` field.
+The encrypted file is the only source of vault data, settings, colors and Key 2 profiles. Unlocking an older vault leaves its file untouched. The next manual or automatic save writes the v4 shape without a separate schema version or `saved_key2` field.
 
 ### Structure and compatibility
 
@@ -40,7 +40,21 @@ The encrypted file is the only source of vault data, settings, colors and Key 2 
 | `idle_lock_minutes` | `5` | Integer from 1 through 60 |
 | `clipboard_clear_seconds` | `20` | Integer from 5 through 300 |
 
-These settings are stored for future UI work. This milestone keeps existing theme, save and timer behavior.
+The desktop Gate always starts in Midnight Slate. Unlock applies the vault's palette and timer values. Lock and close restore the defaults and stop the idle timer. The Settings tab edits individual fields in place, preserving extensions. Changing clipboard expiry recalculates the time left from the original copy, including the progress bar. Expiry still checks clipboard ownership. Android stores the settings for a later UI pass.
+
+### Desktop color tokens
+
+`palettes.py` defines the four presets and resolves overrides. The shared token names are case sensitive. Each value is a `#RRGGBB` string with exactly six hexadecimal digits. The editor checks the JSON object and string types before Apply. Unknown tokens and malformed colors survive a save but have no visual effect. An unknown theme displays Midnight Slate until the user chooses a preset. Reset Custom Colors clears just the override object.
+
+| Tokens | Purpose |
+| --- | --- |
+| `background`, `surface`, `surface_alt` | Window and input wells, panels and lists, secondary controls and alternate rows |
+| `border` | Panel outlines and dividers |
+| `text`, `text_muted` | Main content and supporting text |
+| `accent`, `accent_text` | Primary actions, selection and focus, plus ink on filled actions and selections |
+| `danger`, `success`, `warning` | Destructive controls and message severity |
+
+`theme.py` applies the resolved palette to Qt, the window stylesheet and custom checkbox drawing. Hover, disabled and badge colors derive from the shared tokens. The vault stores only explicit overrides.
 
 ### Key 2 profiles
 
@@ -64,10 +78,19 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | Area | Desktop (`pc/ui/`) | Android (`com/nazpass/ui/`) |
 | --- | --- | --- |
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `VaultCommit` |
+| Settings and saving | `settings`, `vault_saves`, `vault_commit` | `VaultSession`, `VaultCommit` |
 | Navigation and notes | `accounts_tree`, `tree_move`, `account_detail`, `notepad` | `Workspace`, `WorkspaceState`, `VaultTree` |
 | Editing and generation | `account_editor`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
-| Shared presentation | `theme`, `widgets`, `banner`, `transitions` | `Ui`, `ThemePalette`, `Components`, `EditorTransitions` |
+| Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `ThemePalette`, `Components`, `EditorTransitions` |
+
+### Desktop save lifecycle
+
+`workspace.py` keeps Accounts, Notepad and Settings beside the status indicator, vault menu and Lock. Ctrl+S and the menu's Save Vault action work in either mode. Turning Auto-Save off reveals the toolbar save button and leaves the setting itself pending until a save. Turning it on saves outstanding edits. Account drafts require Save Entry. Changes to the remembered Key 2 update the profile independently.
+
+`vault_saves.py` tracks the current edit version, the version being written and the last successful version. Discrete changes request an immediate snapshot. Notepad text restarts a 1,600 ms timer that flushes on note or tab changes, lock and close. The worker encrypts a private copy while the UI stays editable. Later edits share a single follow-up snapshot using the previous commit's returned revision. The worker clears its snapshot and key buffer on every exit. A failed write leaves the status Unsaved, reports the error and pauses automatic writes until manual retry or re-enabling Auto-Save.
+
+`window.py` serializes writes, key rotation and generation. A requested lock or close waits for saves, keeps the workspace open on failure and asks before discarding remaining changes or drafts. Idle lock immediately clears the workspace and live keys. An outstanding automatic write can finish behind the disabled Gate with at most one final snapshot. If the first write fails, the queued copy is wiped and the Gate reports the error. Key rotation and cancellable manual operations retain the commit boundary in `vault_commit.py`.
 
 ## Parity checks
 

@@ -1,8 +1,7 @@
-from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QPropertyAnimation, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QPainter
-from PyQt6.QtWidgets import QGraphicsOpacityEffect, QStackedWidget, QTabWidget, QWidget
+from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QPropertyAnimation, Qt
+from PyQt6.QtWidgets import QGraphicsOpacityEffect, QStackedWidget, QTabWidget
 
-from .theme import TOKENS, apply_theme
+from .theme import TOKENS
 
 
 class PageFade(QPropertyAnimation):
@@ -68,54 +67,3 @@ class FadeTabs(QTabWidget):
     def __init__(self):
         super().__init__()
         self.currentChanged.connect(lambda: fade_current_page(self))
-
-
-class ThemeTransition(QWidget):
-
-    def __init__(self, window):
-        super().__init__(window)
-        self.applied_dark = True
-        self.veil = QColor(TOKENS["theme_veil_color"])
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.hide()
-        window.installEventFilter(self)
-
-        self.animation = QVariantAnimation(self)
-        self.animation.setDuration(TOKENS["theme_ms"])
-        self.animation.setStartValue(0.0)
-        self.animation.setEndValue(1.0)
-        self.animation.valueChanged.connect(self.update_theme)
-        self.animation.finished.connect(self.hide)
-
-    def set_dark(self, dark):
-        direction = QAbstractAnimation.Direction.Backward if dark else QAbstractAnimation.Direction.Forward
-        self.animation.setDirection(direction)
-        if self.parentWidget().isVisible():
-            self.setGeometry(self.parentWidget().rect())
-            self.raise_()
-            self.show()
-            self.animation.start()
-        else:
-            self.animation.stop()
-            self.animation.setCurrentTime(0 if dark else self.animation.duration())
-            self.hide()
-
-    def update_theme(self, position):
-        coverage = 4 * position * (1 - position)
-        self.veil.setAlphaF(coverage * coverage * (3 - 2 * coverage))
-        dark = position < TOKENS["theme_swap_position"]
-        if dark != self.applied_dark:
-            self.applied_dark = dark
-            apply_theme(self.parentWidget(), dark)
-        self.update()
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Resize and self.isVisible():
-            self.setGeometry(watched.rect())
-        return super().eventFilter(watched, event)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), self.veil)
-        painter.end()

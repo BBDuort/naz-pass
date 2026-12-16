@@ -2,15 +2,18 @@ from PyQt6.QtCore import QLineF, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import QApplication, QProxyStyle, QStyle
 
+from .palettes import control_colors, resolve_colors
+
 
 TOKENS = {
     "fade_ms": 200, "fade_start_opacity": 0.45,
-    "theme_ms": 300, "theme_veil_color": "#797886", "theme_swap_position": 0.5,
     "expiry_hold_ms": 600,
     "no_margins": (0, 0, 0, 0),
     "banner_margins": (10, 5, 10, 5), "form_margins": (6, 4, 6, 4), "form_spacing": 5,
     "workspace_margins": (12, 10, 12, 10), "workspace_spacing": 8,
-    "toolbar_margins": (10, 6, 8, 6),
+    "toolbar_spacing": 8, "status_width": 94, "status_radius": 10, "overflow_size": 30, "overflow_font_size": 18,
+    "settings_margins": (12, 10, 12, 10), "settings_spacing": 10, "settings_column_spacing": 16,
+    "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
     "text_size": 13, "heading_size": 23, "semibold_weight": 600,
     "card_radius": 11, "control_radius": 7, "badge_radius": 6, "small_radius": 5,
     "progress_radius": 3, "track_radius": 2,
@@ -37,40 +40,11 @@ CHECKBOX_MARK_WIDTH = 2.2
 CHECKBOX_PARTIAL_HALF_WIDTH = 3.5
 CHECKBOX_TICK_POINTS = ((-4, 0), (-1.2, 3), (4.3, -3))
 
-DARK = dict(
-    base="#201322", base_end="#171326", card="#302034", card_end="#252037",
-    inset="#1c1427", list_bg="#24192e", alternate="#2c2036",
-    button="#423047", button_end="#342944", control_hover="#513956",
-    border="#5c4563", edge="#96709d", text="#f2e8f4", muted="#ccb9d1",
-    disabled_bg="#2d2335", disabled_edge="#7f6987", disabled_text="#ac9ab5",
-    action="#a12750", action_end="#692c98", hover="#b63160", hover_end="#793ba5",
-    focus="#e0abff", selection="#693c74", mark="#a250a6", mark_hover="#b667b7",
-    check_ink="#fff3ff", disabled_mark="#655270", disabled_check_ink="#f2e8f4",
-    danger="#992344", danger_hover="#b02d50",
-    badge="#493053", badge_end="#3e2b4b", outline="#a877b6", ink="#f4dcff",
-    success="#a8dfb8", warning="#f1c889", error="#ffadbd",
-)
-
-LIGHT = dict(
-    base="#c6d1dc", base_end="#d2ccc0", card="#e1e1da", card_end="#dbe3e8",
-    inset="#c8d4dd", list_bg="#d2dde4", alternate="#dbe4e9",
-    button="#e0e9ef", button_end="#c5d8e3", control_hover="#a5bfd1",
-    border="#93a3ae", edge="#5e798f", text="#1d303f", muted="#43586a",
-    disabled_bg="#cdd6dc", disabled_edge="#6c8192", disabled_text="#596c7a",
-    action="#275879", action_end="#246484", hover="#2b6387", hover_end="#2a6c8e",
-    focus="#055d8c", selection="#356580", mark="#2a678b", mark_hover="#215675",
-    check_ink="#fcf6e8", disabled_mark="#8294a4", disabled_check_ink="#1d303f",
-    danger="#9b3450", danger_hover="#ab3858",
-    badge="#e7d7b8", badge_end="#decaab", outline="#986f3c", ink="#533a22",
-    success="#28624b", warning="#74511c", error="#91314a",
-)
-
-
 QSS = """
 QWidget {{ color: {text}; font-family: "Segoe UI"; font-size: {text_size}px; }}
-QWidget#vaultWindow, QDialog, QMessageBox {{ background: {base_fill}; }}
+QWidget#vaultWindow, QDialog, QMessageBox {{ background: {background}; }}
 QFrame[card="true"], QGroupBox, QTabWidget::pane {{
-    background: {card_fill}; border: {border_width}px solid {border}; border-radius: {card_radius}px;
+    background: {surface}; border: {border_width}px solid {border}; border-radius: {card_radius}px;
 }}
 QTabWidget::pane {{ padding: {pane_padding}px; }}
 QTabWidget[compact="true"]::pane {{ padding: {compact_pane_padding}px; }}
@@ -79,7 +53,7 @@ QGroupBox::title {{
     subcontrol-origin: margin; left: {group_title_left}px; padding: {group_title_padding};
     color: {text}; font-weight: {semibold_weight};
 }}
-QLabel[muted="true"] {{ color: {muted}; }}
+QLabel[muted="true"] {{ color: {text_muted}; }}
 QLabel[heading="true"] {{ font-size: {heading_size}px; font-weight: {semibold_weight}; }}
 QWidget[mono="true"] {{ font-family: "Consolas", "Cascadia Mono", monospace; }}
 
@@ -87,28 +61,28 @@ QPushButton, QToolButton, QLineEdit, QComboBox, QSpinBox {{
     border: {border_width}px solid {edge}; border-bottom-width: {accent_border_width}px;
     border-radius: {control_radius}px; padding: {control_padding};
 }}
-QPushButton, QToolButton {{ background: {button_fill}; }}
+QPushButton, QToolButton {{ background: {surface_alt}; }}
 QPushButton[primary="true"] {{
-    background: {action_fill}; border-color: {action_end}; color: {check_ink}; font-weight: {semibold_weight};
+    background: {accent}; border-color: {accent}; color: {accent_text}; font-weight: {semibold_weight};
 }}
-QPushButton[danger="true"] {{ background: {danger}; border-color: {danger}; color: {check_ink}; }}
-QPushButton:hover, QToolButton:hover {{ background: {control_hover}; border-color: {focus}; }}
-QPushButton:pressed, QToolButton:pressed {{ background: {inset}; }}
-QPushButton[primary="true"]:hover {{ background: {hover_fill}; }}
-QPushButton[primary="true"]:pressed {{ background: {selection}; }}
-QPushButton[danger="true"]:hover {{ background: {danger_hover}; }}
-QPushButton[danger="true"]:pressed {{ background: {danger}; }}
-QPushButton:focus, QToolButton:focus {{ border-color: {focus}; }}
-QPushButton[primary="true"]:focus, QPushButton[danger="true"]:focus {{ border-color: {focus}; }}
+QPushButton[danger="true"] {{ background: {surface_alt}; border-color: {danger}; color: {danger}; }}
+QPushButton:hover, QToolButton:hover {{ background: {control_hover}; border-color: {accent}; }}
+QPushButton:pressed, QToolButton:pressed {{ background: {background}; }}
+QPushButton[primary="true"]:hover {{ background: {accent_hover}; }}
+QPushButton[primary="true"]:pressed {{ background: {accent}; }}
+QPushButton[danger="true"]:hover {{ background: {surface}; }}
+QPushButton[danger="true"]:pressed {{ background: {background}; }}
+QPushButton:focus, QToolButton:focus {{ border-color: {accent}; }}
+QPushButton[primary="true"]:focus, QPushButton[danger="true"]:focus {{ border-color: {accent}; }}
 
 QLineEdit, QComboBox, QSpinBox {{
-    background: {inset}; border-top-width: {accent_border_width}px;
-    border-bottom-width: {border_width}px; placeholder-text-color: {muted};
+    background: {background}; border-top-width: {accent_border_width}px;
+    border-bottom-width: {border_width}px; placeholder-text-color: {text_muted};
 }}
 QPlainTextEdit {{
-    background: {inset}; border: {border_width}px solid {edge}; border-top-width: {accent_border_width}px;
-    border-radius: {control_radius}px; placeholder-text-color: {muted};
-    selection-background-color: {selection}; selection-color: {check_ink};
+    background: {background}; border: {border_width}px solid {edge}; border-top-width: {accent_border_width}px;
+    border-radius: {control_radius}px; placeholder-text-color: {text_muted};
+    selection-background-color: {accent}; selection-color: {accent_text};
 }}
 StyledComboBox {{ padding-right: {combo_padding_right}px; }}
 StyledSpinBox {{
@@ -116,62 +90,73 @@ StyledSpinBox {{
     padding-bottom: {spin_padding_vertical}px;
 }}
 StyledComboBox::drop-down, StyledSpinBox::up-button, StyledSpinBox::down-button {{
-    subcontrol-origin: padding; width: {subcontrol_width}px; background: {button}; border: 0;
+    subcontrol-origin: padding; width: {subcontrol_width}px; background: {surface_alt}; border: 0;
     border-left: {border_width}px solid {edge}; border-top-right-radius: {small_radius}px;
 }}
 StyledComboBox::drop-down, StyledSpinBox::down-button {{ border-bottom-right-radius: {small_radius}px; }}
 StyledSpinBox::down-button {{ border-top-right-radius: 0; border-top: {border_width}px solid {edge}; }}
 StyledComboBox::drop-down:hover, StyledSpinBox::up-button:hover, StyledSpinBox::down-button:hover {{ background: {control_hover}; }}
 StyledComboBox::drop-down:disabled, StyledSpinBox::up-button:disabled, StyledSpinBox::down-button:disabled {{
-    background: {disabled_bg}; border-color: {disabled_edge};
+    background: {surface_alt}; border-color: {border};
 }}
 QComboBox QLineEdit, QSpinBox QLineEdit {{ border: none; padding: 0; background: transparent; }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover,
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {focus}; }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ background: {list_bg}; }}
-QComboBox[badge="true"] {{ color: {ink}; background: {badge_fill}; border-color: {outline}; }}
-QComboBox[badge="true"]:hover, QComboBox[badge="true"]:focus {{ border-color: {focus}; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ background: {surface}; }}
+QComboBox[badge="true"] {{ color: {text}; background: {badge}; border-color: {accent}; }}
+QComboBox[badge="true"]:hover, QComboBox[badge="true"]:focus {{ border-color: {accent}; }}
 QLabel[badge="true"] {{
-    color: {ink}; background: {badge_fill}; border: {border_width}px solid {outline};
+    color: {text}; background: {badge}; border: {border_width}px solid {accent};
     border-radius: {badge_radius}px; padding: {label_pill_padding};
 }}
+QLabel#saveStatus {{
+    background: {surface_alt}; color: {accent}; border: {border_width}px solid {border}; border-radius: {status_radius}px;
+    padding: {label_pill_padding}; font-weight: {semibold_weight};
+}}
+QLabel#saveStatus[state="saved"] {{ color: {success}; }}
+QLabel#saveStatus[state="pending"] {{ color: {warning}; }}
 QCheckBox {{ spacing: {checkbox_spacing}px; }}
-QCheckBox:hover, QCheckBox:focus {{ color: {focus}; }}
+QCheckBox:hover, QCheckBox:focus {{ color: {accent}; }}
 QWidget:disabled {{ color: {disabled_text}; }}
 QPushButton:disabled, QToolButton:disabled, QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
-    background: {disabled_bg}; border-color: {disabled_edge}; color: {disabled_text};
+    background: {surface_alt}; border-color: {border}; color: {disabled_text};
 }}
 
 QTreeWidget, QTableWidget, QAbstractItemView, QMenu {{
-    background: {list_bg}; border: {border_width}px solid {edge}; border-radius: {control_radius}px;
-    alternate-background-color: {alternate}; selection-background-color: {selection}; selection-color: {check_ink};
+    background: {surface}; border: {border_width}px solid {edge}; border-radius: {control_radius}px;
+    alternate-background-color: {surface_alt}; selection-background-color: {accent}; selection-color: {accent_text};
 }}
-QAbstractItemView:focus {{ border-color: {focus}; }}
+QAbstractItemView:focus {{ border-color: {accent}; }}
 QTreeWidget::item, QListView::item {{ min-height: {item_min_height}px; }}
 QAbstractItemView::item:hover:!selected {{ background: {control_hover}; }}
 QTableWidget {{ gridline-color: {border}; }}
-QHeaderView::section {{ background: {button_fill}; padding: {header_padding}; border: {border_width}px solid {border}; }}
-QMenu::item:selected {{ background: {selection}; color: {check_ink}; }}
+QHeaderView::section {{ background: {surface_alt}; padding: {header_padding}; border: {border_width}px solid {border}; }}
+QMenu::item {{ padding: {menu_padding}; }}
+QToolButton#overflow {{ font-size: {overflow_font_size}px; padding: 0; }}
+QToolButton#overflow::menu-indicator {{ image: none; }}
+QLabel[section="true"] {{ font-size: {settings_title_size}px; font-weight: {semibold_weight}; }}
+QScrollArea, QWidget#settingsBody {{ background: transparent; border: none; }}
+QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
 
 QTabBar::tab {{
-    background: {inset}; color: {muted}; border: {border_width}px solid {border};
+    background: {background}; color: {text_muted}; border: {border_width}px solid {border};
     border-bottom-width: {accent_border_width}px; border-radius: {control_radius}px;
     margin: {tab_margin}; padding: {tab_padding};
 }}
-QTabBar::tab:hover, QTabBar::tab:focus {{ background: {control_hover}; color: {text}; border-color: {focus}; }}
-QTabBar::tab:selected {{ background: {badge_fill}; color: {ink}; border-color: {outline}; }}
-QTabBar::tab:selected:hover, QTabBar::tab:selected:focus {{ border-color: {focus}; }}
+QTabBar::tab:hover, QTabBar::tab:focus {{ background: {control_hover}; color: {text}; border-color: {accent}; }}
+QTabBar::tab:selected {{ background: {badge}; color: {text}; border-color: {accent}; }}
+QTabBar::tab:selected:hover, QTabBar::tab:selected:focus {{ border-color: {accent}; }}
 QTabWidget[compact="true"] QTabBar::tab {{ padding: {compact_tab_padding}; }}
 
 QSplitter::handle {{ background: {border}; margin: {splitter_handle_margin}; border-radius: {track_radius}px; }}
-QSplitter::handle:hover {{ background: {focus}; }}
+QSplitter::handle:hover {{ background: {accent}; }}
 QSplitter::handle:horizontal {{ width: {splitter_handle_width}px; }}
-QProgressBar {{ background: {inset}; border: {border_width}px solid {edge}; border-radius: {progress_radius}px; }}
-QProgressBar::chunk {{ background: {action_fill}; border-radius: {track_radius}px; }}
+QProgressBar {{ background: {background}; border: {border_width}px solid {edge}; border-radius: {progress_radius}px; }}
+QProgressBar::chunk {{ background: {accent}; border-radius: {track_radius}px; }}
 QLabel[severity] {{ padding: {label_pill_padding}; border-radius: {small_radius}px; font-weight: {semibold_weight}; }}
-QLabel[severity="info"] {{ color: {ink}; background: {badge_fill}; border: {border_width}px solid {outline}; }}
+QLabel[severity="info"] {{ color: {text}; background: {badge}; border: {border_width}px solid {accent}; }}
 QLabel[severity="warning"] {{ color: {warning}; border: {border_width}px solid {warning}; }}
-QLabel[severity="error"] {{ color: {error}; border: {border_width}px solid {error}; }}
+QLabel[severity="error"] {{ color: {danger}; border: {border_width}px solid {danger}; }}
 QLabel[severity="success"] {{ color: {success}; border: {border_width}px solid {success}; }}
 """
 
@@ -180,7 +165,7 @@ class VaultStyle(QProxyStyle):
 
     def __init__(self):
         super().__init__("Fusion")
-        self.colors = DARK
+        self.colors = control_colors(resolve_colors())
 
     def pixelMetric(self, metric, option=None, widget=None):
         if metric in (QStyle.PixelMetric.PM_IndicatorWidth, QStyle.PixelMetric.PM_IndicatorHeight):
@@ -200,22 +185,22 @@ class VaultStyle(QProxyStyle):
         colors = self.colors
 
         if enabled:
-            edge = colors["focus"] if active or focused else colors["edge"]
-            fill = colors["inset"]
+            edge = colors["accent"] if active or focused else colors["edge"]
+            fill = colors["background"]
             if marked:
-                fill = colors["mark_hover" if active else "mark"]
-            ink = colors["check_ink"]
+                fill = colors["accent_hover" if active else "accent"]
+            ink = colors["accent_text"]
         else:
-            edge = colors["disabled_edge"]
-            fill = colors["disabled_mark" if marked else "disabled_bg"]
-            ink = colors["disabled_check_ink"]
+            edge = colors["border"]
+            fill = colors["disabled_mark" if marked else "surface_alt"]
+            ink = colors["text"]
 
         inset = CHECKBOX_INSET
         box = QRectF(option.rect).adjusted(inset, inset, -inset, -inset)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if focused:
-            painter.setPen(QPen(QColor(colors["focus"]), CHECKBOX_FOCUS_WIDTH))
+            painter.setPen(QPen(QColor(colors["accent"]), CHECKBOX_FOCUS_WIDTH))
             outset = CHECKBOX_FOCUS_OUTSET
             painter.drawRoundedRect(box.adjusted(-outset, -outset, outset, outset),
                                     CHECKBOX_FOCUS_RADIUS, CHECKBOX_FOCUS_RADIUS)
@@ -236,8 +221,8 @@ class VaultStyle(QProxyStyle):
         painter.restore()
 
 
-def apply_theme(window, dark):
-    colors = DARK if dark else LIGHT
+def apply_theme(window, settings):
+    colors = control_colors(resolve_colors(settings["theme"], settings["custom_colors"]))
     app = QApplication.instance()
     style = app.findChild(VaultStyle)
     if style is None:
@@ -246,9 +231,9 @@ def apply_theme(window, dark):
     style.colors = colors
     palette = QPalette()
     roles = {
-        "Window": "base", "Base": "inset", "AlternateBase": "alternate", "Button": "button",
-        "WindowText": "text", "Text": "text", "ButtonText": "text", "PlaceholderText": "muted",
-        "Highlight": "selection", "HighlightedText": "check_ink", "ToolTipBase": "card", "Link": "focus",
+        "Window": "background", "Base": "background", "AlternateBase": "surface_alt", "Button": "surface_alt",
+        "WindowText": "text", "Text": "text", "ButtonText": "text", "PlaceholderText": "text_muted",
+        "Highlight": "accent", "HighlightedText": "accent_text", "ToolTipBase": "surface", "Link": "accent",
         "ToolTipText": "text", "Mid": "border", "Dark": "edge", "Light": "control_hover",
     }
     for role, key in roles.items():
@@ -256,8 +241,4 @@ def apply_theme(window, dark):
     for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors["disabled_text"]))
     app.setPalette(palette)
-    fills = {
-        f"{key}_fill": f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {colors[key]}, stop:1 {colors[key + '_end']})"
-        for key in ("base", "card", "button", "action", "hover", "badge")
-    }
-    window.setStyleSheet(QSS.format(**TOKENS, **colors, **fills))
+    window.setStyleSheet(QSS.format(**TOKENS, **colors))

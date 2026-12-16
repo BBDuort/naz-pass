@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QWidget,
 )
 
+from . import engine
 from .reveal import RevealAnimation
 from .reveal_widgets import LabelReveal, LineReveal, paint_note_reveal
 from .theme import TOKENS
@@ -19,10 +20,10 @@ APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 FILE_FILTER = "All Files (*)"
 PRIVATE_DIALOG = QFileDialog.Option.DontUseNativeDialog
 MAX_TEXT_LENGTH = 2_147_483_647
-CLIPBOARD_TIMEOUT_MS = 20_000
 MILLISECONDS_PER_SECOND = 1000
 MILLISECONDS_PER_MINUTE = 60 * MILLISECONDS_PER_SECOND
-IDLE_LOCK_MS = 5 * MILLISECONDS_PER_MINUTE
+CLIPBOARD_TIMEOUT_MS = engine.vault_fields.DEFAULT_CLIPBOARD_CLEAR_SECONDS * MILLISECONDS_PER_SECOND
+IDLE_LOCK_MS = engine.vault_fields.DEFAULT_IDLE_LOCK_MINUTES * MILLISECONDS_PER_MINUTE
 CLIPBOARD_TICK_MS = 100
 CLIPBOARD_RETRY_MS = 200
 FIELD_HEADERS = ("Field Name", "Value")

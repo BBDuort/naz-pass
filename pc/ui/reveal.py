@@ -172,8 +172,8 @@ class RevealAnimation(QVariantAnimation):
         elif kind == QEvent.Type.Show and self.pending:
             self.pending = False
             self.start()
-        elif self.editable and not self.widget.isReadOnly() and kind in (
+        elif self.editable and kind in (
             QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress, QEvent.Type.InputMethod,
-        ):
+        ) and not self.widget.isReadOnly():
             self.cancel()
         return super().eventFilter(watched, event)

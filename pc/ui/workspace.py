@@ -1,10 +1,9 @@
 import hmac
-from copy import deepcopy
 
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QSplitter, QVBoxLayout, QWidget,
+    QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QMenu, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import engine
@@ -14,23 +13,15 @@ from .accounts_tree import AccountsTree
 from .banner import NotificationBanner
 from .notepad import Notepad
 from .recipe_presentation import describe_recipe
-from .system import check_vault_path
+from .settings import SettingsView
 from .theme import TOKENS
 from .transitions import FadeStack, FadeTabs
-from .vault_commit import VaultCommit
 from .tree_move import item_ancestors
+from .vault_saves import VaultSaves, clear_containers
 from .widgets import SecretField, add_button, confirm, size_explorer_splitter
 
 
 ACCOUNT_SPLITTER_SIZES = (255, 565)
-
-
-def clear_containers(value):
-    if isinstance(value, (dict, list)):
-        children = value.values() if isinstance(value, dict) else value
-        for child in children:
-            clear_containers(child)
-        value.clear()
 
 
 def matches_key(text, master):
@@ -51,32 +42,25 @@ class Workspace(QWidget):
         self.selected = None
         self.editing_account = None
         self.draft_parent_id = None
-        self.dirty = False
+        self.saves = VaultSaves(self)
         self.banner = NotificationBanner(window.clear_clipboard)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["workspace_margins"])
         layout.setSpacing(TOKENS["workspace_spacing"])
-        toolbar = QFrame()
-        toolbar.setProperty("card", True)
-        bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(*TOKENS["toolbar_margins"])
-        self.indicator = QLabel()
-        self.indicator.setProperty("badge", True)
-        bar.addWidget(self.indicator)
-        bar.addStretch(1)
-        add_button(bar, "Save Vault", self.save).setProperty("primary", True)
-        add_button(bar, "Change Key 1", self.change_master_key)
-        self.theme_button = self.window.add_theme_toggle(bar)
-        add_button(bar, "Lock", self.window.lock)
-        layout.addWidget(toolbar)
-
         self.tabs = FadeTabs()
         self.accounts = self.build_accounts()
         self.tabs.addTab(self.accounts, "Accounts")
         self.notes = Notepad(vault["notes"], window.copy_password)
         self.notes.changed.connect(self.mark_dirty)
-        self.tabs.addTab(self.notes, "Encrypted Notepad")
+        self.notes.edited.connect(self.note_edited)
+        self.notes.switching.connect(self.saves.flush_notes)
+        self.tabs.addTab(self.notes, "Notepad")
+        self.settings = SettingsView(vault["settings"], window.copy_password, self.change_master_key)
+        self.settings.changed.connect(self.setting_changed)
+        self.tabs.addTab(self.settings, "Settings")
+        self.tabs.currentChanged.connect(self.saves.flush_notes)
+        self.tabs.setCornerWidget(self.build_toolbar())
         layout.addWidget(self.tabs, 1)
         layout.addWidget(self.banner)
         self.notes.warning.connect(lambda message: self.banner.notify(message, "warning"))
@@ -85,6 +69,39 @@ class Workspace(QWidget):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(action)
         self.load_form(None)
+
+    def build_toolbar(self):
+        toolbar = QWidget()
+        bar = QHBoxLayout(toolbar)
+        bar.setContentsMargins(*TOKENS["no_margins"])
+        bar.setSpacing(TOKENS["toolbar_spacing"])
+        self.indicator = QLabel()
+        self.indicator.setMinimumWidth(TOKENS["status_width"])
+        self.indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.indicator.setObjectName("saveStatus")
+        bar.addWidget(self.indicator, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.save_button = add_button(bar, "Save Vault", self.save)
+        self.save_button.setProperty("primary", True)
+        self.overflow = QToolButton()
+        self.overflow.setObjectName("overflow")
+        self.overflow.setText("⋯")
+        self.overflow.setAccessibleName("Vault actions")
+        self.overflow.setToolTip("Vault actions")
+        self.overflow.setFixedSize(TOKENS["overflow_size"], TOKENS["overflow_size"])
+        self.overflow.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.overflow)
+        menu.addAction("Save Vault", self.save)
+        self.rotate_action = menu.addAction("Change Master Key", self.change_master_key)
+        self.overflow.setMenu(menu)
+        bar.addWidget(self.overflow)
+        add_button(bar, "Lock", self.window.lock)
+        return toolbar
+
+    def setting_changed(self, key):
+        self.window.apply_settings(self.vault["settings"], key)
+        if key == "auto_save" and self.saves.automatic:
+            self.saves.error = None
+        self.mark_dirty()
 
     def build_accounts(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -110,7 +127,7 @@ class Workspace(QWidget):
             lambda message, task, done: self.window.run(self, message, task, done),
             self.vault,
         )
-        self.editor.changed.connect(self.update_indicator)
+        self.editor.changed.connect(self.editor_changed)
         self.editor.vault_changed.connect(self.mark_dirty)
         self.editor.message.connect(self.banner.notify)
         self.editor.back_requested.connect(self.back_to_details)
@@ -120,18 +137,42 @@ class Workspace(QWidget):
         size_explorer_splitter(splitter, ACCOUNT_SPLITTER_SIZES)
         return splitter
 
+    @property
+    def dirty(self):
+        return self.saves.dirty
+
     def update_indicator(self):
-        if self.dirty or self.editor.remembered_key() != engine.saved_key2(self.vault):
-            self.indicator.setText("Unsaved")
+        saving = self.saves.writing is not None
+        self.save_button.setVisible(not self.saves.automatic)
+        self.rotate_action.setEnabled(not saving)
+        self.settings.change_key.setEnabled(not saving)
+        if saving or self.saves.pending:
+            status, state = "Saving…", "saving"
+        elif self.dirty or self.saves.error:
+            status, state = "Unsaved", "pending"
         elif self.editor.draft():
-            self.indicator.setText("Entry draft")
+            status, state = "Entry draft", "pending"
         else:
-            self.indicator.setText("Saved")
+            status, state = "Saved", "saved"
+        if self.indicator.text() != status:
+            self.indicator.setText(status)
+            self.indicator.setProperty("state", state)
+            self.indicator.style().unpolish(self.indicator)
+            self.indicator.style().polish(self.indicator)
+
+    def editor_changed(self):
+        key = self.editor.remembered_key()
+        if key != engine.saved_key2(self.vault):
+            engine.set_saved_key2(self.vault, key)
+            self.mark_dirty()
+        else:
+            self.update_indicator()
+
+    def note_edited(self):
+        self.saves.changed(typing=True)
 
     def mark_dirty(self):
-        self.dirty = True
-        self.banner.clear()
-        self.update_indicator()
+        self.saves.changed()
 
     def new_entry(self):
         self.tabs.setCurrentWidget(self.accounts)
@@ -218,7 +259,8 @@ class Workspace(QWidget):
             self.explorer.search.clear()
         self.explorer.rebuild(account["id"])
         self.load_form(account)
-        self.banner.notify("Entry updated. Use Save Vault to write it to disk.", "success")
+        if not self.saves.automatic:
+            self.banner.notify("Entry updated. Use Save Vault to write it to disk.", "success")
 
     def delete_entry(self):
         if self.selected is not None:
@@ -226,7 +268,7 @@ class Workspace(QWidget):
 
     def change_master_key(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Change Key 1")
+        dialog.setWindowTitle("Change Master Key")
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
         current = SecretField(copy=self.window.copy_password)
@@ -270,58 +312,17 @@ class Workspace(QWidget):
         self.write_vault()
 
     def write_vault(self, new_key=None):
-        if self.window.thread is not None:
-            if new_key is not None:
-                new_key[:] = bytes(len(new_key))
-            return
-        if new_key is not None and hmac.compare_digest(new_key, self.window.appkey):
-            new_key[:] = bytes(len(new_key))
-            self.banner.notify("The new Key 1 must differ from the current Key 1.", "warning")
-            return
-        path = self.path
-        try:
-            check_vault_path(path)
-        except engine.VaultError as exc:
-            if new_key is not None:
-                new_key[:] = bytes(len(new_key))
-            self.banner.notify(str(exc), "error")
-            return
-
-        snapshot = deepcopy(self.vault)
-        engine.set_saved_key2(snapshot, self.editor.remembered_key())
-        revision = self.revision
-        worker_key = bytearray(self.window.appkey if new_key is None else new_key)
-        commit = VaultCommit(rotating=new_key is not None)
-
-        def write():
-            try:
-                return engine.save_vault(path, worker_key, snapshot, expected_revision=revision,
-                                         check_active=commit.check_active, before_commit=commit.begin)
-            finally:
-                worker_key[:] = bytes(len(worker_key))
-                clear_containers(snapshot)
-
-        rotating = new_key is not None
-
-        def saved(committed_revision):
-            self.revision = committed_revision
-            engine.set_saved_key2(self.vault, self.editor.remembered_key())
-            self.dirty = False
-            self.update_indicator()
-            message = "Master key changed and vault saved." if rotating else "Vault saved."
-            if self.editor.draft():
-                message += " Your entry draft is still open."
-            self.banner.notify(message, "success")
-
-        self.window.run(self, "Saving encrypted vault…", write, saved, new_key=new_key, commit=commit)
+        self.saves.request(new_key)
 
     def can_leave(self):
-        pending = self.dirty or self.editor.draft() or self.editor.remembered_key() != engine.saved_key2(self.vault)
+        pending = self.dirty or self.editor.draft()
         return not pending or confirm(
             self, "Discard unsaved changes?", "Discard unsaved vault changes and entry edits?",
         )
 
     def dispose(self):
+        self.saves.debounce.stop()
+        self.settings.colors.clear()
         self.detail.clear()
         self.editor.dispose()
         self.explorer.dispose()

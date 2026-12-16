@@ -15,6 +15,8 @@ NOTEPAD_SPLITTER_SIZES = (300, 520)
 
 class Notepad(QSplitter):
     changed = pyqtSignal()
+    edited = pyqtSignal()
+    switching = pyqtSignal()
     warning = pyqtSignal(str)
 
     def __init__(self, root, copy):
@@ -75,6 +77,7 @@ class Notepad(QSplitter):
         self.changed.emit()
 
     def select_item(self, item, _previous):
+        self.switching.emit()
         can_modify = item is not None and item.parent() is not None
         self.rename_button.setEnabled(can_modify)
         self.delete_button.setEnabled(can_modify)
@@ -93,7 +96,7 @@ class Notepad(QSplitter):
             content = self.editor.vault_text()
             if content != node["content"]:
                 node["content"] = content
-                self.changed.emit()
+                self.edited.emit()
 
     def prompt_name(self, title, name=""):
         if name:

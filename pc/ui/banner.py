@@ -35,10 +35,8 @@ class NotificationBanner(QFrame):
         self.seconds.setProperty("mono", True)
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Time until clipboard clears")
-        self.progress.setRange(0, CLIPBOARD_TIMEOUT_MS)
         self.animation = QPropertyAnimation(self.progress, b"value", self)
-        self.animation.setDuration(CLIPBOARD_TIMEOUT_MS)
-        self.animation.setStartValue(CLIPBOARD_TIMEOUT_MS)
+        self.set_timeout(CLIPBOARD_TIMEOUT_MS)
         self.animation.setEndValue(0)
         self.progress.setTextVisible(False)
         self.progress.setFixedSize(*CLIPBOARD_PROGRESS_SIZE)
@@ -66,6 +64,12 @@ class NotificationBanner(QFrame):
     def clear(self):
         self.notify("")
 
+    def set_timeout(self, milliseconds):
+        self.animation.stop()
+        self.progress.setRange(0, milliseconds)
+        self.animation.setDuration(milliseconds)
+        self.animation.setStartValue(milliseconds)
+
     def countdown(self, milliseconds):
         if self.clip is None:
             return
@@ -79,7 +83,7 @@ class NotificationBanner(QFrame):
             self.seconds.setAccessibleName(f"Clipboard clears in {seconds}s")
             if milliseconds and self.animation.state() != QAbstractAnimation.State.Running:
                 self.animation.start()
-            self.animation.setCurrentTime(CLIPBOARD_TIMEOUT_MS - milliseconds)
+            self.animation.setCurrentTime(self.animation.duration() - milliseconds)
             self.clear_button.setVisible(milliseconds > 0)
             if milliseconds == 0:
                 self.animation.stop()
