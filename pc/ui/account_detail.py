@@ -2,16 +2,18 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
+from .theme import TOKENS
 from .transitions import remaining_page_fade
-from .widgets import FIELD_HEADERS, AccountNoteEdit, SecretField, add_button
+from .widgets import FIELD_HEADERS, AccountNoteEdit, CollapsibleSection, SecretField, add_button
 
 
 RECIPE_PILL_COLUMNS = 3
 RECIPE_PILL_COUNT = 6
+RECIPE_TITLE = "Recipe & Details"
 
 
 class CompactLabel(QLabel):
@@ -46,6 +48,9 @@ class ReadOnlyFields(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
+    def sizeHint(self):
+        return self.minimumSizeHint()
+
     def keyPressEvent(self, event):
         if event.matches(QKeySequence.StandardKey.Copy):
             item = self.currentItem()
@@ -60,7 +65,14 @@ class AccountDetailCard(QFrame):
         super().__init__()
         self.copy = copy
         self.setProperty("card", True)
-        layout = QVBoxLayout(self)
+        card = QVBoxLayout(self)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        card.addWidget(self.scroll, 1)
+        body = QWidget()
+        body.setObjectName("entryBody")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(*TOKENS["no_margins"])
         self.path = CompactLabel()
         self.path.setProperty("muted", True)
         self.title = CompactLabel(reveal=True)
@@ -85,6 +97,7 @@ class AccountDetailCard(QFrame):
         form.addWidget(button, 1, 2)
         form.setColumnStretch(1, 1)
         layout.addLayout(form)
+        self.recipe = CollapsibleSection(RECIPE_TITLE)
         recipe = QGridLayout()
         self.pills = []
         for i in range(RECIPE_PILL_COUNT):
@@ -96,12 +109,12 @@ class AccountDetailCard(QFrame):
             row, column = divmod(i, RECIPE_PILL_COLUMNS)
             recipe.addWidget(pill, row, column)
             recipe.setColumnStretch(column, 1)
-        layout.addLayout(recipe)
+        self.recipe.content.addLayout(recipe)
         self.entropy_summary = QLabel()
         self.entropy_summary.setProperty("muted", True)
         self.entropy_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.entropy_summary.setWordWrap(True)
-        layout.addWidget(self.entropy_summary)
+        self.recipe.content.addWidget(self.entropy_summary)
         self.note = AccountNoteEdit(copy, readonly=True)
         self.note.hide()
         layout.addWidget(self.note)
@@ -116,11 +129,20 @@ class AccountDetailCard(QFrame):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.fields, 1)
+        layout.addWidget(self.recipe)
+        self.spacer = QWidget()
+        layout.addWidget(self.spacer, 1)
+        self.scroll.setWidget(body)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self.show_recipe)
         actions = QHBoxLayout()
         add_button(actions, "Edit / Rotate", edit).setProperty("primary", True)
         actions.addStretch(1)
         add_button(actions, "Delete", delete).setProperty("danger", True)
-        layout.addLayout(actions)
+        card.addLayout(actions)
+
+    def show_recipe(self, minimum, maximum):
+        if self.recipe.toggle.isChecked():
+            self.scroll.verticalScrollBar().setValue(maximum)
 
     def show_account(self, account, path, recipe):
         self.title.display(account["label"] or "(untitled)")
@@ -131,10 +153,12 @@ class AccountDetailCard(QFrame):
         self.copy_login.setEnabled(bool(account["identifier"]))
         self.password.reset()
         self.password.entry.setText(account["password"])
+        self.recipe.set_expanded(False)
         labels = (f"v{account['version']}", recipe.mode, recipe.preset_name,
                   recipe.length, recipe.pools, recipe.detail_entropy)
         for pill, label in zip(self.pills, labels):
             pill.display(label)
+            pill.setVisible(bool(label))
         self.pills[-1].setToolTip(recipe.summary)
         self.entropy_summary.setText(recipe.summary)
         self.entropy_summary.setVisible(bool(recipe.summary))
@@ -142,6 +166,8 @@ class AccountDetailCard(QFrame):
         self.note.setVisible(bool(account["note"]))
         self.fields.setRowCount(0)
         self.fields.setVisible(bool(account["custom_fields"]))
+        self.spacer.setVisible(not account["custom_fields"])
+        self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().minimum())
         for i, field in enumerate(account["custom_fields"]):
             self.fields.insertRow(i)
             self.fields.setItem(i, 0, QTableWidgetItem(field["key"]))
@@ -160,6 +186,7 @@ class AccountDetailCard(QFrame):
             self.field_reveal.play(delay=delay)
 
     def clear(self):
+        self.recipe.set_expanded(False)
         self.password.reset()
         self.field_reveal.cancel()
         self.fields.setRowCount(0)

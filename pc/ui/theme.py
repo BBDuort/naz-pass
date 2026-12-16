@@ -11,6 +11,7 @@ TOKENS = {
     "no_margins": (0, 0, 0, 0),
     "banner_margins": (10, 5, 10, 5), "form_margins": (6, 4, 6, 4), "form_spacing": 5,
     "workspace_margins": (12, 10, 12, 10), "workspace_spacing": 8,
+    "disclosure_arrow_width": 30, "fields_min_height": 102,
     "toolbar_spacing": 8, "status_width": 94, "status_radius": 10, "overflow_size": 30, "overflow_font_size": 18,
     "settings_margins": (12, 10, 12, 10), "settings_spacing": 10, "settings_column_spacing": 16,
     "settings_editor_height": 120, "settings_title_size": 15, "menu_padding": "6px 14px",
@@ -62,6 +63,8 @@ QPushButton, QToolButton, QLineEdit, QComboBox, QSpinBox {{
     border-radius: {control_radius}px; padding: {control_padding};
 }}
 QPushButton, QToolButton {{ background: {surface_alt}; }}
+DisclosureButton {{ text-align: left; padding-right: {disclosure_arrow_width}px; font-weight: {semibold_weight}; }}
+DisclosureButton:checked {{ background: {badge}; border-color: {accent}; }}
 QPushButton[primary="true"] {{
     background: {accent}; border-color: {accent}; color: {accent_text}; font-weight: {semibold_weight};
 }}
@@ -135,7 +138,7 @@ QMenu::item {{ padding: {menu_padding}; }}
 QToolButton#overflow {{ font-size: {overflow_font_size}px; padding: 0; }}
 QToolButton#overflow::menu-indicator {{ image: none; }}
 QLabel[section="true"] {{ font-size: {settings_title_size}px; font-weight: {semibold_weight}; }}
-QScrollArea, QWidget#settingsBody {{ background: transparent; border: none; }}
+QScrollArea, QWidget#settingsBody, QWidget#entryBody {{ background: transparent; border: none; }}
 QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
 
 QTabBar::tab {{

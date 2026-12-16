@@ -253,6 +253,8 @@ class Workspace(QWidget):
                 return
             account = {"id": engine.new_id(), "type": "account"}
             parent["children"].append(account)
+        if values["mode"] == engine.MANUAL:
+            account.pop(engine.DERIVATION_FIELD, None)
         account.update(values)
         self.mark_dirty()
         with QSignalBlocker(self.explorer.search):

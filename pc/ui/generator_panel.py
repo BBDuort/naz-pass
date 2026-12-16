@@ -1,17 +1,24 @@
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QGridLayout,
     QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import engine
-from .recipe_presentation import BUILTINS, describe_recipe, preset_options
+from .recipe_presentation import BUILTINS, MODE_NAMES, describe_recipe, preset_options
 from .theme import TOKENS
-from .transitions import FadeStack, FadeTabs
-from .widgets import StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
+from .transitions import FadeStack
+from .widgets import CollapsibleSection, StyledComboBox, StyledSpinBox, add_button, confirm, make_line_edit
 
 
 PRESET_MIN_CONTENTS_LENGTH = 9
+POOL_PAIRS_PER_ROW = 2
+POOL_PAIR_COLUMNS = 2
+ADVANCED_TITLE = "Advanced Rules"
+MODE_TITLE = "Mode"
+PRESET_TITLE = "Quick Preset"
+SAVE_PRESET = "Save Preset"
+DELETE_PRESET = "Delete Preset"
 
 
 class GeneratorPanel(QWidget):
@@ -27,57 +34,81 @@ class GeneratorPanel(QWidget):
         self.loading = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
+        layout.setSpacing(TOKENS["form_spacing"])
         row = QHBoxLayout()
+        row.addWidget(QLabel(MODE_TITLE))
         self.mode = StyledComboBox()
-        self.mode.setAccessibleName("Generator mode")
-        self.mode.setPlaceholderText("Manual")
+        self.mode.setAccessibleName(MODE_TITLE)
+        self.mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for mode, name in MODE_NAMES.items():
+            self.mode.addItem(name, mode)
         row.addWidget(self.mode)
+        self.preset_label = QLabel(PRESET_TITLE)
+        row.addWidget(self.preset_label)
         self.preset = StyledComboBox()
         self.preset.setProperty("badge", True)
-        self.preset.setAccessibleName("Generation preset")
+        self.preset.setAccessibleName(PRESET_TITLE)
         self.preset.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.preset.setMinimumContentsLength(PRESET_MIN_CONTENTS_LENGTH)
         row.addWidget(self.preset, 1)
-        add_button(row, "Save Preset", self.save_preset)
-        self.remove = add_button(row, "Delete Preset", self.delete_preset)
         layout.addLayout(row)
+        self.entropy = QLabel()
+        self.entropy.setProperty("mono", True)
+        self.entropy.setTextFormat(Qt.TextFormat.PlainText)
+        self.entropy.setWordWrap(True)
+        self.entropy.setToolTip("Theoretical pool-size estimate. Password minima, starting-letter rules "
+                                "and byte-mapping bias can reduce the effective entropy.")
+        layout.addWidget(self.entropy)
+        self.advanced = CollapsibleSection(ADVANCED_TITLE)
+        self.advanced.setParent(self)
+        self.advanced.content.setContentsMargins(*TOKENS["no_margins"])
         self.stack = FadeStack()
-        layout.addWidget(self.stack)
-        for mode, name in (("password", "Password"), ("pattern", "Pattern"),
-                           ("passphrase", "Passphrase"), ("pin", "PIN")):
-            self.mode.addItem(name, mode)
+        self.advanced.content.addWidget(self.stack)
+        self.build_pages()
+        actions = QHBoxLayout()
+        add_button(actions, SAVE_PRESET, self.save_preset)
+        self.remove = add_button(actions, DELETE_PRESET, self.delete_preset)
+        actions.addStretch()
+        self.advanced.content.addLayout(actions)
+        self.mode.currentIndexChanged.connect(self.show_mode)
+        self.show_mode(self.mode.currentIndex())
+        self.mode.currentIndexChanged.connect(self.refresh)
+        self.preset.activated.connect(self.apply_preset)
+        self.fill_presets()
+        self.load("password", {})
+
+    def build_pages(self):
+        for mode in MODE_NAMES:
+            if mode == engine.MANUAL:
+                continue
             self.controls[mode] = {}
             page = QWidget()
             fields = QFormLayout(page)
             fields.setContentsMargins(*TOKENS["no_margins"])
+            fields.setSpacing(TOKENS["form_spacing"])
             if mode == "password":
-                rules = FadeTabs()
-                rules.setProperty("compact", True)
-                fields.addRow(rules)
-                pool_page = QWidget()
-                grid = QGridLayout(pool_page)
-                grid.setContentsMargins(*TOKENS["form_margins"])
+                grid = QGridLayout()
+                grid.setSpacing(TOKENS["form_spacing"])
+                fields.addRow(grid)
                 grid.addWidget(QLabel("Length"), 0, 0)
                 grid.addWidget(self.make_control(mode, "length", "Length", engine.LIMITS["password_length"]), 0, 1)
                 first = self.make_control(mode, "start_with_letter", "Start with letter")
                 first.setText("Start with letter")
-                grid.addWidget(first, 0, 2, 1, 2)
+                grid.addWidget(first, 0, POOL_PAIR_COLUMNS, 1, POOL_PAIR_COLUMNS)
                 for i, pool in enumerate(engine.POOLS):
                     rule = self.make_control(mode, pool, pool.title())
                     rule.setText(pool.title())
                     minimum = self.make_control(mode, f"min_{pool}", f"Minimum {pool}", engine.LIMITS["min_pool"])
                     minimum.setPrefix("Min ")
                     rule.toggled.connect(minimum.setEnabled)
-                    grid.addWidget(rule, 1 + i // 2, (i % 2) * 2)
-                    grid.addWidget(minimum, 1 + i // 2, (i % 2) * 2 + 1)
-                rules.addTab(pool_page, "Length && pools")
-                options = QWidget()
-                fields = QFormLayout(options)
-                fields.setContentsMargins(*TOKENS["form_margins"])
-                rules.addTab(options, "Symbols && exclusions")
+                    row, pair = divmod(i, POOL_PAIRS_PER_ROW)
+                    column = pair * POOL_PAIR_COLUMNS
+                    grid.addWidget(rule, row + 1, column)
+                    grid.addWidget(minimum, row + 1, column + 1)
             if mode == "pattern":
                 self.add_control(fields, mode, "pattern", "Pattern Blueprint")
                 hint = QLabel("U uppercase · l lowercase · d digit · S symbol")
+                hint.setWordWrap(True)
                 fields.addRow(hint)
             if mode in ("password", "pattern"):
                 self.add_control(fields, mode, "custom_symbols", "Custom Symbols")
@@ -93,26 +124,21 @@ class GeneratorPanel(QWidget):
                 self.add_control(fields, mode, "length", "PIN Length", engine.LIMITS["pin_length"])
                 self.add_control(fields, mode, "no_repeats", "No Adjacent Repeats")
             self.stack.addWidget(page)
-        self.entropy = QLabel()
-        self.entropy.setProperty("mono", True)
-        self.entropy.setWordWrap(True)
-        self.entropy.setToolTip("Theoretical pool-size estimate. Password minima, starting-letter rules "
-                                "and byte-mapping bias can reduce the effective entropy.")
-        layout.addWidget(self.entropy)
-        self.mode.currentIndexChanged.connect(self.show_mode)
-        self.show_mode(self.mode.currentIndex())
-        self.mode.currentIndexChanged.connect(self.refresh)
-        self.preset.activated.connect(self.apply_preset)
-        self.fill_presets()
-        self.load("password", {})
 
     def show_mode(self, index):
-        self.stack.setVisible(index >= 0)
+        for widget in (self.preset_label, self.preset, self.entropy, self.advanced):
+            widget.setVisible(not self.manual)
+        if self.manual:
+            return
         for i in range(self.stack.count()):
             policy = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
             self.stack.widget(i).setSizePolicy(QSizePolicy.Policy.Expanding, policy)
         self.stack.setCurrentIndex(index)
         self.stack.updateGeometry()
+
+    @property
+    def manual(self):
+        return self.mode.currentData() == engine.MANUAL
 
     def make_control(self, mode, key, label, limits=None):
         default = engine.DEFAULTS[mode][key]
@@ -142,8 +168,8 @@ class GeneratorPanel(QWidget):
             form.addRow(label, widget)
 
     def settings(self):
-        mode = self.mode.currentData() or engine.MANUAL
-        config = self.config_extras.copy()
+        mode = self.mode.currentData()
+        config = {}
         for key, widget in self.controls.get(mode, {}).items():
             if isinstance(widget, QCheckBox):
                 config[key] = widget.isChecked()
@@ -156,6 +182,7 @@ class GeneratorPanel(QWidget):
     def load(self, mode, config, *, reset_modes=False):
         self.loading = True
         if reset_modes:
+            self.advanced.set_expanded(False)
             for other, defaults in engine.DEFAULTS.items():
                 if other != mode:
                     self.set_controls(other, defaults)
@@ -187,6 +214,7 @@ class GeneratorPanel(QWidget):
             return
         mode, config = self.settings()
         presentation = describe_recipe(mode, config, self.options, self.preset.currentIndex())
+        self.valid = presentation.bits is not None
         self.entropy.setText(presentation.editor_entropy)
         self.preset.setCurrentIndex(presentation.preset_index)
         self.remove.setEnabled(self.preset.currentIndex() > len(BUILTINS))

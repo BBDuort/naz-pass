@@ -80,13 +80,23 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 | Entry, unlock and session | `pc/main.py` → `window`, `gate`, `workspace` | `MainActivity` → `NazPass`, `Gate`, `VaultSession`, `VaultCommit` |
 | Settings and saving | `settings`, `vault_saves`, `vault_commit` | `VaultSession`, `VaultCommit` |
 | Navigation and notes | `accounts_tree`, `tree_move`, `account_detail`, `notepad` | `Workspace`, `WorkspaceState`, `VaultTree` |
-| Editing and generation | `account_editor`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
+| Editing and generation | `account_editor`, `entry_password`, `extra_details`, `generator_panel`, `recipe_presentation` | `EntryEditor`, `EntryDraft`, `RecipePresentation` |
 | Reveal and clipboard | `reveal*`, `system`, `window` | `PrivateContent`, `RevealNoteField`, `SecretClipboard` |
 | Shared presentation | `palettes`, `theme`, `widgets`, `banner`, `transitions` | `Ui`, `ThemePalette`, `Components`, `EditorTransitions` |
 
+### Desktop account lookup and editing
+
+`account_detail.py` opens each account with **Recipe & Details** collapsed. The breadcrumb, service and stored password stay in view. Login, note and custom fields appear when present. Expanding the section shows the version, mode, preset, length, pools and entropy estimate. Manual entries show the version, mode and unavailable entropy status.
+
+`account_editor.py` uses a single scrollable form with a fixed action row. The identifier suggestions, mode and password share the form with Key 2, its fingerprint, the preset and live entropy for generated modes. **Advanced Rules** opens the version, mode-specific controls and preset actions inline. **Extra Details** opens automatically for an existing note or custom fields. Both sections use `CollapsibleSection` in `widgets.py`. Toggling a section leaves the draft unchanged.
+
+`entry_password.py` keeps manual text separate from the read-only generated result and masks the field on mode changes. Manual accepts a nonempty password and hides generation controls. Generated previews are valid only for the matching recipe, ignoring minimums on disabled pools. Changing Key 2 invalidates the result. **Generate** previews a password. **Generate & Save** commits it through the same entry update as **Save Entry**. Each request belongs to the current form. Changes, navigation, loading another account and disposal invalidate outstanding callbacks.
+
+Generated entries retain their original derivation at the saved version, including the distinction between an omitted field and an explicit Format 1. New entries, upgrades from Manual and version changes use Format 2. Versions above the editor limit survive until **Change Version** is selected. Saving Manual removes the derivation field and keeps a positive version. The workspace updates the account in place, keeping Key 2 overrides and unknown account fields. The editor merges unrecognized config fields and each surviving custom field's original data into the saved values.
+
 ### Desktop save lifecycle
 
-`workspace.py` keeps Accounts, Notepad and Settings beside the status indicator, vault menu and Lock. Ctrl+S and the menu's Save Vault action work in either mode. Turning Auto-Save off reveals the toolbar save button and leaves the setting itself pending until a save. Turning it on saves outstanding edits. Account drafts require Save Entry. Changes to the remembered Key 2 update the profile independently.
+`workspace.py` keeps Accounts, Notepad and Settings beside the status indicator, vault menu and Lock. Ctrl+S and the menu's Save Vault action write the committed vault and leave open drafts untouched. Turning Auto-Save off reveals the toolbar save button and leaves the setting itself pending until a save. Turning it on saves outstanding edits. Both entry save actions mark the vault dirty and trigger a background write when Auto-Save is on. Changes to the remembered Key 2 update the profile independently through `saved_key2` and `set_saved_key2`.
 
 `vault_saves.py` tracks the current edit version, the version being written and the last successful version. Discrete changes request an immediate snapshot. Notepad text restarts a 1,600 ms timer that flushes on note or tab changes, lock and close. The worker encrypts a private copy while the UI stays editable. Later edits share a single follow-up snapshot using the previous commit's returned revision. The worker clears its snapshot and key buffer on every exit. A failed write leaves the status Unsaved, reports the error and pauses automatic writes until manual retry or re-enabling Auto-Save.
 

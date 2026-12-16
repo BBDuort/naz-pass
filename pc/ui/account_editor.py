@@ -1,28 +1,34 @@
-from PyQt6.QtCore import QSignalBlocker, pyqtSignal
+from PyQt6.QtCore import QEvent, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QTableWidget, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import engine
+from .entry_password import PASSWORD_TITLE, EntryPassword
+from .extra_details import ExtraDetails
 from .generator_panel import GeneratorPanel
 from .reveal_widgets import LineReveal
 from .theme import TOKENS
-from .transitions import FadeTabs, remaining_page_fade
-from .widgets import (
-    FIELD_HEADERS, AccountNoteEdit, PrivateLineEdit, SecretField, StyledComboBox, StyledSpinBox,
-    add_button, make_line_edit,
-)
+from .transitions import remaining_page_fade
+from .widgets import PrivateLineEdit, SecretField, StyledComboBox, StyledSpinBox, add_button, make_line_edit
 
 
-FIELDS_MIN_HEIGHT = 80
-
-
-def recipe_with_active_minimums(params):
-    if params["mode"] != "password":
-        return params
-    config = params["config"]
-    inactive = {f"min_{pool}" for pool in engine.POOLS if not config[pool]}
-    return {**params, "config": {name: value for name, value in config.items() if name not in inactive}}
+SERVICE_TITLE = "Service / Label"
+LOGIN_TITLE = "Login / Identifier"
+SAVE_LOGIN = "Save"
+REMOVE_LOGIN = "Remove"
+KEY_TITLE = "Key 2"
+REMEMBER_TITLE = "Remember Key 2 in vault"
+FINGERPRINT_TITLE = "Fingerprint"
+VERSION_TITLE = "Version"
+CHANGE_VERSION = "Change Version"
+COPY_PASSWORD = "Copy password"
+COPY = "Copy"
+BACK = "Back to Details"
+CANCEL = "Cancel"
+GENERATE = "Generate"
+SAVE_ENTRY = "Save Entry"
+GENERATE_AND_SAVE = "Generate && Save"
 
 
 class AccountEditor(QWidget):
@@ -38,24 +44,48 @@ class AccountEditor(QWidget):
         self.copy = copy
         self.identifiers = vault["identifiers"]
         self.loading = True
+        self.pending_generation = None
         self.baseline = None
-        self.generated_for = None
-        self.fresh_preview = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
-        self.back = add_button(layout, "Back to Details", lambda: self.back_requested.emit())
-        self.tabs = FadeTabs()
-        self.tabs.setProperty("compact", True)
-        layout.addWidget(self.tabs, 1)
-        self._build_details(copy)
-        self._build_rules(copy, vault["presets"])
-        self.tabs.currentChanged.connect(self.reveal_details)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        layout.addWidget(self.scroll, 1)
+        body = QWidget()
+        body.setObjectName("entryBody")
+        form = QVBoxLayout(body)
+        form.setContentsMargins(*TOKENS["form_margins"])
+        form.setSpacing(TOKENS["workspace_spacing"])
+        self.build_identity(form)
+        self.generator = GeneratorPanel(vault["presets"])
+        form.addWidget(self.generator)
+        self.build_version(self.generator.advanced.content)
+        self.build_password(form)
+        form.addWidget(self.generator.advanced)
+        self.extra = ExtraDetails(copy)
+        form.addWidget(self.extra)
+        form.addStretch()
+        self.scroll.setWidget(body)
+        for control in body.findChildren((StyledComboBox, StyledSpinBox)):
+            control.installEventFilter(self)
 
-        for field in (self.label, self.note, self.password.entry):
-            field.textChanged.connect(self.form_changed)
+        actions = QHBoxLayout()
+        self.back = add_button(actions, CANCEL, lambda: self.back_requested.emit())
+        actions.addStretch()
+        self.generate_button = add_button(actions, GENERATE, self.generate)
+        self.primary = add_button(actions, SAVE_ENTRY, self.submit)
+        self.primary.setProperty("primary", True)
+        layout.addLayout(actions)
+
+        self.label.textChanged.connect(self.form_changed)
+        self.extra.changed.connect(self.form_changed)
+        self.password.entry.textChanged.connect(self.form_changed)
         self.version.valueChanged.connect(self.form_changed)
         self.identifier.editTextChanged.connect(self.form_changed)
+        self.generator.changed.connect(self.form_changed)
+        self.generator.presets_changed.connect(self.vault_changed)
+        self.generator.message.connect(lambda message: self.message.emit(message, "warning"))
         saved_key = engine.saved_key2(vault)
         self.key2.entry.setText(saved_key)
         self.remember.setChecked(bool(saved_key))
@@ -63,175 +93,126 @@ class AccountEditor(QWidget):
         self.remember.toggled.connect(self.form_changed)
         self.key_changed(saved_key)
 
-    def _build_details(self, copy):
-        details = QWidget()
-        self.details = details
-        details_layout = QVBoxLayout(details)
+    def build_identity(self, layout):
         form = QFormLayout()
-        details_layout.addLayout(form)
-        self.tabs.addTab(details, "Details")
+        layout.addLayout(form)
         self.label = make_line_edit()
         self.label.scramble = LineReveal(self.label)
-        form.addRow("Service / Label", self.label)
-
+        form.addRow(SERVICE_TITLE, self.label)
         self.identifier = StyledComboBox()
         self.identifier.setEditable(True)
-        self.identifier.setLineEdit(PrivateLineEdit(copy))
+        self.identifier.setLineEdit(PrivateLineEdit(self.copy))
         self.identifier.lineEdit().scramble = LineReveal(self.identifier.lineEdit())
         self.identifier.setInsertPolicy(StyledComboBox.InsertPolicy.NoInsert)
         self.identifier.setSizeAdjustPolicy(StyledComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         identifiers = QHBoxLayout()
         identifiers.addWidget(self.identifier, 1)
-        add_button(identifiers, "Add", lambda: self.change_identifier(True))
-        add_button(identifiers, "Remove", lambda: self.change_identifier(False))
-        form.addRow("Primary Login / Identifier", identifiers)
+        for adding, title in ((True, SAVE_LOGIN), (False, REMOVE_LOGIN)):
+            button = add_button(identifiers, title, lambda _, save=adding: self.change_identifier(save))
+            button.setToolTip(f"{title} login in the vault suggestion list")
+            button.setAccessibleName(f"{title} login suggestion")
+        form.addRow(LOGIN_TITLE, identifiers)
 
+    def build_version(self, layout):
         self.version = StyledSpinBox()
         self.version.setRange(*engine.LIMITS["version"])
-        self.version.setAccessibleName("Version")
-        version_row = QHBoxLayout()
-        version_row.addWidget(self.version, 1)
+        self.version.setAccessibleName(VERSION_TITLE)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(VERSION_TITLE))
+        row.addWidget(self.version, 1)
         self.legacy_version_label = QLabel()
         self.legacy_version_label.setWordWrap(True)
-        version_row.addWidget(self.legacy_version_label, 1)
-        self.change_version_button = add_button(version_row, "Change Version", self.change_version)
-        form.addRow("Version", version_row)
-        self.note = AccountNoteEdit(copy)
-        form.addRow("Account note", self.note)
-        self.fields = QTableWidget(0, len(FIELD_HEADERS))
-        self.fields.setAlternatingRowColors(True)
-        self.fields.setHorizontalHeaderLabels(FIELD_HEADERS)
-        self.fields.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.fields.verticalHeader().hide()
-        self.fields.setMinimumHeight(FIELDS_MIN_HEIGHT)
-        self.fields.setAccessibleName("Custom fields")
-        details_layout.addWidget(self.fields, 1)
-        field_actions = QHBoxLayout()
-        add_button(field_actions, "+ Field", self.add_field)
-        add_button(field_actions, "−", self.remove_field).setAccessibleName("Remove field")
-        field_actions.addStretch(1)
-        details_layout.addLayout(field_actions)
+        row.addWidget(self.legacy_version_label, 1)
+        self.change_version_button = add_button(row, CHANGE_VERSION, self.change_version)
+        layout.insertLayout(0, row)
 
-    def _build_rules(self, copy, presets):
-        rules = QWidget()
-        right_layout = QVBoxLayout(rules)
-        right_layout.setSpacing(TOKENS["form_spacing"])
-        self.tabs.addTab(rules, "Password && Rules")
+    def build_password(self, layout):
+        self.key_controls = QWidget()
+        keys = QVBoxLayout(self.key_controls)
+        keys.setContentsMargins(*TOKENS["no_margins"])
+        keys.setSpacing(TOKENS["form_spacing"])
         key_row = QHBoxLayout()
-        key_row.addWidget(QLabel("Generator Key (Key 2)"))
-        self.key2 = SecretField(copy=copy)
+        key_row.addWidget(QLabel(KEY_TITLE))
+        self.key2 = SecretField(copy=self.copy)
+        self.key2.entry.setAccessibleName(KEY_TITLE)
         key_row.addWidget(self.key2, 1)
-        right_layout.addLayout(key_row)
+        keys.addLayout(key_row)
         options = QHBoxLayout()
-        self.remember = QCheckBox("Remember Key 2 in encrypted vault")
+        self.remember = QCheckBox(REMEMBER_TITLE)
         options.addWidget(self.remember)
         options.addStretch()
         self.fingerprint = QLabel()
         self.fingerprint.setProperty("mono", True)
-        self.fingerprint.setAccessibleName("Key 2 fingerprint")
+        self.fingerprint.setProperty("badge", True)
         options.addWidget(self.fingerprint)
-        right_layout.addLayout(options)
-        self.generator = GeneratorPanel(presets)
-        right_layout.addWidget(self.generator)
-        self.generator.changed.connect(self.form_changed)
-        self.generator.presets_changed.connect(self.vault_changed.emit)
-        self.generator.message.connect(lambda message: self.message.emit(message, "warning"))
-        output = QFormLayout()
-        self.password = SecretField(readonly=True, copy=copy, can_copy=self.can_use_preview)
-        password_row = QHBoxLayout()
-        password_row.addWidget(self.password, 1)
-        self.copy_password = add_button(password_row, "Copy", self.copy_preview)
-        self.copy_password.setAccessibleName("Copy generated password")
-        self.copy_password.setEnabled(False)
-        output.addRow("Generated Password", password_row)
-        right_layout.addLayout(output)
-        entry_actions = QHBoxLayout()
-        add_button(entry_actions, "Generate Password", self.generate)
-        add_button(entry_actions, "Save Entry", self.save_entry).setProperty("primary", True)
-        right_layout.addLayout(entry_actions)
-        right_layout.addStretch(1)
+        keys.addLayout(options)
+        layout.addWidget(self.key_controls)
+        output = QHBoxLayout()
+        output.addWidget(QLabel(PASSWORD_TITLE))
+        self.password = EntryPassword(self.copy)
+        output.addWidget(self.password, 1)
+        self.copy_password = add_button(output, COPY, self.copy_preview)
+        self.copy_password.setAccessibleName(COPY_PASSWORD)
+        layout.addLayout(output)
 
     def show_entry(self, has_account):
-        self.back.setText("Back to Details" if has_account else "Cancel")
-        self.tabs.setCurrentIndex(0)
+        self.back.setText(BACK if has_account else CANCEL)
+        self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().minimum())
 
     def reveal_details(self):
-        if self.tabs.currentWidget() is not self.details or not self.details.isVisible():
-            return
-        delay = remaining_page_fade(self.details)
-        entries = [self.label, self.identifier.lineEdit()]
-        entries.extend(self.fields.cellWidget(row, column)
-                       for row in range(self.fields.rowCount()) for column in range(len(FIELD_HEADERS)))
-        for entry in entries:
+        delay = remaining_page_fade(self)
+        for entry in (self.label, self.identifier.lineEdit()):
             if not entry.hasFocus():
                 entry.scramble.play(delay=delay)
-        if not self.note.hasFocus():
-            self.note.start_reveal()
+        self.extra.reveal(delay)
+
+    def hideEvent(self, event):
+        self.pending_generation = None
+        super().hideEvent(event)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
 
     def form_changed(self):
         if not self.loading:
-            self.update_copy_button()
+            self.pending_generation = None
+            self.update_actions()
             self.changed.emit()
 
-    def update_copy_button(self):
-        self.copy_password.setEnabled(self.can_use_preview())
-
-    def can_use_preview(self):
-        return bool(self.password.entry.text()) and self.generated_for == recipe_with_active_minimums(self.params())
+    def update_actions(self):
+        manual = self.generator.manual
+        if self.password.manual != manual:
+            self.key2.conceal()
+        self.key_controls.setVisible(not manual)
+        self.generate_button.setVisible(not manual)
+        self.password.show_recipe(self.params())
+        matching = self.password.usable()
+        can_generate = not manual and self.generator.valid and bool(self.key2.entry.text())
+        self.copy_password.setEnabled(matching)
+        self.generate_button.setEnabled(can_generate)
+        self.primary.setText(SAVE_ENTRY if manual or matching else GENERATE_AND_SAVE)
+        self.primary.setEnabled(matching or can_generate)
 
     def copy_preview(self):
-        if self.can_use_preview():
+        if self.password.usable():
             self.copy(self.password.entry.text())
 
     def snapshot(self):
-        return self.params(), self.custom_fields(), self.password.entry.text(), self.note.vault_text()
+        return self.params(), self.extra.custom_fields(), self.password.snapshot(), self.extra.note.vault_text()
 
     def remembered_key(self):
         return self.key2.entry.text() if self.remember.isChecked() else ""
 
     def key_changed(self, text):
-        self.fingerprint.setText(f"Fingerprint  {engine.fingerprint(text)}")
-        if self.fresh_preview:
-            self.password.reset()
-            self.generated_for = None
-            self.fresh_preview = False
+        self.fingerprint.setText(f"{FINGERPRINT_TITLE}  {engine.fingerprint(text)}")
+        self.password.invalidate_generated()
         self.form_changed()
 
     def draft(self):
         return self.snapshot() != self.baseline
-
-    def insert_field(self, key, value, original=None):
-        row = self.fields.rowCount()
-        self.fields.insertRow(row)
-        cells = ((key, "e.g. Website, Recovery Email"), (value, "e.g. https://..."))
-        for column, (text, example) in enumerate(cells):
-            entry = PrivateLineEdit(self.copy)
-            entry.original_field = original or {}
-            entry.setText(text)
-            entry.scramble = LineReveal(entry)
-            entry.setPlaceholderText(example)
-            label = FIELD_HEADERS[column]
-            entry.setAccessibleName(f"Field {row + 1} {label}")
-            self.fields.setCellWidget(row, column, entry)
-            entry.textChanged.connect(self.form_changed)
-        return row
-
-    def add_field(self):
-        row = self.insert_field("", "")
-        self.fields.setCurrentCell(row, 0)
-        self.fields.cellWidget(row, 0).setFocus()
-        self.form_changed()
-
-    def remove_field(self):
-        row = self.fields.currentRow()
-        if row >= 0:
-            self.fields.removeRow(row)
-            self.form_changed()
-
-    def custom_fields(self):
-        return [{**self.fields.cellWidget(row, 0).original_field,
-                 "key": self.fields.cellWidget(row, 0).text(), "value": self.fields.cellWidget(row, 1).text()}
-                for row in range(self.fields.rowCount())]
 
     def refresh_identifiers(self, text):
         with QSignalBlocker(self.identifier):
@@ -241,27 +222,21 @@ class AccountEditor(QWidget):
 
     def load(self, account):
         self.loading = True
-        self.fresh_preview = False
-        self.note.setPlainText(account["note"] if account else "")
-        self.password.reset()
+        self.pending_generation = None
+        self.key2.conceal()
         self.label.setText(account["label"] if account else "")
         self.refresh_identifiers(account["identifier"] if account else "")
-        self.load_version(account["version"] if account else self.version.minimum())
+        self.stored_version = account["version"] if account else None
+        self.load_version(self.stored_version or self.version.minimum())
         self.generator.load(account["mode"] if account else "password", account["config"] if account else {},
                             reset_modes=True)
-        fields = account["custom_fields"] if account else []
-        self.fields.setRowCount(0)
-        for field in fields:
-            self.insert_field(field["key"], field["value"], field)
-        if account:
-            self.password.entry.setText(account["password"])
-        self.stored_derivation = account.get(engine.DERIVATION_FIELD, engine.LEGACY_DERIVATION) if account else engine.FRAMED_DERIVATION
-        self.stored_version = account["version"] if account else None
-        self.output_derivation = self.stored_derivation
-        self.generated_for = recipe_with_active_minimums(self.params()) if account is not None else None
+        self.extra.load(account)
+        generated = account and not self.generator.manual
+        self.stored_derivation = account.get(engine.DERIVATION_FIELD) if generated else engine.FRAMED_DERIVATION
+        self.password.load(account, self.params())
+        self.update_actions()
         self.baseline = self.snapshot()
         self.loading = False
-        self.update_copy_button()
 
     def params(self):
         mode, config = self.generator.settings()
@@ -296,52 +271,67 @@ class AccountEditor(QWidget):
         elif not adding and identifier in identifiers:
             identifiers.remove(identifier)
         else:
-            self.message.emit("Enter a new identifier to add, or select a saved identifier to remove.", "warning")
+            self.message.emit("Enter a new identifier to save, or select a saved identifier to remove.", "warning")
             return
         self.refresh_identifiers(identifier)
         self.vault_changed.emit()
         self.message.emit("Identifier list updated.", "success")
 
-    def generate(self):
+    def derivation(self, params):
+        return self.stored_derivation if params["version"] == self.stored_version else engine.FRAMED_DERIVATION
+
+    def generate(self, *, save=False):
+        if self.loading or self.generator.manual or not self.generator.valid or not self.key2.entry.text():
+            return
         params = self.params()
         key2 = self.key2.entry.text()
-        derivation = self.stored_derivation if params["version"] == self.stored_version else engine.FRAMED_DERIVATION
+        derivation = self.derivation(params) or engine.LEGACY_DERIVATION
+        self.pending_generation = request = object()
 
         def generated(password):
-            self.output_derivation = derivation
-            self.fresh_preview = True
-            self.generated_for = recipe_with_active_minimums(params)
-            self.password.entry.setText(password)
-            self.update_copy_button()
-            self.message.emit("Password generated. Use Save Entry to keep it.", "success")
+            if self.pending_generation is not request:
+                return
+            self.pending_generation = None
+            self.password.set_generated(password, params)
+            self.form_changed()
+            if save:
+                self.save_entry()
+            else:
+                self.message.emit("Password generated. Use Save Entry to keep it.", "success")
 
-        self.run_task("Generating password...",
+        self.run_task("Generating password…",
                       lambda: engine.generate_secret(key2, **params, derivation=derivation), generated)
 
+    def submit(self):
+        if self.generator.manual or self.password.usable():
+            self.save_entry()
+        else:
+            self.generate(save=True)
+
     def save_entry(self):
-        params = self.params()
-        password = self.password.entry.text()
-        if not self.can_use_preview():
-            self.message.emit("Generate a password for the current settings first.", "warning")
+        if self.loading or not self.password.usable():
             return
+        params = self.params()
+        derivation = self.derivation(params)
+        if not self.generator.manual and derivation is not None:
+            params[engine.DERIVATION_FIELD] = derivation
         self.entry_ready.emit({
-            **params, **({engine.DERIVATION_FIELD: self.output_derivation}
-                         if self.output_derivation != engine.LEGACY_DERIVATION else {}),
-            "custom_fields": self.custom_fields(), "password": password, "note": self.note.vault_text(),
+            **params, "config": self.generator.config_extras | params["config"],
+            "custom_fields": self.extra.custom_fields(), "password": self.password.entry.text(),
+            "note": self.extra.note.vault_text(),
         })
 
     def dispose(self):
         self.loading = True
-        self.fresh_preview = False
+        self.pending_generation = None
         self.key2.reset()
         self.remember.setChecked(False)
-        self.note.clear()
-        self.password.reset()
+        self.password.clear()
         self.label.setText("")
         self.load_version(self.version.minimum())
         self.identifier.clear()
         self.identifier.lineEdit().setText("")
-        self.fields.setRowCount(0)
+        self.extra.load(None)
         self.generator.dispose()
-        self.baseline = self.generated_for = None
+        self.baseline = None
         self.copy_password.setEnabled(False)

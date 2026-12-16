@@ -16,11 +16,17 @@ BUILTINS = (
 )
 POOL_LABELS = {"upper": "A–Z", "lower": "a–z", "digits": "0–9", "symbols": "#"}
 CUSTOM_PRESET_INDEX = 0
+MODE_NAMES = {"password": "Password", "pattern": "Pattern", "passphrase": "Passphrase", "pin": "PIN",
+              engine.MANUAL: "Manual"}
+
+
+def known_settings(mode, config):
+    return {key: config.get(key, default) for key, default in engine.DEFAULTS.get(mode, {}).items()}
 
 
 def preset_options(presets):
     entries = [(item["name"], item["mode"], item["config"]) for item in presets]
-    return tuple((name, mode, engine.DEFAULTS.get(mode, {}) | config) for name, mode, config in (*BUILTINS, *entries))
+    return tuple((name, mode, known_settings(mode, config)) for name, mode, config in (*BUILTINS, *entries))
 
 
 @dataclass(frozen=True)
@@ -43,19 +49,19 @@ class RecipePresentation:
 
 
 def describe_recipe(mode, config, options, preferred_index=CUSTOM_PRESET_INDEX):
-    settings = engine.DEFAULTS.get(mode, {}) | config
+    settings = known_settings(mode, config)
     matches = {index: name for index, (name, preset_mode, preset_config) in enumerate(options, start=1)
                if (preset_mode, preset_config) == (mode, settings)}
     index = preferred_index if preferred_index in matches else next(iter(matches), CUSTOM_PRESET_INDEX)
     preset = matches.get(index, "Custom")
-    label = "PIN" if mode == "pin" else mode.title()
+    label = MODE_NAMES[mode]
     try:
         bits, summary = engine.estimate_entropy(mode, settings)
     except engine.VaultError as exc:
         return RecipePresentation(index, preset, label, "—", "—", None, str(exc))
 
     if mode == engine.MANUAL:
-        return RecipePresentation(index, preset, label, "—", "—", None, summary)
+        return RecipePresentation(index, "", label, "", "", None, summary)
     if mode == "pattern":
         pattern = settings["pattern"]
         length = f"{len(pattern)} characters"

@@ -4,7 +4,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QWidget,
+    QPushButton, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import engine
@@ -68,6 +68,40 @@ def _draw_chevron(painter, rect, color, *, up=False):
         center + QPointF(-CHEVRON_HALF_WIDTH, -rise), center + QPointF(0, rise),
         center + QPointF(CHEVRON_HALF_WIDTH, -rise),
     ]))
+
+
+class DisclosureButton(QPushButton):
+    def __init__(self, title):
+        super().__init__(title.replace("&", "&&"))
+        self.setAccessibleName(title)
+        self.setCheckable(True)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rect = self.rect()
+        rect.setLeft(rect.right() - TOKENS["disclosure_arrow_width"])
+        with QPainter(self) as painter:
+            _draw_chevron(painter, rect, self.palette().color(QPalette.ColorRole.ButtonText), up=self.isChecked())
+
+
+class CollapsibleSection(QWidget):
+    def __init__(self, title):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*TOKENS["no_margins"])
+        layout.setSpacing(TOKENS["form_spacing"])
+        self.toggle = DisclosureButton(title)
+        self.body = QWidget()
+        self.content = QVBoxLayout(self.body)
+        self.content.setContentsMargins(*TOKENS["form_margins"])
+        self.content.setSpacing(TOKENS["form_spacing"])
+        layout.addWidget(self.toggle)
+        layout.addWidget(self.body)
+        self.body.hide()
+        self.toggle.toggled.connect(self.body.setVisible)
+
+    def set_expanded(self, expanded):
+        self.toggle.setChecked(expanded)
 
 
 class StyledComboBox(QComboBox):
@@ -268,8 +302,11 @@ class SecretField(QWidget):
         if visible:
             self.entry.scramble.play(delay=remaining_page_fade(self.entry))
 
-    def reset(self):
+    def conceal(self):
         self.entry.scramble.cancel()
-        self.entry.setText("")
         self.entry.setEchoMode(QLineEdit.EchoMode.Password)
         self.reveal.setText("Show")
+
+    def reset(self):
+        self.conceal()
+        self.entry.setText("")
