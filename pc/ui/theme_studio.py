@@ -28,6 +28,11 @@ def pretty(colors):
     return json.dumps(colors, indent=JSON_INDENT, ensure_ascii=False)
 
 
+def color_feedback(values):
+    ignored = sum(not supported_color(key, value) for key, value in values.items())
+    return f"{ignored} unsupported tokens or values will be ignored." if ignored else "Valid color JSON."
+
+
 class ThemeStudio(QWidget):
     changed = pyqtSignal(str)
 
@@ -137,7 +142,7 @@ class ThemeStudio(QWidget):
         if text != self.colors.toPlainText():
             with QSignalBlocker(self.colors):
                 self.colors.setPlainText(text)
-        self.show_validation(overrides, "Valid color JSON.")
+        self.show_validation(overrides, color_feedback(overrides))
 
     def commit(self, key, **values):
         self.debounce.stop()
@@ -172,8 +177,7 @@ class ThemeStudio(QWidget):
         else:
             pending = {key: value for key, value in values.items()
                        if key not in base or base[key].lower() != value.lower()}
-            ignored = sum(not supported_color(key, value) for key, value in values.items())
-            message = f"{ignored} unsupported tokens or values will be ignored." if ignored else "Valid color JSON."
+            message = color_feedback(values)
         self.show_validation(pending, message)
         return pending
 

@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        session.clipboard.setWindowFocus(hasFocus)
         if (hasFocus) {
             session.checkDeadline()
             applyScreenshotProtection(session.protectScreenshots)

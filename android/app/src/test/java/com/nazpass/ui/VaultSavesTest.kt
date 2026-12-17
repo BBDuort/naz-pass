@@ -319,15 +319,58 @@ class VaultSavesTest {
         assertEquals(KeySource.Temporary, draft.keys.selected)
     }
 
+    @Test fun pendingThemeDraftFlushesOnRotationRequestLockAndIdleLock() {
+        session.navigation.themeDraft.edit(colorJson(mapOf(Token.Accent.field to ACCENT_ONE)))
+        assertTrue(session.hasUnsavedChanges)
+        assertNull(session.rotate(MASTER, ROTATED_MASTER, ROTATED_MASTER))
+        finishWork()
+        assertNull(session.navigation.themeDraft.text)
+        assertEquals(ACCENT_ONE, VaultCrypto.loadVault(provider.file, ROTATED_MASTER).settings.customColors[Token.Accent.field])
+
+        session.navigation.themeDraft.edit(colorJson(mapOf(Token.Accent.field to ACCENT_TWO)))
+        session.requestLock { fail() }
+        finishWork()
+        assertNull(session.vault)
+        assertEquals(ACCENT_TWO, VaultCrypto.loadVault(provider.file, ROTATED_MASTER).settings.customColors[Token.Accent.field])
+
+        session.open(ROTATED_MASTER, "")
+        finishWork()
+        automatic(false)
+        finishWork()
+        session.navigation.themeDraft.edit(colorJson(mapOf(Token.Accent.field to ACCENT_THREE)))
+        assertTrue(session.hasUnsavedChanges)
+        var confirmed = false
+        session.requestLock { confirmed = true }
+        assertTrue(confirmed)
+        assertNotNull(session.vault)
+        assertNull(session.navigation.themeDraft.text)
+        assertEquals(ACCENT_THREE, session.vault!!.settings.customColors[Token.Accent.field])
+
+        automatic(true)
+        finishWork()
+        session.navigation.themeDraft.edit(colorJson(mapOf(Token.Accent.field to ACCENT_FOUR)))
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(IDLE_TIMEOUT))
+        assertTrue(session.checkDeadline())
+        assertNull(session.vault)
+        assertNull(session.navigation.themeDraft.text)
+        finishWork()
+        assertEquals(ACCENT_FOUR, VaultCrypto.loadVault(provider.file, ROTATED_MASTER).settings.customColors[Token.Accent.field])
+    }
+
     private companion object {
         const val SINGLE_WRITE = 1
         const val TWO_WRITES = 2
         const val WAIT_SECONDS = 45L
         const val POLL_MILLIS = 10L
         const val MASTER = "vault test key"
+        const val ROTATED_MASTER = "rotated test key"
         const val FIRST = "first"
         const val SECOND_EDIT = "second"
         const val LAST = "last"
         const val PROFILE_KEY = "stored profile key"
+        const val ACCENT_ONE = "#112233"
+        const val ACCENT_TWO = "#223344"
+        const val ACCENT_THREE = "#334455"
+        const val ACCENT_FOUR = "#445566"
     }
 }

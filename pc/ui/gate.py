@@ -8,7 +8,7 @@ from .banner import NotificationBanner
 from .gate_icons import GateToggle
 from .motion import Shake
 from .system import check_vault_path, create_vault
-from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, make_line_edit
+from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, encode_utf8_bytes, make_line_edit
 
 
 PANEL_MIN_WIDTH = 460
@@ -120,39 +120,46 @@ class Gate(QWidget):
         if self.creating and self.confirm_key.entry.text() != key:
             self.invalid("The vault master keys do not match.", "warning")
             return
+        encoded = encode_utf8_bytes(key)
+        if encoded is None:
+            self.invalid("Vault Master Key (Key 1) contains invalid UTF-8 characters.", "warning")
+            return
 
-        creating = self.creating
-        replace = False
-        if creating:
+        try:
+            creating = self.creating
+            replace = False
+            if creating:
+                try:
+                    check_vault_path(path)
+                except engine.VaultError as exc:
+                    self.invalid(str(exc), "error")
+                    return
+                replace = os.path.isfile(path)
+                if not replace and os.path.lexists(path):
+                    self.invalid("Choose a regular filename.", "warning")
+                    return
+                if replace and not self.replace.isChecked():
+                    self.replace.show()
+                    self.invalid("Confirm replacement or choose a different filename.", "warning")
+                    return
+
+            if replace:
+                path = os.path.realpath(path)
             try:
-                check_vault_path(path)
+                revision = engine.vault_revision(path) if replace else None
             except engine.VaultError as exc:
                 self.invalid(str(exc), "error")
                 return
-            replace = os.path.isfile(path)
-            if not replace and os.path.lexists(path):
-                self.invalid("Choose a regular filename.", "warning")
-                return
-            if replace and not self.replace.isChecked():
-                self.replace.show()
-                self.invalid("Confirm replacement or choose a different filename.", "warning")
+            if replace and not confirm(
+                self, "Confirm file replacement",
+                f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{path}",
+            ):
                 return
 
-        if replace:
-            path = os.path.realpath(path)
-        try:
-            revision = engine.vault_revision(path) if replace else None
-        except engine.VaultError as exc:
-            self.invalid(str(exc), "error")
-            return
-        if replace and not confirm(
-            self, "Confirm file replacement",
-            f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{path}",
-        ):
-            return
-
-        appkey = self.window.appkey
-        appkey[:] = key.encode("utf-8")
+            appkey = self.window.appkey
+            appkey[:] = encoded
+        finally:
+            encoded[:] = bytes(len(encoded))
 
         def open_file():
             if creating:

@@ -46,8 +46,25 @@ class NoteHistoryTest {
         assertEquals(MIXED, draft.text)
     }
 
+    @Test fun undoNearCharacterCapEvictsOldestUndoBeforeJustPushedRedo() {
+        val chunkA = "a".repeat(LARGE_CHUNK)
+        val chunkB = "b".repeat(LARGE_CHUNK)
+        val chunkC = "c".repeat(LARGE_CHUNK)
+        draft.edit(chunkA)
+        draft.edit(chunkB)
+        draft.edit(TINY)
+        draft.edit(chunkC)
+        assertTrue(draft.step(false))
+        assertEquals(TINY, draft.text)
+        assertTrue(draft.canRedo)
+        assertTrue(draft.step(true))
+        assertEquals(chunkC, draft.text)
+    }
+
     companion object {
         private const val MIXED = "a\r\nb\rc\nd\u2029e"
         private const val REVERSED = "e\u2029d\nc\rb\r\na"
+        private const val LARGE_CHUNK = 700_000
+        private const val TINY = "t"
     }
 }

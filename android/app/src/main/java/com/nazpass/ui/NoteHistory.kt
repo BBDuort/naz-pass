@@ -23,22 +23,23 @@ internal class NoteDraft(note: NoteNode) {
     fun edit(value: String) {
         if (value == text) return
         while (redo.isNotEmpty()) characters -= redo.removeLast().length
-        record(undo, value)
+        record(undo, redo, value)
     }
 
     fun step(forward: Boolean): Boolean {
         val source = if (forward) redo else undo
         val value = source.removeLastOrNull() ?: return false
         characters -= value.length
-        record(if (forward) undo else redo, value)
+        record(if (forward) undo else redo, source, value)
         return true
     }
 
-    private fun record(stack: ArrayDeque<String>, value: String) {
+    private fun record(stack: ArrayDeque<String>, opposite: ArrayDeque<String>, value: String) {
         stack.addLast(text)
         characters += text.length
         while (undo.size + redo.size > NOTE_HISTORY_STEPS || characters > NOTE_HISTORY_CHARACTERS) {
-            characters -= stack.removeFirst().length
+            val evicted = if (opposite.isNotEmpty()) opposite.removeFirst() else stack.removeFirst()
+            characters -= evicted.length
         }
         text = value
         canUndo = undo.isNotEmpty()

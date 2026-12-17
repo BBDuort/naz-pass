@@ -17,8 +17,8 @@ from PyQt6.QtWidgets import (
 
 from pc import engine
 from pc.ui.account_editor import AccountEditor
-from pc.ui.key2_profiles import ProfileDialog, REFERENCES_COLUMN
-from pc.ui.key2_source import CUSTOM, SESSION, Key2Source
+from pc.ui.key2_profiles import FINGERPRINT_COLUMN, ProfileDialog, REFERENCES_COLUMN
+from pc.ui.key2_source import CUSTOM, INVALID_KEY, SESSION, Key2Source
 from pc.ui.tree_actions import FolderPicker
 from pc.ui.banner import NotificationBanner
 from pc.ui.buttons import COPIED, COPY, CopyButton
@@ -30,8 +30,10 @@ from pc.ui.settings import SettingsView
 from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
 from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
 from pc.ui.system import (
+    CF_UNICODETEXT, CLIPBOARD_CLOUD_OPT_OUT_FORMAT, CLIPBOARD_HISTORY_OPT_OUT_FORMAT,
+    CLIPBOARD_MONITOR_EXCLUDE_DATA, CLIPBOARD_MONITOR_EXCLUDE_FORMAT, CLIPBOARD_OPT_OUT_DWORD,
     PROTECTED_NAMES, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE, _source_filenames, check_vault_path,
-    load_gate_theme, save_gate_theme, set_screenshot_protection,
+    load_gate_theme, save_gate_theme, set_screenshot_protection, windows_clipboard,
 )
 from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
 from pc.ui.theme import TOKENS
@@ -41,6 +43,7 @@ from pc.ui.widgets import (
     CLIPBOARD_TIMEOUT_MS, IDLE_LOCK_MS, MILLISECONDS_PER_MINUTE, MILLISECONDS_PER_SECOND, SecretField,
 )
 from pc.ui.window import VaultWindow
+from pc.ui.workspace import matches_key
 
 
 WORKER_TIMEOUT_SECONDS = 10
@@ -53,6 +56,11 @@ CUSTOM_BACKGROUND = "#192a38"
 CUSTOM_ACCENT = "#7DBBCA"
 CLIPBOARD_SEQUENCE = 31
 FAKE_HWND = 4242
+CHANGED_HWND = 9090
+IDLE_OVERAGE_SECONDS = 1
+SHORTER_ELAPSED_SECONDS = 90
+UNPAIRED_SURROGATE = "\ud800"
+FAKE_CLIPBOARD_HANDLE_BASE = 100
 CUSTOM_THEME_ACCENT = "#44aa88"
 CUSTOM_THEME_BACKGROUND = "#12161a"
 
@@ -2681,3 +2689,181 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(key_cell.text(), "")
         self.assertEqual(value_cell.text(), "")
         self.assertIsNone(key_cell.original_field)
+
+    def test_monotonic_idle_deadline_locks_on_wake_and_shorter_limit(self):
+        clock = [self.win.last_activity]
+        with patch("pc.ui.window.monotonic", side_effect=lambda: clock[0]):
+            clock[0] += IDLE_LOCK_MS / MILLISECONDS_PER_SECOND + IDLE_OVERAGE_SECONDS
+            QTest.keyClicks(self.w.explorer.search, "x")
+            self.assertIsNone(self.win.workspace)
+            self.assertIn("inactivity", self.win.gate.banner.message.text())
+
+            self.win.open_vault(str(self.path), engine.empty_vault())
+            clock[0] = self.win.last_activity + IDLE_LOCK_MS / MILLISECONDS_PER_SECOND + IDLE_OVERAGE_SECONDS
+            QApplication.sendEvent(self.win, QEvent(QEvent.Type.WindowActivate))
+            self.assertIsNone(self.win.workspace)
+
+            self.win.open_vault(str(self.path), engine.empty_vault())
+            clock[0] = self.win.last_activity + SHORTER_ELAPSED_SECONDS
+            shortest = engine.vault_fields.IDLE_LOCK_MINUTES_RANGE[0]
+            self.win.workspace.settings.idle_lock.setValue(shortest)
+            self.assertIsNone(self.win.workspace)
+            self.assertIn("inactivity", self.win.gate.banner.message.text())
+
+    def test_win32_clipboard_opt_out_formats_and_cached_owner_hwnd(self):
+        import ctypes as c
+
+        registered = {}
+        next_format = FAKE_CLIPBOARD_HANDLE_BASE
+        allocations = {}
+        next_handle = FAKE_CLIPBOARD_HANDLE_BASE
+        published = []
+        fake_user32 = MagicMock()
+        fake_kernel32 = MagicMock()
+        fake_user32.OpenClipboard.return_value = 1
+        fake_user32.EmptyClipboard.return_value = 1
+        fake_user32.GetClipboardSequenceNumber.return_value = CLIPBOARD_SEQUENCE
+        fake_user32.CloseClipboard.return_value = 1
+
+        def register_format(name):
+            nonlocal next_format
+            next_format += 1
+            registered[name] = next_format
+            return next_format
+
+        def global_alloc(_flags, size):
+            nonlocal next_handle
+            next_handle += 1
+            allocations[next_handle] = bytearray(size)
+            return next_handle
+
+        def global_lock(handle):
+            return handle
+
+        def memmove(address, data, size):
+            allocations[address][:size] = data[:size]
+
+        def set_clipboard_data(fmt, handle):
+            published.append((fmt, bytes(allocations[handle])))
+            return handle
+
+        fake_user32.RegisterClipboardFormatW.side_effect = register_format
+        fake_user32.SetClipboardData.side_effect = set_clipboard_data
+        fake_kernel32.GlobalAlloc.side_effect = global_alloc
+        fake_kernel32.GlobalLock.side_effect = global_lock
+        fake_windll = MagicMock(user32=fake_user32, kernel32=fake_kernel32)
+        with patch("ctypes.windll", fake_windll, create=True), patch("ctypes.memmove", side_effect=memmove):
+            seq = windows_clipboard(FAKE_HWND, "secret")
+        self.assertEqual(seq, CLIPBOARD_SEQUENCE)
+        self.assertEqual(
+            set(registered),
+            {CLIPBOARD_MONITOR_EXCLUDE_FORMAT, CLIPBOARD_HISTORY_OPT_OUT_FORMAT, CLIPBOARD_CLOUD_OPT_OUT_FORMAT},
+        )
+        by_format = dict(published)
+        self.assertEqual(by_format[registered[CLIPBOARD_MONITOR_EXCLUDE_FORMAT]], CLIPBOARD_MONITOR_EXCLUDE_DATA)
+        self.assertEqual(by_format[registered[CLIPBOARD_HISTORY_OPT_OUT_FORMAT]], CLIPBOARD_OPT_OUT_DWORD)
+        self.assertEqual(by_format[registered[CLIPBOARD_CLOUD_OPT_OUT_FORMAT]], CLIPBOARD_OPT_OUT_DWORD)
+        self.assertEqual(by_format[CF_UNICODETEXT], ("secret\0").encode("utf-16-le"))
+
+        if os.name != "nt":
+            self.skipTest("Exercises the Win32 owner cache")
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE) as clipboard, \
+                patch.object(self.win, "winId", side_effect=[FAKE_HWND, CHANGED_HWND]):
+            self.assertTrue(self.win.copy_password("secret"))
+            self.assertEqual(self.win.clipboard_owner, FAKE_HWND)
+            self.assertTrue(self.win.clear_clipboard())
+            clipboard.assert_called_with(FAKE_HWND, expected_sequence=CLIPBOARD_SEQUENCE)
+            self.assertIsNone(self.win.clipboard_owner)
+
+    def test_unpaired_surrogates_rejected_in_key1_and_key2_profile_dialog(self):
+        w = self.w
+        self.assertFalse(matches_key(UNPAIRED_SURROGATE, self.win.appkey))
+        attempts = []
+
+        def submit():
+            dialog = self.app.activeModalWidget()
+            current, new, repeat = dialog.findChildren(SecretField)
+            button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Change Key 1")
+            feedback = dialog.findChild(NotificationBanner)
+            current.entry.setText("master")
+            new.entry.setText(UNPAIRED_SURROGATE)
+            repeat.entry.setText(UNPAIRED_SURROGATE)
+            button.click()
+            attempts.append((dialog.isVisible(), feedback.message.text()))
+            dialog.reject()
+
+        QTimer.singleShot(0, submit)
+        w.change_master_key()
+        self.assertEqual(len(attempts), 1)
+        self.assertTrue(attempts[0][0])
+        self.assertTrue(attempts[0][1])
+
+        manager = w.settings.profiles
+        dialog = ProfileDialog(manager, None)
+        dialog.name.setText("Valid Name")
+        dialog.key.entry.setText(UNPAIRED_SURROGATE)
+        self.assertFalse(dialog.save.isEnabled())
+        dialog.accept()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+        dialog.name.setText(UNPAIRED_SURROGATE)
+        dialog.key.entry.setText("valid")
+        self.assertFalse(dialog.save.isEnabled())
+        dialog.deleteLater()
+
+        w.vault["key2_profiles"].append({"id": engine.new_id(), "name": "Bad", "key": UNPAIRED_SURROGATE})
+        manager.refresh()
+        self.assertIn(INVALID_KEY, manager.tree.topLevelItem(0).text(FINGERPRINT_COLUMN))
+
+        self.win.reset()
+        gate = self.win.gate
+        gate.set_path(str(self.path), creating=True)
+        gate.key.entry.setText(UNPAIRED_SURROGATE)
+        gate.confirm_key.entry.setText(UNPAIRED_SURROGATE)
+        gate.submit()
+        self.assertIsNone(self.win.workspace)
+        self.assertFalse(any(self.win.appkey))
+        self.assertEqual(gate.banner.badge.property("severity"), "warning")
+
+    def test_theme_studio_flushes_on_lock_and_close_and_keeps_ignored_warning(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.settings)
+        view = w.settings.studio
+        ignored = dict(background=CUSTOM_BACKGROUND, text="bad", future=CUSTOM_ACCENT)
+        view.colors.setPlainText(json.dumps(ignored))
+        QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
+        self.assertIn("2 unsupported", view.feedback.text())
+        self.await_worker()
+
+        first = dict(accent=CUSTOM_ACCENT)
+        view.colors.setPlainText(json.dumps(first))
+        self.assertTrue(view.debounce.isActive())
+        self.win.lock()
+        self.await_worker()
+        self.assertIsNone(self.win.workspace)
+        self.assertEqual(self.saved_vault()["settings"]["custom_colors"], first)
+
+        vault = self.saved_vault()
+        self.win.appkey[:] = b"master"
+        self.win.open_vault(str(self.path), vault)
+        w2 = self.win.workspace
+        w2.tabs.setCurrentWidget(w2.settings)
+        second = dict(accent=CUSTOM_THEME_ACCENT)
+        w2.settings.studio.colors.setPlainText(json.dumps(second))
+        self.assertTrue(w2.settings.studio.debounce.isActive())
+        self.win.close()
+        self.await_worker()
+        self.assertEqual(self.saved_vault()["settings"]["custom_colors"], second)
+
+    def test_key2_source_refresh_matches_profile_uuids_case_insensitively(self):
+        profile = {"id": engine.new_id(), "name": "Main", "key": "secret-key-2"}
+        profiles = [profile]
+        source = Key2Source(profiles, lambda _text: True)
+        account = {"id": engine.new_id(), "type": "account", "key2_profile_id": profile["id"].upper()}
+        source.load(account)
+        self.assertTrue(source.refresh(profile["id"].upper(), True))
+        profiles.clear()
+        self.assertTrue(source.refresh(profile["id"].upper(), True))
+        self.assertEqual(source.selector.currentData(), SESSION)
+        self.assertEqual(source.baseline, (SESSION, ""))
+        source.reset()
+        self.assertFalse(source.refresh(profile["id"].upper(), True))

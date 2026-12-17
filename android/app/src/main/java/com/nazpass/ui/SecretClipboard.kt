@@ -30,6 +30,7 @@ internal class SecretClipboard(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private var token: String? = null
     private var digest: ByteArray? = null
+    private var hasWindowFocus = false
     var copiedAt by mutableStateOf<Long?>(null)
         private set
     private val remainingMillis get() = copiedAt?.let { it + timeoutSeconds * SECOND - SystemClock.elapsedRealtime() } ?: 0L
@@ -58,6 +59,10 @@ internal class SecretClipboard(context: Context) {
         token = marker
         copiedAt = SystemClock.elapsedRealtime()
         refresh()
+    }
+
+    fun setWindowFocus(focused: Boolean) {
+        hasWindowFocus = focused
     }
 
     fun configure(seconds: Int) {
@@ -89,13 +94,15 @@ internal class SecretClipboard(context: Context) {
         val owned = token ?: return
         copiedAt = null
         try {
-            val description = manager.primaryClipDescription ?: return
-            if (description.extras?.getString(OWNER) == owned) {
-                val clipData = manager.primaryClip ?: return
-                val text = if (clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
+            val description = manager.primaryClipDescription
+            if (description == null) {
+                if (!hasWindowFocus) return
+            } else if (description.extras?.getString(OWNER) == owned) {
+                val clipData = manager.primaryClip ?: if (hasWindowFocus) null else return
+                val text = if (clipData != null && clipData.itemCount > PRIMARY_CLIP_ITEM_INDEX) {
                     clipData.getItemAt(PRIMARY_CLIP_ITEM_INDEX).text
                 } else null
-                if (clipData.description.extras?.getString(OWNER) == owned && text != null &&
+                if (clipData != null && clipData.description.extras?.getString(OWNER) == owned && text != null &&
                     MessageDigest.isEqual(digest, digestOf(text.toString()))) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
                     else manager.setPrimaryClip(ClipData.newPlainText("", ""))

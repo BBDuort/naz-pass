@@ -14,6 +14,16 @@ GMEM_MOVEABLE = 2
 WDA_NONE = 0x00
 WDA_MONITOR = 0x01
 WDA_EXCLUDEFROMCAPTURE = 0x11
+CLIPBOARD_MONITOR_EXCLUDE_FORMAT = "ExcludeClipboardContentFromMonitorProcessing"
+CLIPBOARD_HISTORY_OPT_OUT_FORMAT = "CanIncludeInClipboardHistory"
+CLIPBOARD_CLOUD_OPT_OUT_FORMAT = "CanUploadClipboardDataToCloud"
+CLIPBOARD_MONITOR_EXCLUDE_DATA = b"\x01"
+CLIPBOARD_OPT_OUT_DWORD = b"\x00\x00\x00\x00"
+CLIPBOARD_PRIVACY_FORMATS = (
+    (CLIPBOARD_MONITOR_EXCLUDE_FORMAT, CLIPBOARD_MONITOR_EXCLUDE_DATA),
+    (CLIPBOARD_HISTORY_OPT_OUT_FORMAT, CLIPBOARD_OPT_OUT_DWORD),
+    (CLIPBOARD_CLOUD_OPT_OUT_FORMAT, CLIPBOARD_OPT_OUT_DWORD),
+)
 HEADLESS_PLATFORMS = {"offscreen", "minimal"}
 GATE_SETTINGS_ORG = "NazPass"
 GATE_SETTINGS_APP = "NazPass"
@@ -70,10 +80,14 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
             raise OSError("Could not empty clipboard")
         if text is None:
             return True
-        private = user.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
-        if not private:
-            raise OSError("Could not register clipboard privacy format")
-        for fmt, data in ((private, b"\x01"), (CF_UNICODETEXT, (text + "\0").encode("utf-16-le"))):
+        entries = []
+        for name, payload in CLIPBOARD_PRIVACY_FORMATS:
+            fmt = user.RegisterClipboardFormatW(name)
+            if not fmt:
+                raise OSError("Could not register clipboard privacy format")
+            entries.append((fmt, payload))
+        entries.append((CF_UNICODETEXT, (text + "\0").encode("utf-16-le")))
+        for fmt, data in entries:
             block = kernel.GlobalAlloc(GMEM_MOVEABLE, len(data))
             if not block:
                 raise OSError("Clipboard allocation failed")

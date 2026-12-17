@@ -20,11 +20,13 @@ from .theme import TOKENS
 from .transitions import FadeStack, FadeTabs
 from .tree_move import item_ancestors
 from .vault_saves import VaultSaves, clear_containers
-from .widgets import SecretField, add_button, confirm, size_explorer_splitter
+from .widgets import SecretField, add_button, confirm, encode_utf8_bytes, size_explorer_splitter
 
 
 def matches_key(text, master):
-    candidate = bytearray(text, "utf-8")
+    candidate = encode_utf8_bytes(text)
+    if candidate is None:
+        return False
     try:
         return hmac.compare_digest(candidate, master)
     finally:
@@ -108,6 +110,8 @@ class Workspace(QWidget):
 
     def setting_changed(self, key):
         self.window.apply_settings(self.vault["settings"], key)
+        if self.window.workspace is not self:
+            return
         if key == "auto_save" and self.saves.automatic:
             self.saves.error = None
         self.mark_dirty()
@@ -299,7 +303,10 @@ class Workspace(QWidget):
         feedback = NotificationBanner()
         layout.addWidget(feedback)
 
+        key = None
+
         def submit():
+            nonlocal key
             if not matches_key(current.entry.text(), self.window.appkey):
                 feedback.notify("Current master key is incorrect.", "warning")
             elif not new.entry.text():
@@ -309,23 +316,30 @@ class Workspace(QWidget):
             elif matches_key(new.entry.text(), self.window.appkey):
                 feedback.notify("The new Key 1 must differ from the current Key 1.", "warning")
             else:
-                dialog.accept()
-                return
+                candidate = encode_utf8_bytes(new.entry.text())
+                if candidate is None:
+                    feedback.notify("New master key contains invalid UTF-8 characters.", "warning")
+                else:
+                    key = candidate
+                    dialog.accept()
+                    return
             shake.trigger()
 
         actions = QHBoxLayout()
         add_button(actions, "Cancel", dialog.reject)
         add_button(actions, "Change Key 1", submit).setDefault(True)
         layout.addLayout(actions)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            key = bytearray(new.entry.text(), "utf-8")
-        else:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        if accepted and key is None:
+            key = encode_utf8_bytes(new.entry.text())
+        if not accepted and key is not None:
+            key[:] = bytes(len(key))
             key = None
         current.reset()
         new.reset()
         repeat.reset()
         dialog.deleteLater()
-        if key is not None:
+        if accepted and key is not None:
             self.write_vault(key)
 
     def save(self):

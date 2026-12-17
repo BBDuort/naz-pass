@@ -43,6 +43,10 @@ The encrypted file holds all vault data, vault settings, saved themes and Key 2 
 
 The Gate header switches between Carbon (`carbon`, the default) and Clean Light (`clean_light`). Desktop stores the local `gate_theme` preference in Qt `QSettings` and Android uses `SharedPreferences`. Unlock applies the vault palette and timers. Lock and idle expiry restore the local Gate palette and stop the idle timer. Changing clipboard expiry recalculates the time left from the original copy. Expiry still checks clipboard ownership.
 
+Desktop tracks the last activity with a monotonic clock and checks the idle deadline on activation and before accepting input, so sleep/wake or queued input cannot renew an expired session. Shortening `idle_lock_minutes` schedules the remaining time against inactivity already elapsed and locks immediately if overdue.
+
+Windows clipboard writes include `ExcludeClipboardContentFromMonitorProcessing` plus zero-valued DWORDs for `CanIncludeInClipboardHistory` and `CanUploadClipboardDataToCloud`. Clearing checks the clipboard sequence and retains the copy operation's owner `HWND` across `WinIdChange` events.
+
 The Gate always requests screenshot protection. The unlocked window and its dialogs follow `protect_screenshots` immediately. On Windows, `SetWindowDisplayAffinity` requests `WDA_EXCLUDEFROMCAPTURE` with a fallback to `WDA_MONITOR`, and uses `WDA_NONE` when disabled. This is best effort and depends on platform support. On Android the activity toggles `FLAG_SECURE` and Compose dialogs use the matching secure policy.
 
 ### Shared color tokens
@@ -64,6 +68,8 @@ The Gate always requests screenshot protection. The unlocked window and its dial
 The selector lists the six presets followed by saved themes in vault order. Three dots preview background, surface and accent. Unsaved overrides on a preset or an unknown ID display **Custom**. Selecting a theme clears overrides. The eleven labeled swatches open a desktop `QColorDialog` with live preview or an Android sheet with RGB sliders and hex input. Cancel leaves the stored colors unchanged.
 
 The monospace editor starts with the resolved palette as two-space-indented JSON. Each edit must parse as an object with unique keys and string values. Invalid text stays in the field with inline feedback and cancels pending application. After a 180 ms pause, a valid edit updates only differences from the base, including extra keys. The usual vault save policy applies. **Reset** discards the draft and overrides. **Copy JSON** uses the managed clipboard.
+
+Desktop flushes pending valid JSON on manual lock, idle lock and close; Android flushes it before Key 1 rotation, manual lock and idle lock. These edits follow the usual vault save policy. Desktop keeps unsupported-token feedback after the debounced commit.
 
 **Save Theme** proposes the first available numbered name and selects the new UUID. **Update** writes changes to the selected saved theme. Both store a resolved palette, clear overrides and draw a confirmation checkmark. **Rename** preserves the ID and list position. Confirmed deletion of the active theme returns to Carbon.
 
@@ -104,7 +110,7 @@ An account with `mode` set to `manual` stores a nonempty UTF-8 password. Its `co
 
 `NazPass` reads the theme from the open vault. Done submits the master key, with Next moving to confirmation during creation. The SAF recent-document pointer and its clear action remain available without unlocking. The Compose saveable state registry stays disabled for private fields.
 
-`WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. `ThemeDraft` validates text with `VaultJson.parse` and `readSettings`. A save or tab switch applies pending valid changes. Session teardown clears the draft. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. Shortening either interval can expire it immediately.
+`WorkspaceState` tracks Accounts, Notepad and Settings separately from the two folder browsers. `Settings` copies individual fields on the current `VaultSettings`, preserving extensions. `ThemeDraft` validates text with `VaultJson.parse` and `readSettings`. A save or tab switch applies pending valid changes. Session teardown clears the draft. Valid timer input takes effect immediately. `IdleTimer` measures inactivity from the last interaction using elapsed real time. `SecretClipboard` measures from the original copy and checks both its ownership marker and the content digest before clearing. An empty foreground clipboard releases the token and wipes the digest; unavailable background access retains them for retry. Shortening either interval can expire it immediately.
 
 ### Android presentation and motion
 

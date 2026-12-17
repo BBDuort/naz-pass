@@ -16,7 +16,7 @@ from .transitions import remaining_page_fade
 
 
 APP_NAME = "NazPass"
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.0.1"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 FILE_FILTER = "All Files (*)"
 PRIVATE_DIALOG = QFileDialog.Option.DontUseNativeDialog
@@ -36,6 +36,21 @@ def size_explorer_splitter(splitter):
     for index, stretch in enumerate(EXPLORER_SPLITTER_STRETCH):
         splitter.setStretchFactor(index, stretch)
     splitter.setSizes(TOKENS["explorer_sizes"])
+
+
+def encode_utf8_bytes(text):
+    try:
+        return bytearray(text, "utf-8")
+    except UnicodeEncodeError:
+        return None
+
+
+def valid_utf8(text):
+    encoded = encode_utf8_bytes(text)
+    if encoded is None:
+        return False
+    encoded[:] = bytes(len(encoded))
+    return True
 
 
 def make_line_edit(text="", *, placeholder="", mono=False):

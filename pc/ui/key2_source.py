@@ -19,8 +19,26 @@ SESSION_DETAIL = "Manual / Unsaved"
 INVALID_KEY = "Invalid key text"
 
 
+def same_profile_id(left, right):
+    if not left or not right:
+        return False
+    if left in (CUSTOM, SESSION) or right in (CUSTOM, SESSION):
+        return left == right
+    return left.lower() == right.lower()
+
+
 def find_profile(profiles, profile_id):
-    return next((profile for profile in profiles if profile["id"].lower() == profile_id.lower()), None)
+    if not profile_id or profile_id in (CUSTOM, SESSION):
+        return None
+    target = profile_id.lower()
+    return next((profile for profile in profiles if profile["id"].lower() == target), None)
+
+
+def safe_fingerprint(key):
+    try:
+        return engine.fingerprint(key)
+    except engine.VaultError:
+        return INVALID_KEY
 
 
 def source_name(account, profiles):
@@ -41,11 +59,7 @@ class FingerprintBadge(QLabel):
         self.show_key("")
 
     def show_key(self, key):
-        try:
-            value = engine.fingerprint(key)
-        except engine.VaultError:
-            value = INVALID_KEY
-        self.setText(f"{FINGERPRINT_TITLE}  {value}")
+        self.setText(f"{FINGERPRINT_TITLE}  {safe_fingerprint(key)}")
 
 
 class Key2Source(QWidget):
@@ -98,6 +112,9 @@ class Key2Source(QWidget):
         self.baseline = self.snapshot()
 
     def populate(self, source):
+        profile = find_profile(self.profiles, source)
+        if profile is not None:
+            source = profile["id"]
         with QSignalBlocker(self.selector):
             self.selector.clear()
             for profile in self.profiles:
@@ -111,10 +128,10 @@ class Key2Source(QWidget):
 
     def refresh(self, profile_id, key_changed):
         source = self.selector.currentData()
-        selected = source == profile_id
+        selected = same_profile_id(source, profile_id)
         removed = find_profile(self.profiles, profile_id) is None
         fallback = self.default_source() if self.new_account else SESSION
-        if removed and self.baseline[0] == profile_id:
+        if removed and self.baseline is not None and same_profile_id(self.baseline[0], profile_id):
             self.baseline = (fallback, "")
         if selected and removed:
             source = fallback

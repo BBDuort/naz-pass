@@ -105,9 +105,42 @@ class SecretClipboardTest {
         assertEquals(OTHER_CLIP_OWNER, manager.primaryClipDescription!!.label)
     }
 
+    @Test fun emptyClipboardWipesTokenAndDigestOnlyWhenWindowHasFocus() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val manager = clipboard.manager
+        val shadow = Shadow.extract<BackgroundClipboardShadow>(manager)
+        val tokenField = SecretClipboard::class.java.getDeclaredField("token").apply { isAccessible = true }
+        val digestField = SecretClipboard::class.java.getDeclaredField("digest").apply { isAccessible = true }
+
+        clipboard.setWindowFocus(false)
+        clipboard.copy(TEST_SECRET)
+        val backgroundDigest = digestField.get(clipboard) as ByteArray
+        shadow.descriptionVisible = false
+        clipboard.clear()
+        assertNotNull(tokenField.get(clipboard))
+        assertNotNull(digestField.get(clipboard))
+        assertTrue(backgroundDigest.any { it != ERASED_ZERO })
+
+        shadow.descriptionVisible = true
+        clipboard.refresh()
+        assertNull(tokenField.get(clipboard))
+        assertNull(digestField.get(clipboard))
+        assertTrue(backgroundDigest.all { it == ERASED_ZERO })
+
+        clipboard.setWindowFocus(true)
+        clipboard.copy(TEST_SECRET)
+        val foregroundDigest = digestField.get(clipboard) as ByteArray
+        shadow.descriptionVisible = false
+        clipboard.clear()
+        assertNull(tokenField.get(clipboard))
+        assertNull(digestField.get(clipboard))
+        assertTrue(foregroundDigest.all { it == ERASED_ZERO })
+    }
+
     private companion object {
         const val PROGRESS_TOLERANCE = 0.0001f
         const val EXPIRED = 0
+        const val ERASED_ZERO: Byte = 0
         const val TEST_SECRET = "test clipboard secret"
         const val OTHER_CLIP_OWNER = "another app"
     }

@@ -42,8 +42,21 @@ and deterministic generation.
 - Both apps default to locking after 5 minutes of inactivity and clearing
   secrets copied to the clipboard after 20 seconds. Both intervals are
   configurable per vault (`1–60` minutes for idle auto-lock and `5–300` seconds
-  for clipboard auto-clear) and stored inside the encrypted vault. Clipboard
+  for clipboard auto-clear) and stored inside the encrypted vault. Desktop
+  checks a monotonic idle deadline on activation and before accepting input,
+  preventing sleep/wake or queued input from renewing an expired session.
+  Shortening the idle interval accounts for inactivity already elapsed.
+- Windows clipboard writes request monitor exclusion and opt out of history
+  and cloud upload through `CanIncludeInClipboardHistory` and
+  `CanUploadClipboardDataToCloud`. Clearing retains the copy operation's
+  owner `HWND` across window ID changes and checks the clipboard sequence.
+  Android checks its ownership token and content digest before clearing;
+  an empty foreground clipboard releases the token and wipes the digest,
+  while unavailable background access preserves retry state. Clipboard
   managers and other apps can retain copies made before expiry.
+- Pending valid Theme Studio JSON edits are flushed before desktop manual
+  lock, idle lock and close, and before Android Key 1 rotation, manual lock
+  and idle lock. They follow the vault's normal save policy.
 - Both apps request OS screenshot and screen-recording protection whenever the
   Gate is shown. While a vault is unlocked, protection follows the in-vault
   `protect_screenshots` setting (default `true`) and is immediately restored on

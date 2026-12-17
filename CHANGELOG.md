@@ -4,6 +4,33 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.0.1] - 2026-12-18
+
+### Fixed
+
+- Enforced a monotonic desktop idle auto-lock deadline before accepting input
+  and on activation, preventing sleep/wake or queued input bursts from
+  extending an expired session. Shortening `idle_lock_minutes` now accounts
+  for inactivity already elapsed.
+- Added Windows clipboard `CanIncludeInClipboardHistory` and
+  `CanUploadClipboardDataToCloud` opt-out formats alongside monitor exclusion.
+- Retained the Windows clipboard owner `HWND` from the copy operation so
+  clipboard clearing uses the same owner across `WinIdChange` events.
+- Cleared Android `SecretClipboard` ownership tokens and wiped content digests
+  when the foreground clipboard is empty, while preserving retry state when
+  background clipboard access is unavailable.
+- Flushed pending valid desktop Theme Studio JSON edits on manual Lock, idle
+  Lock, and Close before applying the normal vault save policy.
+- Flushed pending valid Android Theme Studio JSON edits before Key 1 rotation,
+  manual Lock, and idle Lock, and included them in unsaved-change detection.
+- Kept the desktop Theme Studio unsupported-token warning visible after the
+  180 ms debounced commit.
+- Guarded desktop Key 1 unlock, creation, and rotation, plus the Key 2 Profile
+  dialog, against unpaired UTF-8 surrogates.
+- Matched profile UUIDs without regard to case in desktop `Key2Source.refresh()`.
+- Preserved the just-pushed Android Notepad undo/redo snapshot by evicting
+  opposite-stack history first when enforcing the two-million-character cap.
+
 ## [4.0.0] - 2026-12-17
 
 ### Added

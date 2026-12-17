@@ -6,10 +6,10 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .key2_source import FINGERPRINT_TITLE, KEY_TITLE, FingerprintBadge, find_profile
+from .key2_source import FINGERPRINT_TITLE, KEY_TITLE, FingerprintBadge, find_profile, safe_fingerprint
 from .motion import Shake
 from .theme import TOKENS
-from .widgets import SecretField, add_button, confirm, make_line_edit
+from .widgets import SecretField, add_button, confirm, make_line_edit, valid_utf8
 
 
 PROFILES_TITLE = "Key 2 Profiles"
@@ -70,13 +70,21 @@ class ProfileDialog(QDialog):
         self.save.setProperty("primary", True)
         layout.addLayout(actions)
         self.name.textChanged.connect(self.validate)
+        self.key.entry.textChanged.connect(self.validate)
         self.validate()
 
+    def valid(self):
+        return (
+            bool(self.name.text().strip())
+            and valid_utf8(self.name.text())
+            and valid_utf8(self.key.entry.text())
+        )
+
     def validate(self):
-        self.save.setEnabled(bool(self.name.text().strip()))
+        self.save.setEnabled(self.valid())
 
     def accept(self):
-        if self.name.text().strip():
+        if self.valid():
             super().accept()
         else:
             self.shake.trigger()
@@ -142,7 +150,7 @@ class ProfileManager(QWidget):
         for profile in self.vault["key2_profiles"]:
             profile_id = profile["id"]
             references = account_count(counts[profile_id.lower()])
-            item = QTreeWidgetItem(self.tree, [profile["name"], engine.fingerprint(profile["key"]), references])
+            item = QTreeWidgetItem(self.tree, [profile["name"], safe_fingerprint(profile["key"]), references])
             item.setData(NAME_COLUMN, PROFILE_ROLE, profile_id)
             if profile_id == select_id:
                 self.tree.setCurrentItem(item)

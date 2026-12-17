@@ -75,7 +75,10 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         private set
     var notice by mutableStateOf(documents.writeNotice(document))
         private set
-    val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true
+    private val themeDraftPending get() = vault?.settings?.let { settings ->
+        navigation.themeDraft.input?.colors?.let { settings.withColors(it) != settings }
+    } == true
+    val hasUnsavedChanges get() = dirty || navigation.noteDraft?.changed == true || navigation.entry?.changed == true || themeDraftPending
 
     fun observeScreenshotProtection(observer: (Boolean) -> Unit) {
         screenshotProtectionObserver = observer
@@ -173,6 +176,15 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         return true
     }
 
+    private fun flushTheme(save: Boolean = true) {
+        val draft = navigation.themeDraft
+        val colors = draft.input?.colors ?: return
+        val data = vault ?: return
+        val next = data.settings.withColors(colors)
+        if (next != data.settings) update(data.copy(settings = next), save = save)
+        draft.clear()
+    }
+
     private fun flushNote(save: Boolean = true) {
         saves.deferNote(false)
         val draft = navigation.noteDraft ?: return
@@ -220,7 +232,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     fun save() {
         if (busy || !touch()) return
         val target = document ?: return
-        navigation.themeDraft.apply(this)
+        flushTheme(save = false)
         flushNote(save = false)
         val data = vault ?: return
         notice = null
@@ -270,6 +282,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     private fun write(replacement: String) {
         val target = document ?: return
+        flushTheme(save = false)
         flushNote(save = false)
         val snapshot = vault ?: return
         val expectedRevision = saves.revision ?: return
@@ -393,6 +406,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         if (vault == null || checkDeadline() || busy) return
         navigation.drag.cancel()
         navigation.entry?.cancelGeneration()
+        flushTheme()
         flushNote()
         when {
             saving -> pendingLock = confirm
@@ -406,6 +420,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private fun lock(minutes: Int?) {
         if (lockedCommit != null || vault == null && saving) return
         pendingLock = null
+        flushTheme()
         flushNote()
         val background = saves.detach(minutes)
         val activeCommit = commit
