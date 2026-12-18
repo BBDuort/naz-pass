@@ -15,7 +15,7 @@
 
 ## Verification
 
-Run from the repository root in PowerShell with the [development prerequisites](README.md) installed. Confirm the branch is `dev` and each command succeeds.
+Run from the repository root in PowerShell with the [development prerequisites](README.md) installed. Confirm the active feature branch is based on `main` and each command succeeds. For an explicitly requested uncommitted review on `main`, confirm the requested base commit instead.
 
 ```powershell
 git branch --show-current

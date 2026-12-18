@@ -10,6 +10,8 @@ NazPass has two offline clients. They exchange one encrypted vault file and shar
 | `scripts/` | Source hygiene checks |
 | `build_apps.py` | Packages the PyInstaller desktop executable and Android debug APK into `app/` with versioned filenames; reads the desktop version without importing the UI and verifies the Android version matches |
 
+Desktop packaging removes `build/desktop/` in a `finally` block, including after failure or interruption, and removes `build/` when empty. After a successful build produces its output, each target prunes other numeric-version NazPass binaries for that platform from `app/`. Pruning skips directories, symbolic links and unrelated files, including the vault; failed builds retain earlier binaries.
+
 ## Shared engine contracts
 
 - **Vault data** — `vault_schema.py` and `VaultSchema.kt` validate the decrypted model and migrate older vaults in memory. `vault_json.py` and `VaultJson.kt` handle strict JSON. Android maps typed objects to JSON in `VaultData.kt`, shares UTF-8 and PBKDF2 helpers in `Encoding.kt`, and defines `VaultError` in `VaultError.kt` (`vault_json.py` on desktop, re-exported by `vault_crypto.py`).
