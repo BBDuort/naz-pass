@@ -71,7 +71,7 @@ instructions.
 | `pc/` | Python engine, PyQt6 desktop UI, and pytest suite |
 | `android/` | Kotlin engine, Jetpack Compose UI, Gradle wrapper, and JVM unit tests |
 | `spec/` | Shared test vectors and the Python side of the live interoperability test |
-| `scripts/` | Source hygiene checks (`check_comments.py`) |
+| `scripts/` | Source hygiene (`check_comments.py`) and the single-command verification gate (`verify.py`) |
 | `build_apps.py` | Desktop and Android packaging script |
 | `ARCHITECTURE.md` | System architecture, v4 vault contract, and UI parity map |
 | `SECURITY.md` | Security policy, threat model, and vulnerability reporting |
