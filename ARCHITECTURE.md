@@ -42,11 +42,17 @@ Packaging removes `build/desktop/` in `finally` even on failure/interruption, th
 | `idle_lock_minutes` | `5` | Integer 1–60 |
 | `clipboard_clear_seconds` | `20` | Integer 5–300 |
 
-Only local state: non-secret `gate_theme` (`carbon` default/`clean_light`) in Qt `QSettings`/Android `SharedPreferences`; Android SAF recent URI/post-lock notice in `SharedPreferences`, transient encrypted journal in `noBackupFilesDir`. No external settings/secondary vault. Gate toggle selects palette; unlock applies vault palette/timers; lock/idle restores Gate defaults/stops idle timer.
+Outside the vault, Qt `QSettings` and Android `SharedPreferences` keep the non-secret `gate_theme` (`carbon` by default or `clean_light`). Android also keeps the recent SAF document pointer and post-lock notice in preferences, the transient encrypted journal in `noBackupFilesDir` and, on opt-in, the [Quick-Unlock record](#android-quick-unlock) and Keystore alias. There is no separate settings file or secondary vault. Unlock applies the vault palette and timers. Lock restores Gate defaults and stops the idle timer.
 
 - **Idle:** desktop monotonic last-activity deadline checks activation/before input; sleep-wake/queued input cannot renew expired sessions. Android `IdleTimer` uses elapsed real time. Timer edits apply immediately, counting elapsed inactivity; overdue shorter deadlines lock immediately.
 - **Clipboard:** expiry/timeout edits count from original copy. Windows writes `ExcludeClipboardContentFromMonitorProcessing`, zero DWORDs `CanIncludeInClipboardHistory`/`CanUploadClipboardDataToCloud`; clearing checks sequence, caching copy-owner `HWND` across `WinIdChange`. Android `SecretClipboard` checks marker + digest; empty foreground clipboard releases token/wipes digest; unavailable background access retains both for retry. Shorter expiry may clear immediately.
 - **Capture:** Gate always protected; unlocked window/dialogs follow setting immediately. Windows best-effort `SetWindowDisplayAffinity`: `WDA_EXCLUDEFROMCAPTURE` → `WDA_MONITOR` fallback, disabled `WDA_NONE`. Android activity `FLAG_SECURE` matches Compose dialog policy.
+
+### Android Quick-Unlock
+
+- `MainActivity` hosts AndroidX Biometric as a `FragmentActivity`. `BiometricHost.kt` requests a strong biometric for one cipher operation. `QuickUnlock.kt` accepts only the pending cipher. `VaultSession` checks the document, generation and idle deadline before using the live master key. Lock, rotation and host teardown cancel pending prompts.
+- `QuickUnlockKeys.kt` requires hardware-backed Android Keystore AES-256-GCM and hardware-enforced authentication. `QuickUnlockStore.kt` atomically writes only the exact persistent SAF URI, IV and authenticated ciphertext of UTF-8 Key 1 to `noBackupFilesDir/quick-unlock`. The URI is also GCM associated data. The record determines opt-in without a preference or v4 schema change.
+- Settings enables or deletes the binding. Gate keeps password entry and passes a temporary key through the existing open worker after biometric success. Both foreground and post-lock rotation success clear the binding. See [Quick-Unlock security](SECURITY.md#android-quick-unlock) for invalidation and trust limits.
 
 ### Palettes and Theme Studio
 

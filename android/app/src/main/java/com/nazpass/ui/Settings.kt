@@ -37,6 +37,16 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
             HorizontalDivider()
             Heading(Ui.security)
             Toggle(Ui.protectScreenshots, settings.protectScreenshots) { update { copy(protectScreenshots = it) } }
+            if (session.document?.hasPersistentAccess == true) {
+                val quick = session.quickUnlock
+                Hint(Ui.quickUnlockHint)
+                if (quick.enabled || quick.cleanupFailed) {
+                    Action(Ui.disableQuickUnlock) { quick.disable() }
+                } else {
+                    Action(Ui.enableQuickUnlock, quick.available && !session.busy, act = session::enrollBiometrics)
+                }
+                quick.status?.let { Hint(it) }
+            }
             Action(Ui.rotate, session.canRotate, act = rotate)
         }
     }

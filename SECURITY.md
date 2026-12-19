@@ -15,7 +15,7 @@ and deterministic generation.
 - Authenticated encryption protects vault contents at rest, including when
   someone obtains a copy. An attacker with the file can try to guess Key 1
   offline. Use a strong, unique Key 1 and keep it separate from the vault.
-  Losing Key 1 prevents vault recovery.
+  NazPass has no Key 1 recovery service.
 - Use separate strong Key 2 values. Someone who obtains a Key 2 and knows the
   recipe inputs can reproduce the associated generated secrets. Saving Key 2
   profiles, per-account custom Key 2 overrides, or manually entered passwords
@@ -66,15 +66,40 @@ and deterministic generation.
   `WDA_MONITOR` fallback, and `WDA_NONE` when disabled) on the main window and
   dialogs on a best-effort basis depending on OS support. Linux and macOS do not
   provide equivalent Qt-level capture blocking.
-- Local persistence outside the encrypted vault is strictly limited to
-  non-secret operational state: the local Gate theme preference (`gate_theme`:
-  `carbon` or `clean_light`) stored in Qt `QSettings` on desktop and
-  `SharedPreferences` on Android, plus on Android the Storage Access Framework
-  (SAF) recent-document URI pointer and post-lock write status notice in
-  `SharedPreferences` and the transient encrypted write-recovery journal in
+- Outside the vault, Qt `QSettings` on desktop and `SharedPreferences` on Android
+  store the non-secret Gate theme (`gate_theme`, either `carbon` or `clean_light`).
+  Android preferences also hold the Storage Access Framework (SAF) recent
+  document pointer and post-lock write notice. Android keeps the transient
+  encrypted recovery journal and any opt-in Quick-Unlock record in
   `noBackupFilesDir`. Android disables app backup (`allowBackup="false"`,
   `fullBackupContent="false"`, and `data_extraction_rules.xml`). Vault
   documents saved through a storage provider follow that provider's policies.
+
+## Android Quick-Unlock
+
+Quick-Unlock is off by default. Enabling it lets anyone with a strong
+biometric already enrolled on this device open the selected vault. Use it
+only on a trusted device. Keep Key 1 separately for password entry, device
+loss and transfer. Windows PC remains strictly Key 1 password-only.
+
+Android requires persistent SAF access and a hardware-backed Android Keystore
+AES-256-GCM key with hardware-enforced authentication. Each wrap and unwrap
+requires a fresh `BIOMETRIC_STRONG` prompt with the operation's `CryptoObject`.
+There is no device PIN, pattern, device password or timed authorization.
+Changing biometric enrollment invalidates the key. Cancellation, lockout or
+unavailable hardware leaves Key 1 entry usable.
+
+The app-private, non-backed-up record contains only the visible document URI,
+GCM IV and authenticated ciphertext of Key 1. The URI also authenticates the
+binding as associated data. Copying the file alone does not transfer the
+Keystore key. Key 1 becomes available in app memory during unlock, so a
+compromised device or process remains a risk.
+
+NazPass deletes the record and Keystore alias on disable, clearing the recent
+document, switching vaults, or a committed Key 1 change, including completion
+after lock. It also clears them on detected invalidation, missing enrollment,
+corrupt or mismatched records, or failed unwrap. A stale Key 1 rejected after
+an external rotation requires password entry and fresh opt-in.
 
 ## Reporting a vulnerability
 

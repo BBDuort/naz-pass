@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.nazpass.engine.DEFAULT_PROTECT_SCREENSHOTS
+import com.nazpass.engine.INCORRECT_VAULT_KEY
 import com.nazpass.engine.NoteNode
 import com.nazpass.engine.THEME_CARBON
 import com.nazpass.engine.THEME_CLEAN_LIGHT
@@ -34,8 +35,12 @@ internal enum class NoticeSeverity { Info, Warning, Error, Success }
 
 internal data class SessionNotice(val message: String, val severity: NoticeSeverity)
 
-internal class VaultSession(application: Application) : AndroidViewModel(application) {
+internal class VaultSession @JvmOverloads constructor(
+    application: Application,
+    quickUnlockStore: QuickUnlockStore = QuickUnlockStore(application),
+) : AndroidViewModel(application) {
     private val documents = VaultDocuments(application)
+    val quickUnlock = QuickUnlock(quickUnlockStore)
     val clipboard = SecretClipboard(application)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val idle: IdleTimer = IdleTimer(::expire)
@@ -108,7 +113,11 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     fun select(uri: Uri?, create: Boolean) {
         if (uri == null || busy || vault != null) return
         try {
-            document = documents.select(uri)
+            val selected = documents.select(uri)
+            quickUnlock.cancel()
+            if (create || (document != null && document?.uri != selected.uri)) quickUnlock.disable()
+            document = selected
+            quickUnlock.refresh(selected)
             creating = create
             generation++
             notice = if (create) null else documents.writeNotice(document)
@@ -120,6 +129,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
 
     fun forgetRecent() {
         if (busy || vault != null || !hasRecentDocument) return
+        quickUnlock.disable()
         val forgotten = documents.forgetRecent()
         hasRecentDocument = false
         if (forgotten != null && document?.uri == forgotten) {
@@ -209,7 +219,28 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
             notice = SessionNotice(Ui.mismatch, NoticeSeverity.Warning)
             return
         }
-        run(password.toCharArray(), work = { key, active ->
+        quickUnlock.cancel()
+        open(target, password.toCharArray(), create, biometric = false)
+    }
+
+    fun enrollBiometrics() {
+        val target = document ?: return
+        val started = generation
+        quickUnlock.enroll(target, valid = {
+            !checkDeadline() && !busy && vault != null && started == generation && document == target
+        }) { master }
+    }
+
+    fun unlockWithBiometrics() {
+        val target = document ?: return
+        val started = generation
+        quickUnlock.unlock(target, valid = {
+            !busy && vault == null && !creating && started == generation && document == target
+        }) { key -> open(target, key.copyOf(), create = false, biometric = true) }
+    }
+
+    private fun open(target: Document, password: CharArray, create: Boolean, biometric: Boolean) {
+        run(password, biometric = biometric, work = { key, active ->
             if (create) {
                 val data = emptyVault()
                 OpenedVault(data, documents.write(target, key, data, true, checkActive = active))
@@ -286,6 +317,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         flushNote(save = false)
         val snapshot = vault ?: return
         val expectedRevision = saves.revision ?: return
+        quickUnlock.cancel()
         val writeCommit = VaultCommit(rotating = true)
         run(replacement.toCharArray(), writeCommit = writeCommit, work = { key, active ->
             documents.write(target, key, snapshot, false, expectedRevision, beforeCommit = writeCommit::begin, checkActive = active)
@@ -331,6 +363,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
     private fun <T> run(
         key: CharArray,
         writeCommit: VaultCommit? = null,
+        biometric: Boolean = false,
         work: (CharArray, () -> Unit) -> T,
         done: (T) -> Unit,
     ) {
@@ -364,6 +397,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     if (started == generation) checkDeadline()
                     if (started != generation && started != lockedCommit) return@withContext
                     try {
+                        if (writeCommit != null && result.isSuccess) quickUnlock.disable()
                         if (started == lockedCommit && writeCommit != null) {
                             val outcome = writeCommit.outcome(commitTimeout, result.exceptionOrNull())
                             notice = outcome
@@ -380,6 +414,9 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
+                        if (biometric && failure is VaultError && failure.message == INCORRECT_VAULT_KEY) {
+                            quickUnlock.disable(Ui.biometricReset)
+                        }
                         if (writeCommit != null) saves.rotationFailed(failure)
                         val message = when (failure) {
                             is VaultError -> failure.message ?: Ui.fileError
@@ -450,6 +487,7 @@ internal class VaultSession(application: Application) : AndroidViewModel(applica
         }
         clipboard.clear()
         clipboard.configure(CLIP_SECONDS)
+        quickUnlock.cancel()
     }
 
     override fun onCleared() {
