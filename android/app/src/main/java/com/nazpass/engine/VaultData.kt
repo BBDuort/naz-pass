@@ -47,6 +47,7 @@ data class AccountNode(
     val key2ProfileId: String = "",
     val customKey2: String = "",
     val extras: Map<String, Any?> = emptyMap(),
+    val uris: List<String> = emptyList(),
 ) : LeafNode {
     override val type = ACCOUNT_TYPE
 }
@@ -112,5 +113,6 @@ internal fun TreeNode.toJsonObject(depth: Int = 0): Map<String, Any?> = when (th
         if (derivation != LEGACY_DERIVATION || explicitLegacyDerivation) put(DERIVATION_FIELD, derivation)
         if (key2ProfileId.isNotEmpty()) put(KEY2_PROFILE_ID_FIELD, key2ProfileId)
         if (customKey2.isNotEmpty()) put(CUSTOM_KEY2_FIELD, customKey2)
+        if (uris.isNotEmpty()) put(URIS_FIELD, uris)
     }.withExtras(extras, ACCOUNT_KEYS)
 }

@@ -1,3 +1,5 @@
+from .account_folders import ensure_auto_saved_folder
+from .account_uris import AccountUri, normalize_uri, uri_matches
 from .generator import (
     DEFAULTS, DERIVATION_FIELD, DIGITS, FRAMED_DERIVATION, LEGACY_DERIVATION, LIMITS, LOOKALIKE_CHARACTERS, LOWER,
     MANUAL, POOLS, SYMBOLS, TOKENS, UPPER, WORDS, estimate_entropy, fingerprint, generate_password, generate_secret,
@@ -17,5 +19,5 @@ __all__ = [
     "VaultError", "default_settings", "delete_key2_profile", "empty_vault", "estimate_entropy",
     "fingerprint", "generate_password", "generate_secret", "load_vault", "load_vault_revision",
     "new_id", "next_custom_theme_name", "resolve_key2", "save_vault", "saved_key2", "set_saved_key2", "validate_vault",
-    "vault_revision",
+    "AccountUri", "ensure_auto_saved_folder", "normalize_uri", "uri_matches", "vault_revision",
 ]

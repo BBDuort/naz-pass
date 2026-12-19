@@ -275,6 +275,8 @@ class Workspace(QWidget):
             account.pop("key2_profile_id", None)
             account.pop("custom_key2", None)
         account.update(values)
+        if not account.get("uris"):
+            account.pop("uris", None)
         self.accounts_changed()
         with QSignalBlocker(self.explorer.search):
             self.explorer.search.clear()

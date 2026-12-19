@@ -26,6 +26,10 @@ class LiveVaultRoundTripTest {
         val accounts = work.children.map { it as AccountNode }
         assertEquals(DEFAULTS.keys + MANUAL, accounts.map { it.mode }.toSet())
         val manual = accounts.single { it.mode == MANUAL }
+        assertEquals(listOf("HTTPS://Example.org.:443/雪", "androidapp://com.example.app", "example.org:8443"), manual.uris)
+        assertEquals(manual.uris, accounts.first().uris)
+        assertTrue(accounts.drop(1).dropLast(1).all { it.uris.isEmpty() && URIS_FIELD !in it.toJsonObject() })
+        assertTrue(accounts.none { URIS_FIELD in it.extras })
         assertEquals(manual.customKey2, pc.resolveKey2(manual))
         assertTrue(manual.customKey2.isNotEmpty() && manual.key2ProfileId.isNotEmpty())
         assertTrue(pc.extras.isNotEmpty() && pc.settings.extras.isNotEmpty())

@@ -95,7 +95,7 @@ class AccountsTree(QWidget):
                 if query and any(children):
                     item.setExpanded(True)
             else:
-                fields = [node["label"], node["identifier"]]
+                fields = [node["label"], node["identifier"], *node.get("uris", [])]
                 for field in node["custom_fields"]:
                     fields.extend((field["key"], field["value"]))
                 visible = any(query in field.casefold() for field in fields)

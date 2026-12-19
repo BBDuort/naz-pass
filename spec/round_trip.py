@@ -17,6 +17,7 @@ VECTORS = Path(__file__).with_name("vectors.json")
 ANDROID_NOTE = "Updated on Android\r\nUnicode stays exact: 🔑\u2028e\u0301"
 ANDROID_VALUE = "Modified on Android 🔒"
 ANDROID_THEME_NAME = "Studio Renamed on Android"
+ACCOUNT_URIS = ["HTTPS://Example.org.:443/雪", "androidapp://com.example.app", "example.org:8443"]
 INITIAL_VERSION = engine.LIMITS["version"][0]
 
 
@@ -52,6 +53,9 @@ def fixture():
             password=password, note="Details\r\nSecond line\u2029", derivation=derivation, **overrides,
         ))
     accounts[0]["config"]["future_rules"] = {"opaque": [None, "🔒"]}
+    accounts[0]["uris"] = ACCOUNT_URIS
+    accounts[1]["uris"] = []
+    manual["uris"] = ACCOUNT_URIS
     work["children"] = [*accounts, manual]
     vault["identifiers"].append(identifier)
     vault["notes"]["children"] = [folder("Journal", vault["notes"]["children"])]
@@ -81,6 +85,9 @@ def verify(directory):
     expected = json.loads(plaintext)
     assert engine.load_vault(original, ORIGINAL_KEY) == expected
     assert plaintext == compact(expected)
+    accounts = expected["accounts"]["children"][0]["children"]
+    assert accounts[0]["uris"] == accounts[-1]["uris"] == ACCOUNT_URIS
+    assert all("uris" not in account for account in accounts[1:-1])
     expected["settings"]["auto_save"] = True
     expected["settings"]["protect_screenshots"] = not expected["settings"]["protect_screenshots"]
     expected["settings"]["custom_themes"][0]["name"] = ANDROID_THEME_NAME

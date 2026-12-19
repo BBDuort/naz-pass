@@ -170,14 +170,17 @@ class AccountEditor(QWidget):
         self.copy_password.setEnabled(matching)
         self.generate_button.setEnabled(can_generate)
         self.primary.setText(SAVE_ENTRY if manual or matching else GENERATE_AND_SAVE)
-        self.primary.setEnabled(matching or can_generate)
+        valid_uris = self.extra.valid_uris()
+        self.extra.uri_warning.setVisible(not valid_uris)
+        self.primary.setEnabled(valid_uris and (matching or can_generate))
 
     def copy_preview(self):
         if self.password.usable():
             return self.copy(self.password.entry.text())
 
     def snapshot(self):
-        return self.params(), self.extra.custom_fields(), self.password.snapshot(), self.extra.note.vault_text()
+        return (self.params(), self.extra.custom_fields(), self.password.snapshot(),
+                self.extra.note.vault_text(), self.extra.uris())
 
     def key_changed(self):
         self.password.conceal()
@@ -292,7 +295,7 @@ class AccountEditor(QWidget):
             self.generate(save=True)
 
     def save_entry(self):
-        if self.loading or not self.password.usable():
+        if self.loading or not self.password.usable() or not self.extra.valid_uris():
             return
         params = self.params()
         derivation = self.derivation(params)
@@ -301,7 +304,7 @@ class AccountEditor(QWidget):
         self.entry_ready.emit({
             **params, "config": self.generator.config_extras | params["config"],
             "custom_fields": self.extra.custom_fields(), "password": self.password.entry.text(),
-            "note": self.extra.note.vault_text(),
+            "note": self.extra.note.vault_text(), "uris": self.extra.uris(),
             **({} if self.generator.manual else self.keys.fields()),
         })
 

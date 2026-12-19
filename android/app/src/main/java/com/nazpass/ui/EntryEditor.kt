@@ -58,7 +58,7 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
                 if (!draft.manual) Action(if (draft.generating) Ui.generating else Ui.generate, canGenerate) {
                     session.generate(draft, draft.keys.resolved.toCharArray())
                 }
-                if (needsGeneration) Primary(Ui.generateAndSave, canGenerate, Modifier.weight(1f)) {
+                if (needsGeneration) Primary(Ui.generateAndSave, canGenerate && draft.validUris, Modifier.weight(1f)) {
                     session.generate(draft, draft.keys.resolved.toCharArray(), save)
                 } else Primary(Ui.saveEntry, !draft.generating && draft.canSave, Modifier.weight(1f), save)
             }
@@ -118,6 +118,17 @@ private fun Identity(session: VaultSession, data: VaultData, draft: EntryDraft) 
 
 @Composable
 private fun ExtraDetails(draft: EntryDraft) {
+    Text(Ui.uriExample, style = MaterialTheme.typography.bodySmall)
+    draft.uris.forEachIndexed { index, uri ->
+        EditorGroup {
+            Field(Ui.uri, uri, { value ->
+                draft.uris = draft.uris.toMutableList().apply { set(index, value) }
+            }, revealOnOpen = true)
+            Action(Ui.removeUri) { draft.uris = draft.uris.filterIndexed { position, _ -> position != index } }
+        }
+    }
+    if (!draft.validUris) Text(Ui.uriRequired, color = MaterialTheme.colorScheme.error)
+    Action(Ui.addUri) { draft.uris = draft.uris + "" }
     Field(Ui.accountNote, draft.note, { draft.note = it }, multiline = true, revealOnOpen = true)
     Text(Ui.customFields, style = MaterialTheme.typography.titleSmall)
     draft.fields.forEachIndexed { index, field ->

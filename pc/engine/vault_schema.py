@@ -14,7 +14,18 @@ MIN_WORD_LENGTH = min(map(len, WORDS))
 MAX_WORD_LENGTH = max(map(len, WORDS))
 INITIAL_VERSION = LIMITS["version"][0]
 ACCOUNT_FIELDS = {"type", "id", "label", "identifier", "mode", "config", "custom_fields", "password", "note"}
+ACCOUNT_ORDER = (
+    "id", "type", "label", "identifier", "version", "mode", "config", "custom_fields", "password", "note",
+    DERIVATION_FIELD, "key2_profile_id", "custom_key2", "uris",
+)
 VAULT_FIELDS = {"identifiers", "accounts", "notes", "presets"}
+
+
+class Account(dict):
+    def __missing__(self, key):
+        if key == "uris":
+            return self.setdefault(key, [])
+        raise KeyError(key)
 
 
 class Vault(dict):
@@ -99,6 +110,19 @@ def _read_account(node, legacy):
             raise VaultError("Manual passwords must contain text.")
     elif not _matches_password(node["password"], node["mode"], c):
         raise VaultError("Stored password does not match its generator settings.")
+    uris = node.get("uris", [])
+    if not isinstance(uris, list):
+        raise VaultError("Invalid account URI list.")
+    for uri in uris:
+        _text(uri)
+        if not uri.strip():
+            raise VaultError("Account URIs must contain text.")
+    if uris:
+        ordered = Account((key, node[key]) for key in ACCOUNT_ORDER if key in node)
+        ordered.update(node)
+        node = ordered
+    else:
+        node.pop("uris", None)
     if not isinstance(node["custom_fields"], list):
         raise VaultError("Invalid custom field list.")
     for field in node["custom_fields"]:
@@ -119,7 +143,7 @@ def _read_tree(node, title, seen, legacy=False, depth=0):
         validate_id(node.get("id"), seen)
     kind = node.get("type")
     if kind == "account" and title == "Accounts":
-        return _read_account(node.copy(), legacy)
+        return _read_account(Account(node), legacy)
     if kind == "note" and title == "Notes":
         if not {"type", "id", "name", "content"} <= node.keys():
             raise VaultError("Invalid note fields.")

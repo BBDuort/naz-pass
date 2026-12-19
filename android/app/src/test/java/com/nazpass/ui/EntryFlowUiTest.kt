@@ -67,6 +67,29 @@ class EntryFlowUiTest : VaultUiFixture() {
         ui.onNodeWithText(profile.key).assertDoesNotExist()
     }
 
+    @Test fun uriRowsCanBeEditedCopiedAndRemoved() {
+        val app = "androidapp://com.example.app"
+        val site = "example.org"
+        edit(mail.copy(uris = listOf("old.example")))
+        type(Ui.uri, site)
+        click(Ui.addUri)
+        button(Ui.saveEntry).assertIsNotEnabled()
+        ui.onAllNodesWithContentDescription(Ui.uri).onLast().performTextReplacement(app)
+        click(Ui.saveEntry)
+        assertEquals(listOf(site, app), saved.uris)
+        assertTrue(saved.matchesFoldedQuery("EXAMPLE.APP".caseFold()))
+        ui.onNodeWithText(site).assertExists()
+        ui.onNodeWithText(app).assertExists()
+        click(Ui.copy)
+        assertEquals(app, session.clipboard.manager.primaryClip?.getItemAt(FIRST_ITEM)?.text.toString())
+        click(Ui.edit)
+        click(Ui.removeUri)
+        click(Ui.removeUri)
+        click(Ui.saveEntry)
+        assertTrue(saved.uris.isEmpty())
+        ui.onNodeWithText(Ui.uri).assertDoesNotExist()
+    }
+
     @Test fun oneFlowKeepsDrawersCleanAndGeneratesDirectlyIntoAutoSave() {
         open(emptyVault().copy(key2Profiles = listOf(profile)))
         click(Ui.newEntry)

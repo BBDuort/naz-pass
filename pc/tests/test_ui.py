@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from pc import engine
+from pc.ui.account_detail import FIELD_COPY_COLUMN
 from pc.ui.account_editor import AccountEditor
 from pc.ui.key2_profiles import FINGERPRINT_COLUMN, ProfileDialog, REFERENCES_COLUMN
 from pc.ui.key2_source import CUSTOM, INVALID_KEY, SESSION, Key2Source
@@ -428,6 +429,52 @@ class DesktopTests(unittest.TestCase):
         w.edit_entry()
         w.editor.back.click()
         self.assertFalse(detail.recipe.toggle.isChecked())
+
+    def test_account_uris_edit_search_copy_and_cleanup(self):
+        w = self.w
+        editor = w.editor
+        extra = editor.extra
+        site = "Example.org"
+        app = "androidapp://com.example.app"
+        self.entry.update(note="", custom_fields=[], uris=["old.example"], extension={"uris": []})
+        w.explorer.rebuild(self.entry["id"])
+        w.load_form(self.entry)
+        w.edit_entry()
+        self.assertTrue(extra.body.isVisible())
+        extra.toggle.click()
+        extra.toggle.click()
+        self.assertFalse(editor.draft())
+        extra.uri_entries[0].setText(site)
+        self.click_editor_button("Add URI")
+        self.assertTrue(editor.draft())
+        self.assertFalse(editor.primary.isEnabled())
+        extra.uri_entries[-1].setText(app)
+        editor.primary.click()
+        saved = self.saved_vault()["accounts"]["children"][-1]
+        self.assertEqual(saved["uris"], [site, app])
+        self.assertEqual(saved["extension"], {"uris": []})
+        self.assertTrue(w.detail.fields.isVisible())
+        with patch.object(w.detail, "copy") as copy:
+            w.detail.fields.cellWidget(0, FIELD_COPY_COLUMN).click()
+            copy.assert_called_once_with(site)
+        w.explorer.search.setText("EXAMPLE.APP")
+        self.assertFalse(w.explorer.tree.items[self.entry["id"]].isHidden())
+        w.explorer.search.clear()
+        w.edit_entry()
+        for entry in extra.uri_entries.copy():
+            extra.remove_uri(entry)
+            self.assertEqual(entry.text(), "")
+        editor.primary.click()
+        self.assertNotIn("uris", self.entry)
+        self.assertNotIn("uris", self.saved_vault()["accounts"]["children"][-1])
+        self.assertFalse(w.detail.fields.isVisible())
+        w.edit_entry()
+        extra.add_uri()
+        entry = extra.uri_entries[0]
+        entry.setText(site)
+        self.win.reset()
+        self.assertEqual(entry.text(), "")
+        self.assertFalse(extra.uri_entries)
 
     def test_single_scroll_flow_mode_rules_and_optional_fields(self):
         w = self.w

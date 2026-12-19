@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 
 from . import engine
 from .buttons import CopyButton
+from .extra_details import URI_TITLE
 from .key2_source import KEY_TITLE, source_name
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
 from .theme import TOKENS
@@ -134,7 +135,7 @@ class AccountDetailCard(QFrame):
         self.fields = ReadOnlyFields(copy)
         self.field_reveal = ItemRevealDelegate(self.fields, range(len(FIELD_HEADERS)))
         self.fields.setItemDelegate(self.field_reveal)
-        self.fields.setAccessibleName("Custom fields")
+        self.fields.setAccessibleName("Websites, apps and custom fields")
         self.fields.setHorizontalHeaderLabels((*FIELD_HEADERS, ""))
         self.fields.setMinimumHeight(0)
         self.fields.verticalHeader().hide()
@@ -197,10 +198,12 @@ class AccountDetailCard(QFrame):
         self.note.setPlainText(account["note"])
         self.note.setVisible(bool(account["note"]))
         self.fields.setRowCount(0)
-        self.fields.setVisible(bool(account["custom_fields"]))
-        self.spacer.setVisible(not account["custom_fields"])
+        rows = [{"key": URI_TITLE, "value": uri} for uri in account.get("uris", [])]
+        rows.extend(account["custom_fields"])
+        self.fields.setVisible(bool(rows))
+        self.spacer.setVisible(not rows)
         self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().minimum())
-        for i, field in enumerate(account["custom_fields"]):
+        for i, field in enumerate(rows):
             self.fields.insertRow(i)
             self.fields.setItem(i, FIELD_KEY_COLUMN, QTableWidgetItem(field["key"]))
             self.fields.setItem(i, FIELD_VALUE_COLUMN, QTableWidgetItem(field["value"]))

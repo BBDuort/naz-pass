@@ -280,6 +280,45 @@ class VaultV4Tests(unittest.TestCase):
         self.manual, self.pin = self.vault["accounts"]["children"][0]["children"]
         self.work, self.default = self.vault["key2_profiles"]
 
+    def test_shared_account_uri_vectors(self):
+        vectors = VECTORS["account_uris"]
+        for value, expected in vectors["normalize"].items():
+            with self.subTest(value=value):
+                self.assertEqual(engine.normalize_uri(value), engine.AccountUri(*expected) if expected else None)
+        for case in vectors["matches"]:
+            with self.subTest(case=case):
+                self.assertEqual(engine.uri_matches(case["saved"], case["target"]), case["expected"])
+        for invalid in [*vectors["invalid_lists"], ["\ud800"], ["\udfff"], [b"\xff"]]:
+            self.manual["uris"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(engine.VaultError):
+                engine.validate_vault(self.vault)
+
+    def test_account_uri_defaults_and_order(self):
+        original = vault_json.encode_json(self.vault)
+        account = vault_schema.canonical_vault(self.vault)["accounts"]["children"][0]["children"][0]
+        self.assertEqual(account["uris"], [])
+        self.manual["uris"] = []
+        self.assertEqual(vault_json.encode_json(vault_schema.canonical_vault(self.vault)), original)
+        values = ["example.org", "androidapp://com.example.app", "example.org"]
+        self.manual["uris"] = values
+        self.manual["future_account"] = {"uris": []}
+        saved = vault_schema.canonical_vault(self.vault)
+        self.assertEqual(saved, self.vault)
+        self.assertEqual(saved["accounts"]["children"][0]["children"][0]["uris"], values)
+
+    def test_auto_saved_folder_is_top_level_ordered_and_reused(self):
+        children = self.vault["accounts"]["children"]
+        children[0]["children"].append(dict(id=engine.new_id(), name="Auto-Saved", type="folder", children=[]))
+        children.append(dict(self.manual, id=engine.new_id(), label="Auto-Saved"))
+        before = deepcopy(children)
+        folder = engine.ensure_auto_saved_folder(self.vault)
+        self.assertEqual(children, before + [folder])
+        self.assertEqual(folder["name"], "Auto-Saved")
+        folder["name"] = "aUTO-sAVED"
+        self.assertIs(engine.ensure_auto_saved_folder(self.vault), folder)
+        self.assertEqual(children, before + [folder])
+        engine.validate_vault(self.vault)
+
     def test_unknown_numbers_retain_precision_and_exponents(self):
         encoded = b'{"future":[1.00000000000000001,1e-07,-0.0]}'
         parsed = deepcopy(vault_json.parse_json(encoded))

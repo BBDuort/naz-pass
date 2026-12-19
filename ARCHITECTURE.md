@@ -22,6 +22,12 @@ Packaging removes `build/desktop/` in `finally` even on failure/interruption, th
 - **Extensions:** preserve unknown root/settings/theme/profile/folder/account/note/custom-field/preset fields/both config kinds. Python dictionaries/Kotlin extension-map copies retain them; generation reads recognized mode settings; field edits preserve others.
 - **Strictness:** reject duplicate keys, non-JSON constants, malformed UTF-8/unpaired surrogates even in extensions; enforce known types/ranges. Unknown nested arrays/objects/nulls/precise decimals survive; compact cross-client encoding preserves fractional tokens.
 
+### Account URIs and folders
+
+- Optional account `uris` holds ordered, nonblank UTF-8 strings. Missing means empty. Both writers omit empty lists and preserve original spelling, order and duplicates.
+- `account_uris.py` and `AccountUris.kt` compare scheme, host and non-default port locally. HTTP requires a saved HTTP entry. Bare domains also match HTTPS. ASCII DNS names match themselves and dot-delimited subdomains. Single labels, IP addresses and case-sensitive `androidapp://` package names require exact matches. Malformed inputs never match.
+- `ensure_auto_saved_folder` in `account_folders.py` and `VaultData.ensureAutoSavedFolder` in `AccountFolders.kt` reuse the first top-level Accounts folder named `Auto-Saved` ignoring case, or append one with a fresh UUID v4. Desktop updates the vault in place. Android returns the vault and folder.
+
 ### Settings and local state
 
 `vault_fields.py`/`VaultSettings.kt` default missing blocks/fields; reject explicit null.
@@ -104,7 +110,7 @@ Qt `theme.py`: palette/stylesheet/checkboxes, derived hover/disabled/badge color
 ### Account details and editing
 
 - Recipe & Details collapsed; breadcrumb/title/password/login/note/custom fields accessible. Drawer: version/mode, generated preset/length/pools/entropy/source (profile/Custom/Detached profile/Manual / Unsaved), never keys; Manual entropy unavailable. Desktop hide clears/conceals, return repopulates masked; Android tab/selection/editor disposes visibility, inline copy/item actions, pinned Edit/Delete with confirmation.
-- Scrolling form/fixed actions; desktop shared label width/identifier suggestions, Android pinned Back. Generated Key 2/fingerprint/preset/entropy; Advanced Rules: version/mode settings/presets; Extra Details auto-opens existing note/custom fields. Drawers leave draft clean. Separate Manual/generated buffers; mode change masks; Manual nonempty/hides generation controls.
+- Scrolling form/fixed actions; desktop shared label width/identifier suggestions, Android pinned Back. Generated Key 2/fingerprint/preset/entropy; Advanced Rules: version/mode settings/presets; Extra Details auto-opens for URIs, notes or custom fields. Add, edit or remove individual URIs there. Account Detail shows saved URIs with managed copy. Accounts search includes URIs. Drawers leave draft clean. Separate Manual/generated buffers; mode change masks; Manual nonempty/hides generation controls.
 - Source: new default → first → temporary; existing custom → own reference → temporary. Unmatched UUID stays Detached; note-only save retains UUID/password; empty/detached disables generation. Resolve selected ID live/show fingerprint. Separate masked custom/temporary buffers clear on replace/reload/close/lock. Save generated ID/nonempty custom, temporary neither; Manual retains Key 2.
 - Profile refresh updates draft/detail; rename keeps preview; selected key change/deletion cancels generation/drops preview. Delete selects existing temporary/new default. Android untouched temporary draft adopts first profile added.
 - Generate previews; Generate & Save shares Save Entry update. Match recipe/key, ignore disabled-pool minimums. Draft requests invalidate on change/navigation/load/dispose/lock. Android background work wipes copied key in `finally`, checks draft/idle deadline on main thread before apply.
@@ -124,4 +130,4 @@ Qt `theme.py`: palette/stylesheet/checkboxes, derived hover/disabled/badge color
 
 `verify.py`: active Python hygiene/packaging help/PC tests → Gradle `testDebugUnitTest` (resolved child `NAZPASS_PC_PYTHON`) → live XML (≥1 test, zero skips/failures/errors) → `git diff --check`. Missing tools/invalid reports fail.
 
-Both engines use [vectors.json](spec/vectors.json). `LiveVaultRoundTripTest` drives [round_trip.py](spec/round_trip.py): desktop creates generated/manual accounts, profile/custom overrides, extensions at every level; Kotlin edits setting/profile/custom field/note, rotates Key 1/rejects old key; Python checks data/exact decrypted JSON bytes/saves; Kotlin reopens. Skipped is not passed. Gate instructions: [AGENTS.md](AGENTS.md#verification-discipline).
+Both engines use [vectors.json](spec/vectors.json). `LiveVaultRoundTripTest` drives [round_trip.py](spec/round_trip.py): desktop creates generated/manual accounts with and without URIs, profile/custom overrides, extensions at every level; Kotlin edits setting/profile/custom field/note, rotates Key 1/rejects old key; Python checks data/exact decrypted JSON bytes/saves; Kotlin reopens. Skipped is not passed. Gate instructions: [AGENTS.md](AGENTS.md#verification).

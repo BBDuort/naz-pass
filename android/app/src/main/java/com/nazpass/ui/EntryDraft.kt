@@ -50,6 +50,14 @@ internal class EntryDraft(account: AccountNode?, val parent: String, profiles: L
     val versionValid get() = keepLegacy || versionText.toIntOrNull()?.let { it in versionRange } == true
     val versionError get() = if (versionValid) null else Ui.numericRange(Ui.version, versionRange)
     var note by mutableStateOf(original?.note.orEmpty())
+    private var currentUris by mutableStateOf(original?.uris.orEmpty())
+    var uris: List<String>
+        get() = currentUris
+        set(value) {
+            if (currentUris != value) cancelGeneration()
+            currentUris = value
+        }
+    val validUris get() = uris.all { nameHasText(it) && Charsets.UTF_8.newEncoder().canEncode(it) }
     var fields by mutableStateOf(original?.customFields.orEmpty())
     private val manualText = SecretInput(original?.takeIf { it.mode == MANUAL }?.password.orEmpty())
     private val storedPassword get() = original?.takeUnless { it.mode == MANUAL }?.password.orEmpty()
@@ -65,7 +73,7 @@ internal class EntryDraft(account: AccountNode?, val parent: String, profiles: L
     private val modeSettings = mutableMapOf<String, Map<String, Any>>()
     private val numericInputs = mutableStateMapOf<String, String>()
     var advanced by mutableStateOf(false)
-    var extra by mutableStateOf(note.isNotEmpty() || fields.isNotEmpty())
+    var extra by mutableStateOf(note.isNotEmpty() || fields.isNotEmpty() || uris.isNotEmpty())
     var presetChoice by mutableStateOf<String?>(null)
     val numericError: String? get() = DEFAULTS[recipe.mode].orEmpty().keys.firstNotNullOfOrNull { name ->
         if (!settingEnabled(name)) return@firstNotNullOfOrNull null
@@ -81,9 +89,10 @@ internal class EntryDraft(account: AccountNode?, val parent: String, profiles: L
     val canCopy get() = password.isNotEmpty() && if (manual) {
         Charsets.UTF_8.newEncoder().canEncode(password)
     } else versionValid && numericError == null
-    val canSave get() = versionValid && canCopy
+    val canSave get() = versionValid && canCopy && validUris
     val needsGeneration get() = !manual && password.isEmpty()
     val changed get() = recipe != initial || versionText != initial.version.toString() ||
+        uris != original?.uris.orEmpty() ||
         note != original?.note.orEmpty() || fields != original?.customFields.orEmpty() ||
         manualText.text != original?.takeIf { it.mode == MANUAL }?.password.orEmpty() ||
         (output?.let { it.text != storedPassword } == true) || keys.changed || numericError != null
@@ -159,6 +168,7 @@ internal class EntryDraft(account: AccountNode?, val parent: String, profiles: L
         manualText.clear()
         keys.clear()
         original = null
+        uris = emptyList()
         fields = emptyList()
         note = ""
     }
@@ -169,7 +179,7 @@ internal class EntryDraft(account: AccountNode?, val parent: String, profiles: L
         val extensions = base.config - DEFAULTS[base.mode].orEmpty().keys
         val derivation = if (manual) LEGACY_DERIVATION else generationDerivation
         base.copy(label = label, identifier = login, version = version, mode = mode, config = extensions + config,
-            password = password, customFields = fields, note = note, derivation = derivation,
+            password = password, customFields = fields, note = note, uris = uris, derivation = derivation,
             explicitLegacyDerivation = !manual && derivation == LEGACY_DERIVATION && base.explicitLegacyDerivation,
             key2ProfileId = if (manual) keys.originalId else keys.profileId,
             customKey2 = if (manual) base.customKey2 else keys.customValue)

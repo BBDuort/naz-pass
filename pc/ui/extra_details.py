@@ -1,5 +1,5 @@
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QTableWidget
+from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QTableWidget, QVBoxLayout, QWidget
 
 from .reveal_widgets import LineReveal
 from .theme import TOKENS
@@ -7,6 +7,10 @@ from .widgets import FIELD_HEADERS, AccountNoteEdit, CollapsibleSection, Private
 
 
 EXTRA_TITLE = "Extra Details"
+URI_TITLE = "Website or app URI"
+ADD_URI = "Add URI"
+REMOVE_URI = "Remove URI"
+URI_EXAMPLE = "example.com or androidapp://com.example.app"
 NOTE_TITLE = "Account note"
 FIELDS_TITLE = "Custom fields"
 ADD_FIELD = "Add Field"
@@ -20,6 +24,16 @@ class ExtraDetails(CollapsibleSection):
     def __init__(self, copy):
         super().__init__(EXTRA_TITLE)
         self.copy = copy
+        uri_actions = QHBoxLayout()
+        uri_actions.addWidget(QLabel("Websites and apps"))
+        uri_actions.addStretch()
+        add_button(uri_actions, ADD_URI, self.add_uri)
+        self.content.addLayout(uri_actions)
+        self.uri_rows = QVBoxLayout()
+        self.content.addLayout(self.uri_rows)
+        self.uri_entries = []
+        self.uri_warning = QLabel("Enter a URI or remove the empty row.")
+        self.content.addWidget(self.uri_warning)
         self.note = AccountNoteEdit(copy)
         self.note.textChanged.connect(self.changed)
         self.content.addWidget(QLabel(NOTE_TITLE))
@@ -40,6 +54,46 @@ class ExtraDetails(CollapsibleSection):
         self.fields.currentCellChanged.connect(lambda row, *_: self.remove.setEnabled(row >= 0))
         self.content.addWidget(self.fields)
 
+    def insert_uri(self, value):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(*TOKENS["no_margins"])
+        entry = PrivateLineEdit(self.copy)
+        entry.setAccessibleName(URI_TITLE)
+        entry.setPlaceholderText(URI_EXAMPLE)
+        entry.setText(value)
+        entry.scramble = LineReveal(entry)
+        entry.textChanged.connect(self.changed)
+        layout.addWidget(entry, 1)
+        add_button(layout, REMOVE_URI, lambda: self.remove_uri(entry))
+        self.uri_rows.addWidget(row)
+        self.uri_entries.append(entry)
+        return entry
+
+    def add_uri(self):
+        self.insert_uri("").setFocus()
+        self.changed.emit()
+
+    def remove_uri(self, entry):
+        self.uri_entries.remove(entry)
+        row = entry.parentWidget()
+        entry.scramble.cancel()
+        with QSignalBlocker(entry):
+            entry.setText("")
+        self.uri_rows.removeWidget(row)
+        row.hide()
+        row.deleteLater()
+        self.changed.emit()
+
+    def uris(self):
+        return [entry.text() for entry in self.uri_entries]
+
+    def valid_uris(self):
+        try:
+            return all(uri.strip() and uri.encode("utf-8") for uri in self.uris())
+        except UnicodeEncodeError:
+            return False
+
     def clear_row(self, row):
         for column in range(self.fields.columnCount()):
             entry = self.fields.cellWidget(row, column)
@@ -52,6 +106,11 @@ class ExtraDetails(CollapsibleSection):
     def load(self, account):
         note = account["note"] if account else ""
         fields = account["custom_fields"] if account else []
+        uris = account.get("uris", []) if account else []
+        for entry in self.uri_entries.copy():
+            self.remove_uri(entry)
+        for uri in uris:
+            self.insert_uri(uri)
         self.note.setPlainText(note)
         for row in range(self.fields.rowCount()):
             self.clear_row(row)
@@ -59,7 +118,7 @@ class ExtraDetails(CollapsibleSection):
         self.remove.setEnabled(False)
         for field in fields:
             self.insert_field(field)
-        self.set_expanded(bool(note or fields))
+        self.set_expanded(bool(note or fields or self.uri_entries))
 
     def insert_field(self, field):
         row = self.fields.rowCount()
@@ -102,5 +161,8 @@ class ExtraDetails(CollapsibleSection):
                 entry = self.fields.cellWidget(row, column)
                 if not entry.hasFocus():
                     entry.scramble.play(delay=delay)
+        for entry in self.uri_entries:
+            if not entry.hasFocus():
+                entry.scramble.play(delay=delay)
         if not self.note.hasFocus():
             self.note.start_reveal()

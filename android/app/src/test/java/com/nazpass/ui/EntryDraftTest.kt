@@ -15,6 +15,29 @@ class EntryDraftTest {
 
     private fun draft(item: AccountNode?) = EntryDraft(item, ROOT_FOLDER_ID, profiles)
 
+    @Test fun uriChangesPreserveExtensionsAndCancelPendingGeneration() {
+        val original = base.copy(customFields = emptyList(), uris = listOf("Example.org"))
+        val draft = draft(original)
+        assertTrue(draft.extra)
+        draft.extra = false
+        assertFalse(draft.changed)
+        val pending = kotlinx.coroutines.Job()
+        draft.startGeneration(pending)
+        draft.uris = original.uris + "\u0085"
+        assertTrue(pending.isCancelled)
+        assertTrue(draft.changed)
+        assertFalse(draft.canSave)
+        draft.uris = listOf("\uD800")
+        assertFalse(draft.canSave)
+        draft.uris = original.uris + "androidapp://com.example.app"
+        assertEquals(original.copy(uris = draft.uris, key2ProfileId = profile.id), draft.entry())
+        draft.uris = original.uris
+        assertFalse(draft.changed)
+        draft.clear()
+        assertTrue(draft.uris.isEmpty())
+        assertNull(draft.original)
+    }
+
     @Test fun savedVersionRetainsBothLegacyShapesAndVersionChangeUsesFraming() {
         listOf(false, true).forEach { explicit ->
             val draft = draft(base.copy(explicitLegacyDerivation = explicit))

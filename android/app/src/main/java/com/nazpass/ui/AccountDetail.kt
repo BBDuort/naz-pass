@@ -47,6 +47,7 @@ private fun AccountValues(item: AccountNode, copy: (String) -> Boolean) {
         Field(Ui.storedPassword, item.password, {}, secret = true, readOnly = true, fieldModifier = Modifier.weight(1f))
         CopyButton(item.password) { copy(item.password) }
     }
+    item.uris.forEach { DetailValue(Ui.uri, it, copy) }
     item.customFields.forEach { DetailValue(it.key, it.value, copy, revealLabel = true) }
     if (item.note.isNotEmpty()) DetailValue(Ui.accountNote, item.note, copy)
 }

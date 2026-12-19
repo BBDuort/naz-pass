@@ -59,6 +59,51 @@ class VaultV4Test {
     }
 
     @Test
+    fun sharedAccountUriVectors() {
+        val cases = vectors["account_uris"].jsonObject()
+        for ((value, expected) in cases["normalize"].jsonObject()) {
+            val normalized = normalizeUri(value)
+            assertEquals(value, expected, normalized?.let { listOf(it.scheme, it.host, it.port) })
+        }
+        for (item in cases["matches"] as List<*>) {
+            val case = item.jsonObject()
+            assertEquals(case.toString(), case["expected"], uriMatches(text(case["saved"]), text(case["target"])))
+        }
+        val invalidLists = cases["invalid_lists"] as List<*>
+        for (invalid in invalidLists + listOf(listOf(UNPAIRED_SURROGATE), listOf("\udfff"))) {
+            assertThrows(VaultError::class.java) { readVault(withManual { it + (URIS_FIELD to invalid) }) }
+        }
+    }
+
+    @Test
+    fun accountUrisPreserveOrderAndOmitEmptyLists() {
+        assertTrue(manual.uris.isEmpty())
+        val empty = readVault(withManual { it + (URIS_FIELD to emptyList<String>()) })
+        assertArrayEquals(jsonBytes(manual.toJsonObject()), jsonBytes(empty.accounts.children.single().toJsonObject()))
+        val values = listOf("example.org", "androidapp://com.example.app", "example.org")
+        val edited = readVault(withManual { it + (URIS_FIELD to values) })
+        val account = edited.accounts.children.single() as AccountNode
+        assertEquals(manual.copy(uris = values), account)
+        assertEquals(values, account.toJsonObject()[URIS_FIELD])
+        assertVaultError(DUPLICATE_JSON_FIELD) { manual.copy(extras = mapOf(URIS_FIELD to values)).toJsonObject() }
+    }
+
+    @Test
+    fun autoSavedFolderIsTopLevelOrderedAndReused() {
+        val nested = FolderNode(newId(), "Auto-Saved")
+        val root = vault.accounts.copy(children = listOf(folder.copy(children = folder.children + nested),
+            manual.copy(id = newId(), label = nested.name)))
+        val original = vault.copy(accounts = root)
+        val (updated, created) = original.ensureAutoSavedFolder()
+        assertEquals("Auto-Saved", created.name)
+        assertEquals(original.copy(accounts = root.copy(children = root.children + created)), updated)
+        validateVault(updated)
+        val mixed = created.copy(name = "aUTO-sAVED")
+        val renamed = original.copy(accounts = root.copy(children = root.children + mixed))
+        assertEquals(renamed to mixed, renamed.ensureAutoSavedFolder())
+    }
+
+    @Test
     fun manualPasswordsAreStoredWithoutGenerationOrImplicitDerivation() {
         val input = withManual { it - VERSION_KEY + mapOf(KEY2_PROFILE_ID_FIELD to "", CUSTOM_KEY2_FIELD to "") }
         val account = readVault(input).accounts.children.single() as AccountNode

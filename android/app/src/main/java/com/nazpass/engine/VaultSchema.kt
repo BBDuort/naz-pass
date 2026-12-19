@@ -14,6 +14,7 @@ internal const val IDENTIFIER_FIELD = "identifier"
 internal const val VERSION_FIELD = VERSION_KEY
 internal const val MODE_FIELD = "mode"
 internal const val CONFIG_FIELD = "config"
+internal const val URIS_FIELD = "uris"
 internal const val CUSTOM_FIELDS_FIELD = "custom_fields"
 internal const val PASSWORD_FIELD = PASSWORD
 internal const val NOTE_TYPE = "note"
@@ -135,7 +136,9 @@ private val LEGACY_ACCOUNT_FIELDS = setOf(
     ID_FIELD, LABEL_FIELD, LEGACY_EMAIL_FIELD, VERSION_FIELD, LENGTH_KEY, LEGACY_RULES_FIELD, PASSWORD_FIELD,
 )
 
-internal val ACCOUNT_KEYS = ACCOUNT_FIELDS + setOf(VERSION_FIELD, DERIVATION_FIELD, KEY2_PROFILE_ID_FIELD, CUSTOM_KEY2_FIELD)
+internal val ACCOUNT_KEYS = ACCOUNT_FIELDS + setOf(
+    VERSION_FIELD, DERIVATION_FIELD, KEY2_PROFILE_ID_FIELD, CUSTOM_KEY2_FIELD, URIS_FIELD,
+)
 internal val VAULT_KEYS = VAULT_FIELDS + setOf(SAVED_KEY2_FIELD, SETTINGS_FIELD, KEY2_PROFILES_FIELD)
 
 internal fun Map<*, *>.extrasExcept(known: Set<String>): Map<String, Any?> =
@@ -171,6 +174,13 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
     } else if (!matchesPassword(password, mode as String, config)) {
         throw VaultError(STORED_PASSWORD_ERROR)
     }
+    val rawUris = node.getOrDefault(URIS_FIELD, emptyList<String>()) as? List<*>
+        ?: throw VaultError("Invalid account URI list.")
+    val uris = rawUris.map {
+        val uri = text(it)
+        if (!nameHasText(uri)) throw VaultError("Account URIs must contain text.")
+        uri
+    }
     val fields = (node[CUSTOM_FIELDS_FIELD] as? List<*>) ?: throw VaultError(INVALID_CUSTOM_FIELD_LIST)
     val customFields = fields.map { field ->
         if (field !is Map<*, *> || !field.keys.containsAll(CUSTOM_FIELDS)) throw VaultError(INVALID_CUSTOM_FIELD)
@@ -178,7 +188,7 @@ private fun readAccount(raw: Map<*, *>, id: String, migrate: Boolean): AccountNo
     }
     val explicitLegacyDerivation = derivation == LEGACY_DERIVATION && DERIVATION_FIELD in node
     return AccountNode(id, label, identifier, version, mode as String, validatedConfig(rawConfig), password, customFields, note,
-        derivation, explicitLegacyDerivation, profileId, customKey2, node.extrasExcept(ACCOUNT_KEYS))
+        derivation, explicitLegacyDerivation, profileId, customKey2, node.extrasExcept(ACCOUNT_KEYS), uris)
 }
 
 private fun readTree(raw: Any?, title: String, seen: MutableSet<String>, migrate: Boolean, depth: Int = 0): TreeNode {

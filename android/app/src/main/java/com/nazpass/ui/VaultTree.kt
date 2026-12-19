@@ -112,6 +112,6 @@ internal fun Map<String, Located>.planMove(id: String, target: DropTarget, warn:
 }
 
 internal fun AccountNode.matchesFoldedQuery(query: String): Boolean =
-    (listOf(label, identifier) + customFields.flatMap { listOf(it.key, it.value) })
+    (listOf(label, identifier) + uris + customFields.flatMap { listOf(it.key, it.value) })
         .any { it.caseFold().contains(query) }
 
