@@ -1,42 +1,41 @@
 # NazPass contributor rules
 
-## Project identity
+NazPass is an offline-first password manager and deterministic secret generator licensed `GPL-3.0-only`.
+Desktop (`pc/`) uses Python 3.13 and PyQt6. Android (`android/`) uses Kotlin and Jetpack Compose (`minSdk 26`, `targetSdk 36`).
 
-NazPass is an offline-first password manager and deterministic secret generator licensed `GPL-3.0-only`. Desktop (`pc/`) uses Python 3.13 and PyQt6; Android (`android/`) uses Kotlin and Jetpack Compose (`minSdk 26`, `targetSdk 36`). Both clients share one encrypted v4 vault, [spec/vectors.json](spec/vectors.json) and [spec/round_trip.py](spec/round_trip.py).
-
-`app/vault.json` is user data: never modify, move or delete it.
+**Protect user data.** Never modify, move or delete `app/vault.json`.
 
 ## Non-negotiable invariants
 
 - Keep both clients offline-first with zero telemetry. Never send vault data or usage events to a service.
-- Store all vault data, settings, themes and Multi-Key 2 profiles in one encrypted `{salt, iv, data}` vault. Never create an external `settings.json` or secondary vault.
-- Local persistence outside the vault is limited to the non-secret `gate_theme` (`carbon` or `clean_light`) preference in desktop Qt `QSettings` or Android `SharedPreferences`; Android additionally permits the SAF recent-document URI pointer and post-lock write notice in `SharedPreferences`, and the transient encrypted write-recovery journal in `noBackupFilesDir`.
-- Lock/idle teardown wipes live session secrets immediately (0 ms), without exit animations or delayed disposal. Preserve the documented save coordination and private worker-buffer cleanup in [ARCHITECTURE.md](ARCHITECTURE.md).
-- Preserve parity with `spec/vectors.json` on both platforms and the live exchange through `spec/round_trip.py`. A skipped `LiveVaultRoundTripTest` never counts as a pass.
+- Store all vault data, settings, themes and Multi-Key 2 profiles in one encrypted v4 `{salt, iv, data}` vault. Never create an external `settings.json` or secondary vault.
+- Outside the vault, persist only the non-secret `gate_theme` (`carbon` or `clean_light`) in desktop Qt `QSettings` or Android `SharedPreferences`. Android also allows the SAF recent-document URI pointer and post-lock write notice in `SharedPreferences` and the transient encrypted write-recovery journal in `noBackupFilesDir`.
+- On lock or idle timeout, wipe live session secrets immediately (0 ms) without exit animations or delayed disposal. Preserve [save coordination and private worker-buffer cleanup](ARCHITECTURE.md).
+- Both clients must match [spec/vectors.json](spec/vectors.json) and exchange live vaults through [spec/round_trip.py](spec/round_trip.py). A skipped `LiveVaultRoundTripTest` never counts as a pass.
 
-## Mandatory source hygiene
+## Source hygiene
 
-- All project `.py` and `.kt` files, including tests and scripts, must contain zero comments and zero docstrings, verified by `scripts/check_comments.py`. Use descriptive names; put design context in `ARCHITECTURE.md`.
-- Use named constants for timeouts, limits and byte sizes, and shared design tokens for UI values. Leave no magic numbers in code.
-- Keep modules focused on one responsibility. Separate crypto, schema validation, generation, storage and UI; extract focused modules before screens or services become monoliths.
-- Maintain automated tests for security and storage invariants.
+- All `.py` and `.kt` files, including scripts and tests, require zero comments and zero docstrings. Verify with `scripts/check_comments.py`. Use descriptive names and put design context in `ARCHITECTURE.md`.
+- No magic numbers. Name constants for timeouts, limits and byte sizes. Use shared UI design tokens.
+- Keep modules small and single-purpose. Separate crypto, schema validation, generation, storage and UI. Maintain automated tests for security and storage invariants.
+- Update `ARCHITECTURE.md`, `SECURITY.md` and/or `README.md` in the same task when contracts, structure, security boundaries or setup change.
 
-## Mandatory Git, versioning and release governance
+## Branches and releases
 
-- Never auto-push, tag or publish a release unless the user explicitly instructs that action in the current turn. Confirm the active feature branch is based on `main`; for explicitly approved work on `main`, confirm the requested base commit.
-- Never auto-edit `CHANGELOG.md` during normal work. Update it only for an explicitly requested release, using real `git diff` / `git log` evidence.
-- Public `main` accepts shipping app code (`pc/`, `android/`, `spec/`) strictly through one atomic SemVer release: version bump, `CHANGELOG.md`, synchronized docs, full verification, rebuilt binaries, commit, annotated tag, push and GitHub Release with SHA-256-verified assets. Pure repo plumbing/docs (`AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `SECURITY.md`, `scripts/`, `build_apps.py`, `.gitignore`, and focused plumbing tests) may land on `main` only with explicit user approval and no version bump. Approval for plumbing does not authorize shipping app changes or a release.
-- Follow Semantic Versioning 2.0.0 with a leading `v`: `vMAJOR.MINOR.PATCH`, with prereleases such as `-alpha.1` or `-beta.2` when appropriate. Never invent a release or tag.
-- Update `ARCHITECTURE.md`, `SECURITY.md` and/or `README.md` in the same task whenever contracts, structure, security boundaries or setup change.
+- Confirm feature branches are based on `main`. Work on `main` requires explicit approval and confirmation of the requested base commit.
+- Stop normal work locally. Each of `git add`, `git commit`, `git tag`, `git push`, `gh release` and edits to `CHANGELOG.md` is forbidden without explicit user approval in the current turn.
+- Pure docs and plumbing (`AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `SECURITY.md`, `scripts/`, `build_apps.py`, `.gitignore` and focused plumbing tests) require explicit approval on `main` and no version bump. Approval excludes app changes and releases.
+- Public `main` accepts app changes (`pc/`, `android/`, `spec/`) only through one atomic SemVer 2.0.0 release. Use `vMAJOR.MINOR.PATCH` with optional prerelease suffixes such as `-alpha.1` or `-beta.2`. Never invent a release or tag.
+- Edit `CHANGELOG.md` only for an explicitly requested release, using `git log` and `git diff` evidence. Prepare the version bump, sync docs, verify and rebuild binaries. Always stop locally for user review, even for atomic `main` releases.
+- Ship only in a later turn after explicit approval of the reviewed candidate. Commit, create an annotated tag, push and publish a GitHub Release with SHA-256-verified assets. Never force-push or rewrite public `main`.
 
-## Verification discipline
+## Verification
 
-Install the [development prerequisites](README.md) and run the single-command gate from the repository root before reporting completion:
+Install the [development prerequisites](README.md) and run the gate from the repository root before reporting completion.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/verify.py
 ```
 
-On Linux/macOS, run `.venv/bin/python scripts/verify.py`. The gate runs source hygiene, packaging CLI help, PC tests, Android tests with `NAZPASS_PC_PYTHON` set to the resolved active interpreter, a mandatory non-skipped live round-trip XML check, and `git diff --check`, failing fast on errors.
-
-Inspect `git status --short`, `git diff --stat` and `git diff --check`. Keep temporary artifacts out of the working tree. Never claim a check passed unless it actually ran; explicitly report anything unavailable or skipped.
+On Linux/macOS, run `.venv/bin/python scripts/verify.py`. The gate sets `NAZPASS_PC_PYTHON` to the active interpreter for Android tests and checks the live round-trip XML.
+Report skipped or unavailable checks. Only checks that ran successfully count as passes.
