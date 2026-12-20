@@ -54,6 +54,13 @@ Outside the vault, Qt `QSettings` and Android `SharedPreferences` keep the non-s
 - `QuickUnlockKeys.kt` requires hardware-backed Android Keystore AES-256-GCM and hardware-enforced authentication. `QuickUnlockStore.kt` atomically writes only the exact persistent SAF URI, IV and authenticated ciphertext of UTF-8 Key 1 to `noBackupFilesDir/quick-unlock`. The URI is also GCM associated data. The record determines opt-in without a preference or v4 schema change.
 - Settings enables or deletes the binding. Gate keeps password entry and passes a temporary key through the existing open worker after biometric success. Both foreground and post-lock rotation success clear the binding. See [Quick-Unlock security](SECURITY.md#android-quick-unlock) for invalidation and trust limits.
 
+### Android Autofill
+
+- The manifest restricts `autofill/NazPassAutofillService` to `BIND_AUTOFILL_SERVICE`. `res/xml/autofill_service.xml` declares inline support, version-capped legacy Chrome compatibility and `MainActivity` settings. Vault Security in `ui/Settings.kt` checks Android's service status, opens the package-specific chooser and explains Chrome's separate third-party setting.
+- `FillForm.kt` walks the latest Android structure. `CredentialFields.kt` classifies visible text fields without reading values. [Browser and app matching](SECURITY.md#android-autofill) uses `AccountUris.kt`. `FillDatasets.kt` offers one locked dropdown (`res/layout/autofill_item.xml`) plus a compatible AndroidX keyboard chip on API 30+. No `SaveInfo` is requested and the save callback only acknowledges completion.
+- The private `AutofillAuthActivity` parses Android's authentication structure again. `EphemeralUnlock.kt` opens the recent or newly selected SAF document with Key 1 or Quick-Unlock. It shares `vaultIo` with saves and rotation through `VaultDocuments.readRevision`, so the picker sees the saved revision, independent of any open workspace or pending edits.
+- `AutofillPicker.kt` uses the Gate theme and the existing account search predicates. Only explicit selection returns a dataset for the requested fields. API 31+ marks the result ephemeral. There is no vault write or shared unlocked session.
+
 ### Palettes and Theme Studio
 
 `palettes.py`/`PaletteResolver.kt` order: Carbon (`carbon`), Pure Black (`pure_black`), Midnight Slate (`midnight_slate`), Clean Light (`clean_light`), Cool Slate Light (`cool_slate_light`), Warm Paper (`warm_paper`). Saved themes overlay Carbon; unknown IDs use Carbon; `custom_colors` last. Render case-sensitive supported tokens, `#` + six hex digits; ignore others. Preset edits store base differences.

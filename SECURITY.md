@@ -101,6 +101,37 @@ after lock. It also clears them on detected invalidation, missing enrollment,
 corrupt or mismatched records, or failed unwrap. A stale Key 1 rejected after
 an external rotation requires password entry and fresh opt-in.
 
+## Android Autofill
+
+Android binds the service with `BIND_AUTOFILL_SERVICE`. NazPass ignores its
+own package. Before authentication it reads only form metadata and offers
+one **Unlock NazPass** entry. No vault lookup, account name, identifier,
+password or match count goes into the dropdown, keyboard chip or launch
+intent. Android adds the form to an explicit mutable authentication intent.
+
+To guard against AutoFail-style origin confusion, only the exact browser
+packages in [FillForm.kt](android/app/src/main/java/com/nazpass/autofill/FillForm.kt)
+can supply web origins. All other apps, including embedded WebViews, match
+only their case-sensitive `androidapp://` package. This trusts Android's
+package attribution and the listed browser's metadata. NazPass performs
+no online ownership or signing-certificate checks.
+
+Browser fields can inherit an origin from an ancestor. Missing, malformed
+or conflicting origins disable suggestions and trigger a warning. Manual
+selection then fills only the focused field or a sole credential field.
+On API 28+, HTTP matches only explicit HTTP entries. API 26–27 omit
+`webScheme`, so NazPass assumes HTTPS and cannot detect cleartext pages.
+Check the destination and requested fields before selecting an account.
+Manual search can release an unrelated account to the requesting app or site.
+
+The private picker always uses `FLAG_SECURE` and requires a fresh Key 1
+or Quick-Unlock operation. It clears mutable key buffers after reading,
+disables Compose state saving and drops decrypted account references on
+selection, cancellation, idle expiry, backgrounding the unlocked picker
+or destruction. A cancelled worker clears its private buffer as it exits.
+Android receives only the selected field values. The memory limits above
+also apply to the picker, framework copies and the receiving app.
+
 ## Reporting a vulnerability
 
 Use the [private vulnerability report form on GitHub](https://github.com/BBDuort/naz-pass/security/advisories/new).

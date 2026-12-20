@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.nazpass.MainActivity"
+    android:supportsInlineSuggestions="true">
+    <compatibility-package android:name="com.android.chrome" android:maxLongVersionCode="677799999" />
+    <compatibility-package android:name="com.chrome.beta" android:maxLongVersionCode="677799999" />
+</autofill-service>

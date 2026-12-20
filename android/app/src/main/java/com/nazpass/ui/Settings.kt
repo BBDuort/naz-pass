@@ -1,10 +1,18 @@
 package com.nazpass.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE
+import android.view.autofill.AutofillManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.nazpass.engine.CLIPBOARD_CLEAR_SECONDS_RANGE
 import com.nazpass.engine.IDLE_LOCK_MINUTES_RANGE
 import com.nazpass.engine.VaultData
@@ -36,6 +44,7 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
             Key2Profiles(session, data)
             HorizontalDivider()
             Heading(Ui.security)
+            AutofillSetup()
             Toggle(Ui.protectScreenshots, settings.protectScreenshots) { update { copy(protectScreenshots = it) } }
             if (session.document?.hasPersistentAccess == true) {
                 val quick = session.quickUnlock
@@ -49,6 +58,34 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
             }
             Action(Ui.rotate, session.canRotate, act = rotate)
         }
+    }
+}
+
+@Composable
+internal fun AutofillSetup() {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf(context.autofillStatus()) }
+    var failed by remember { mutableStateOf(false) }
+    val setup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        status = context.autofillStatus()
+    }
+    Hint(status)
+    if (status == Ui.autofillOff) {
+        Action(Ui.enableAutofill) {
+            val intent = Intent(ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}"))
+            failed = runCatching { setup.launch(intent) }.isFailure
+        }
+        if (failed) Hint(Ui.autofillSetupFailed, error = true)
+    }
+    if (status != Ui.autofillUnavailable) Hint(Ui.chromeHint)
+}
+
+private fun Context.autofillStatus(): String {
+    val manager = getSystemService(AutofillManager::class.java)
+    return when {
+        manager?.isAutofillSupported != true -> Ui.autofillUnavailable
+        manager.hasEnabledAutofillServices() -> Ui.autofillOn
+        else -> Ui.autofillOff
     }
 }
 
