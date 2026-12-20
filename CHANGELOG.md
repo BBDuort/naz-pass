@@ -4,6 +4,8 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+> **Archived Experiment Branch (`feat/autofill`):** Preserved for historical reference as of 2026-12-21. Superseded by a clean manual-first branch cut from `main` (`1e902a0`) without AutofillService, Auto-Type, background listeners, or account URIs.
+
 ## [4.2.0] - 2026-12-21
 
 > Branch release candidate on `feat/autofill` (not yet published on `main`).
