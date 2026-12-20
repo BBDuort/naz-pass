@@ -4,7 +4,7 @@
 
 | Version | Security updates |
 | --- | --- |
-| 4.0.x | Supported |
+| 4.1.x | Supported |
 | Earlier versions | Unsupported |
 
 This policy covers the desktop and Android apps, the shared vault format,
@@ -171,6 +171,19 @@ confirmation. Save immediately uses the revision-checked, journaled
 Success, cancellation, stop, idle expiry and destruction clear mutable
 review buffers and release vault references. A worker clears its private
 key on exit. The same limits on immutable and system copies apply.
+
+## Build and signing boundaries
+
+The launcher artwork is bundled locally. Neither client fetches icons for
+account URIs. The Android app requests no network permission.
+
+Use [the packaging script](README.md#package-local-builds) for signed APKs.
+It checks the signing environment before building and excludes those four
+variables from PyInstaller and debug Gradle processes. Only run release
+builds with trusted tools and plugins, which can read the signing environment.
+Direct Gradle builds without a signing configuration can produce an unsigned
+APK. The wrapper never copies that file. Debug and release builds share an
+output name, so check the signing certificate before distribution.
 
 ## Reporting a vulnerability
 

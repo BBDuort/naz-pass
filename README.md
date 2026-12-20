@@ -10,6 +10,10 @@ open, edit, and save the same vault format.
 | Feature | Desktop | Android |
 | --- | --- | --- |
 | Vault storage | Filesystem picker and atomic file replacement | Android document picker (SAF) and verified writes with an encrypted recovery journal in `noBackupFilesDir` |
+| Account destinations | Edit, search and copy website and app URIs. Open the shared `Auto-Saved` folder. | Same URI tools. Autofill saves new logins in `Auto-Saved`. |
+| Unlock | Key 1 password | Key 1 or optional biometric Quick-Unlock for the selected document |
+| Sign-in | Windows Global Auto-Type while unlocked | Android `AutofillService` with dropdown, inline fill and Auto-Save review |
+| App icon | Carbon emblem in Qt and the Windows executable | Adaptive and round launcher icons with an Android 13+ monochrome layer |
 | Vault contents | Collapsible folder trees with drag-and-drop reordering and item menus, encrypted accounts (deterministic recipes and manual passwords), custom fields, encrypted notes with search and undo/redo, generator presets, and encrypted Multi-Key 2 profiles | Same format, trees, drag-and-drop, item menus, notes search/undo, and content types |
 | Secret generation | Password, pattern, passphrase, and PIN recipes plus manual password mode; shared word list and entropy gauge | Same recipes, manual mode, word list, entropy gauge, and identical outputs |
 | Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots` toggle), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
@@ -29,6 +33,32 @@ backup and store Key 1 separately.
 > to guess. A weak Key 2 can also put other generated passwords at risk if
 > someone knows a generated password and the recipe that produced it.
 > Use two different, randomly generated passphrases, one for each key.
+
+## Set up sign-in
+
+In **Accounts**, edit an entry and open **Extra Details**. Add a website
+such as `https://example.org` or an app such as `androidapp://com.example.app`.
+Both clients preserve the encrypted `uris` list. Check the destination before
+choosing an account, even when it appears first.
+
+- **Windows.** Unlock the vault, focus the target field and press `Ctrl+Alt+A`.
+  Verify the window and Tab order, then choose an account and typing mode.
+  Change or disable the shortcut under **Settings → Global Auto-Type**.
+  Elevated windows offer **Copy Password** only.
+- **Android Quick-Unlock.** Open a document with persistent access and choose
+  **Settings → Vault Security → Enable Quick-Unlock** on supported hardware.
+  Anyone with a strong biometric enrolled on the device can unlock that vault.
+  Keep Key 1 for password entry and transfers.
+- **Android Autofill.** Choose **Enable Autofill** under **Vault Security** and
+  select NazPass in Android. In Chrome, also select **Settings → Autofill
+  services → Third-party autofill**. Choose **Unlock NazPass** in the dropdown
+  or a compatible keyboard on Android 11+. Authenticate and select an entry
+  from the saved vault. Unsaved workspace edits are unavailable here.
+- **Android Autofill Auto-Save.** After a supported submission, authenticate
+  again and review the destination. A unique Manual match with a nonempty login
+  defaults to an update. New Manual entries go in the top-level `Auto-Saved`
+  folder. Replacing a Generated entry requires confirmation. **Save** writes
+  immediately even when workspace Auto-Save is off.
 
 ## Vault format and deterministic derivation
 
@@ -111,7 +141,7 @@ python3.13 -m venv .venv
 ```
 
 Build on the target desktop operating system. The packaging script writes
-`app/NazPass-PC-v4.0.1.exe` on Windows and `app/NazPass-PC-v4.0.1` on Linux and macOS.
+`app/NazPass-PC-v4.1.0.exe` on Windows and `app/NazPass-PC-v4.1.0` on Linux and macOS.
 Filenames use the current app version, and packaging checks that both clients' versions match.
 
 ## Android setup, build, and tests
@@ -152,9 +182,30 @@ synthetic vault on desktop, edit it and rotate Key 1 on Android, then reopen
 and save it on desktop. It verifies the decrypted JSON bytes and checks that
 Android can reopen the final vault.
 
-From the repository root, run `build_apps.py --android` with the desktop virtual
-environment's Python to copy the debug APK to `app/NazPass-Android-v4.0.1.apk`. Run the
-script without flags to package both apps.
+## Package local builds
+
+From the repository root, use the virtual environment's Python to run
+`build_apps.py`. With no flags it builds desktop first, then Android.
+`--pc` and `--android` select individual targets. Android defaults to
+`assembleDebug` and needs no release credentials.
+
+For a signed APK, set `NAZPASS_KEYSTORE_PATH` to an existing keystore file
+and supply `NAZPASS_KEYSTORE_PASSWORD`, `NAZPASS_KEY_ALIAS` and
+`NAZPASS_KEY_PASSWORD` through the build environment. Keep the keystore and
+secrets outside the repository. Run one of the following commands.
+
+```powershell
+.\.venv\Scripts\python.exe build_apps.py --android --release
+```
+
+```sh
+.venv/bin/python build_apps.py --android --release
+```
+
+`--release` alone builds desktop and a signed APK. Missing or blank inputs
+and missing keystore files stop packaging before either build starts.
+Both Android variants write `app/NazPass-Android-v4.1.0.apk`, so the next
+build replaces the previous APK. The script does not publish either build.
 
 ## License
 

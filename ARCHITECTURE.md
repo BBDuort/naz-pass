@@ -8,7 +8,13 @@ Two offline engines share one encrypted v4 vault; no telemetry/network service. 
 | `android/` | Kotlin/Compose `app/src/main/java/com/nazpass/`; JVM/Robolectric `app/src/test/` |
 | `spec/` | `vectors.json`, live exchange `round_trip.py` |
 | `scripts/` | Hygiene `check_comments.py`; gate `verify.py` |
-| `build_apps.py` | Versioned PyInstaller/debug APK → `app/`; reads desktop version without UI import, checks Android matches |
+| `build_apps.py` | Checks the desktop version via AST against Gradle and writes versioned desktop and Android artifacts to `app/` |
+
+### Icons and packaging
+
+- `pc/main.py` sets the Qt application icon inherited by `VaultWindow`. It resolves `assets/nazpass.ico` beside the source entry point or under `sys._MEIPASS` and keeps the platform default if absent. PyInstaller bundles the ICO via `--add-data` and embeds it as the Windows executable icon via `--icon`.
+- `AndroidManifest.xml` selects `res/mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`. Both use the Carbon background, foreground and themed monochrome vectors in `res/drawable/ic_launcher_*.xml`.
+- [Packaging flags](README.md#package-local-builds) select `assembleDebug` or `assembleRelease`. Python resolves the keystore path before changing Gradle's working directory. `android/app/build.gradle.kts` configures release signing only with all four inputs and an existing file. Release minification and resource shrinking are disabled. The wrapper copies only the selected `app-debug.apk` or `app-release.apk`.
 
 Packaging removes `build/desktop/` in `finally` even on failure/interruption, then empty `build/`. Successful output creation prunes other numeric-version NazPass binaries per platform, skipping directories/symlinks/unrelated files/vaults; failure retains old binaries. Never modify/move/delete user data `app/vault.json`.
 

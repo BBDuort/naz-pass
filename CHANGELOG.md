@@ -4,6 +4,55 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.1.0] - 2026-12-21
+
+> Branch release candidate on `feat/autofill` (not yet published on `main`).
+
+### Added
+
+- Added optional encrypted account `uris` lists, local URI matching helpers
+  (`account_uris.py` / `AccountUris.kt`), and the shared top-level `Auto-Saved`
+  folder helper (`account_folders.py` / `AccountFolders.kt`) across Desktop and
+  Android, with URI editing in **Extra Details**, display and managed copy in
+  Account Detail, Accounts search matching, and `spec/vectors.json` /
+  `spec/round_trip.py` coverage.
+- Added opt-in hardware-backed Android Quick-Unlock using AndroidX Biometric
+  (`BIOMETRIC_STRONG` with per-operation `CryptoObject`), an Android Keystore
+  AES-256-GCM key, and an atomic `noBackupFilesDir/quick-unlock` record bound to
+  the persistent SAF document URI as GCM associated data.
+- Added Android `AutofillService` credential filling (`BIND_AUTOFILL_SERVICE`)
+  with a single locked **Unlock NazPass** prompt (dropdown and API 30+ inline
+  suggestion support), exact browser allowlist origin checks, `androidapp://`
+  matching for other apps, a `FLAG_SECURE` picker, and fresh ephemeral unlock
+  against the saved vault revision.
+- Added Android `AutofillService` auto-save (`onSaveRequest`) with an
+  in-process single-use handoff slot, `FLAG_SECURE` review screen, origin-checked
+  URI editing, Manual entry creation in `Auto-Saved` (confirmation required to
+  replace Generated entries), and immediate revision-checked journaled writes
+  via `VaultDocuments`.
+- Added Windows PC Global Auto-Type with encrypted `auto_type_hotkey` setting
+  (default `Ctrl+Alt+A`, empty to disable), native hotkey registration,
+  foreground target inspection and match ranking, a `protect_screenshots`-aware
+  picker (copy-only for elevated/UIPI or unchecked targets), modifier-release
+  waiting, per-step focus/PID/idle checks, and `0 ms` cancellation on lock, idle
+  expiry, or close.
+- Added bundled Carbon app icons: `pc/assets/nazpass.ico` for the Qt app and
+  Windows PyInstaller executable (`--icon` and `--add-data`), and Android
+  adaptive, round, and Android 13+ monochrome launcher icon XML resources.
+- Added optional `--release` signed APK packaging support to `build_apps.py`
+  and `android/app/build.gradle.kts` (`NAZPASS_KEYSTORE_PATH`,
+  `NAZPASS_KEYSTORE_PASSWORD`, `NAZPASS_KEY_ALIAS`, `NAZPASS_KEY_PASSWORD`) with
+  signing-variable exclusion for PyInstaller and debug Gradle builds.
+
+### Changed
+
+- Aligned Desktop and Android versions to `4.1.0` (`versionCode = 13`), updated
+  packaging tests and `README.md` artifact filenames, and updated the
+  `SECURITY.md` supported versions table to `4.1.x`.
+- Updated `AGENTS.md`, `ARCHITECTURE.md`, `README.md`, and `SECURITY.md` to
+  document account URIs, Quick-Unlock, Autofill filling/auto-save, Windows
+  Global Auto-Type, launcher icons, and signed APK packaging boundaries.
+
 ## [4.0.1] - 2026-12-18
 
 ### Fixed

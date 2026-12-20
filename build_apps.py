@@ -8,12 +8,17 @@ import subprocess
 import sys
 
 
-BUILD_DESCRIPTION = "Build the desktop executable and Android debug APK."
+BUILD_DESCRIPTION = "Build the desktop executable and Android APK (debug by default)."
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "app"
 DESKTOP_BUILD = ROOT / "build" / "desktop"
 ANDROID = ROOT / "android"
-DEBUG_APK = ANDROID / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+APK_OUTPUT = ANDROID / "app" / "build" / "outputs" / "apk"
+DEBUG_APK = APK_OUTPUT / "debug" / "app-debug.apk"
+RELEASE_APK = APK_OUTPUT / "release" / "app-release.apk"
+KEYSTORE_PATH = "NAZPASS_KEYSTORE_PATH"
+SIGNING_VARIABLES = (KEYSTORE_PATH, "NAZPASS_KEYSTORE_PASSWORD", "NAZPASS_KEY_ALIAS", "NAZPASS_KEY_PASSWORD")
+DESKTOP_ICON = ROOT / "pc" / "assets" / "nazpass.ico"
 DESKTOP_VERSION_FILE = ROOT / "pc" / "ui" / "widgets.py"
 ANDROID_BUILD_FILE = ANDROID / "app" / "build.gradle.kts"
 ANDROID_VERSION_PATTERN = r'versionName\s*=\s*"([^"]+)"'
@@ -49,6 +54,10 @@ def prune_artifacts(current_artifact, pattern):
             candidate.unlink()
 
 
+def unsigned_environment():
+    return {key: value for key, value in os.environ.items() if key not in SIGNING_VARIABLES}
+
+
 def build_pc(version):
     windows = os.name == "nt"
     desktop_name = f"NazPass-PC-v{version}"
@@ -58,10 +67,13 @@ def build_pc(version):
             [
                 sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
                 "--windowed", "--name", desktop_name, "--paths", "pc", "--distpath", OUTPUT,
+                *(["--icon", DESKTOP_ICON] if windows else []),
+                "--add-data", f"{DESKTOP_ICON}:assets",
                 "--specpath", DESKTOP_BUILD, "--workpath", DESKTOP_BUILD, "pc/main.py",
             ],
             cwd=ROOT,
             check=True,
+            env=unsigned_environment(),
         )
     finally:
         if DESKTOP_BUILD.exists():
@@ -74,31 +86,53 @@ def build_pc(version):
     print(f"Desktop executable: {desktop_artifact}")
 
 
-def build_android(version):
+def release_environment():
+    environment = os.environ.copy()
+    missing = [name for name in SIGNING_VARIABLES if not environment.get(name, "").strip()]
+    if missing:
+        raise ValueError("Set nonblank Android signing variables for --release: " + ", ".join(missing))
+    keystore = Path(environment[KEYSTORE_PATH])
+    if not keystore.is_file():
+        raise ValueError(f"Set {KEYSTORE_PATH} to an existing keystore file for --release.")
+    environment[KEYSTORE_PATH] = str(keystore.absolute())
+    return environment
+
+
+def build_android(version, signing_environment=None):
     wrapper = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    subprocess.run([wrapper, "assembleDebug"], cwd=ANDROID, check=True)
+    release = signing_environment is not None
+    task = "assembleRelease" if release else "assembleDebug"
+    environment = signing_environment if release else unsigned_environment()
+    subprocess.run([wrapper, task], cwd=ANDROID, check=True, env=environment)
     android_artifact = OUTPUT / f"NazPass-Android-v{version}.apk"
-    shutil.copyfile(DEBUG_APK, android_artifact)
+    shutil.copyfile(RELEASE_APK if release else DEBUG_APK, android_artifact)
     prune_artifacts(android_artifact, ANDROID_ARTIFACT_PATTERN)
     print(f"Android APK: {android_artifact}")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description=BUILD_DESCRIPTION,
         epilog="With no flags, build the desktop executable first, then the Android APK.",
     )
     parser.add_argument("--pc", action="store_true", help="Build the desktop executable.")
-    parser.add_argument("--android", action="store_true", help="Build the Android debug APK.")
-    targets = parser.parse_args()
+    parser.add_argument("--android", action="store_true", help="Build the Android APK.")
+    parser.add_argument("--release", action="store_true", help="Sign the Android release APK using environment variables.")
+    targets = parser.parse_args(argv)
     build_both = not (targets.pc or targets.android)
+    if targets.release and targets.pc and not targets.android:
+        parser.error("--release requires an Android build. Add --android or omit --pc.")
+    try:
+        signing_environment = release_environment() if targets.release else None
+    except ValueError as error:
+        parser.error(str(error))
 
     version = build_version()
     OUTPUT.mkdir(exist_ok=True)
     if targets.pc or build_both:
         build_pc(version)
     if targets.android or build_both:
-        build_android(version)
+        build_android(version, signing_environment)
 
 
 if __name__ == "__main__":

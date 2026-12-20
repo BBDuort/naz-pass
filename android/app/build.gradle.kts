@@ -13,8 +13,8 @@ android {
         applicationId = "com.nazpass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "4.0.1"
+        versionCode = 13
+        versionName = "4.1.0"
         manifestPlaceholders["appLabel"] = "NazPass v$versionName"
     }
 
@@ -25,6 +25,31 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    val keystorePath = System.getenv("NAZPASS_KEYSTORE_PATH")
+    val keystorePassword = System.getenv("NAZPASS_KEYSTORE_PASSWORD")
+    val signingAlias = System.getenv("NAZPASS_KEY_ALIAS")
+    val signingPassword = System.getenv("NAZPASS_KEY_PASSWORD")
+    val releaseSigning = if (
+        !keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank() &&
+        !signingAlias.isNullOrBlank() && !signingPassword.isNullOrBlank() &&
+        file(keystorePath).isFile
+    ) {
+        signingConfigs.create("release") {
+            storeFile = file(keystorePath)
+            storePassword = keystorePassword
+            keyAlias = signingAlias
+            keyPassword = signingPassword
+        }
+    } else null
+
+    buildTypes {
+        release {
+            signingConfig = releaseSigning
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
     }
 
     packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
