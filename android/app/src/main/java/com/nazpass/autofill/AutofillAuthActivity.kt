@@ -17,7 +17,15 @@ import com.nazpass.ui.AndroidBiometricHost
 import com.nazpass.ui.QuickUnlockStore
 import com.nazpass.ui.VaultDocuments
 
-private const val ALL_DOCUMENTS = "*/*"
+internal const val ALL_DOCUMENTS = "*/*"
+
+internal fun FragmentActivity.secureDialogs() {
+    supportFragmentManager.registerFragmentLifecycleCallbacks(object : FragmentManager.FragmentLifecycleCallbacks() {
+        override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+            (f as? DialogFragment)?.dialog?.window?.addFlags(FLAG_SECURE)
+        }
+    }, true)
+}
 
 class AutofillAuthActivity : FragmentActivity() {
     private var session: EphemeralUnlock? = null
@@ -37,13 +45,9 @@ class AutofillAuthActivity : FragmentActivity() {
         } catch (_: RuntimeException) {
             null
         } ?: return finish()
-        supportFragmentManager.registerFragmentLifecycleCallbacks(object : FragmentManager.FragmentLifecycleCallbacks() {
-            override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
-                (f as? DialogFragment)?.dialog?.window?.addFlags(FLAG_SECURE)
-            }
-        }, true)
+        secureDialogs()
         val unlock = EphemeralUnlock(
-            VaultDocuments(this), QuickUnlockStore(this), AndroidBiometricHost(this), form.target, ::finish,
+            VaultDocuments(this), QuickUnlockStore(this), AndroidBiometricHost(this), form.target, expired = ::finish,
         )
         session = unlock
         onBackPressedDispatcher.addCallback(this) { finish() }

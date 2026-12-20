@@ -19,6 +19,7 @@ internal data class FillForm(
     val requester: String,
     val target: String?,
     val fields: Map<AutofillId, Credential>,
+    val saveAllowed: Boolean,
 )
 
 private fun webOrigin(domain: String?, scheme: String?): String? {
@@ -47,7 +48,10 @@ private fun ViewNode.role(): Credential? {
     return credential(autofillHints.orEmpty().toList(), attributes, inputType, idEntry, hint)
 }
 
-internal fun AssistStructure.fillForm(ownPackage: String): FillForm? {
+internal fun AssistStructure.fillForm(
+    ownPackage: String,
+    submitted: MutableMap<Credential, ViewNode>? = null,
+): FillForm? {
     val requester = activityComponent?.packageName ?: return null
     if (requester == ownPackage) return null
     val application = "androidapp://$requester"
@@ -65,20 +69,22 @@ internal fun AssistStructure.fillForm(ownPackage: String): FillForm? {
         val importance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.importantForAutofill
             else View.IMPORTANT_FOR_AUTOFILL_AUTO
         if (importance == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS) continue
-        val resolved = if (browser) branch.resolve() else branch
+        val resolved = branch.resolve()
         if (importance != View.IMPORTANT_FOR_AUTOFILL_YES_EXCLUDE_DESCENDANTS) {
             repeat(node.childCount) { pending.addLast(resolved.copy(node = node.getChildAt(it))) }
         }
         val id = node.autofillId ?: continue
         if (!node.isEnabled || importance == View.IMPORTANT_FOR_AUTOFILL_NO || node.autofillType == View.AUTOFILL_TYPE_NONE) continue
-        if (node.isFocused) {
+        val role = if (node.autofillType == View.AUTOFILL_TYPE_TEXT) node.role() else null
+        if (node.isFocused && (submitted == null || role != null)) {
             if (focus != null) return null
             focus = id
         }
-        if (node.autofillType != View.AUTOFILL_TYPE_TEXT) continue
-        val role = node.role() ?: continue
+        if (role == null) continue
         if (fields.put(id, role) != null) return null
+        submitted?.put(role, node)
         if (browser) origins.add(resolved.origin.takeUnless { resolved.conflict })
+        else if (resolved.origin != null || resolved.conflict) origins.add(null)
     }
     if (fields.isEmpty() || focus != null && focus !in fields) return null
     val target = if (browser) origins.singleOrNull() else application
@@ -87,5 +93,5 @@ internal fun AssistStructure.fillForm(ownPackage: String): FillForm? {
         val single = focus ?: fields.keys.singleOrNull() ?: return null
         mapOf(single to fields.getValue(single))
     } else fields
-    return FillForm(requester, target, selected)
+    return FillForm(requester, target, selected, target != null && !ambiguous && (browser || origins.isEmpty()))
 }

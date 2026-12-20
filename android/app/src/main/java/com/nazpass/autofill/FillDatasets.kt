@@ -12,6 +12,7 @@ import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.Presentations
+import android.service.autofill.SaveInfo
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
@@ -77,7 +78,17 @@ private fun Dataset.Builder.populate(form: FillForm, account: AccountNode? = nul
 internal fun Context.lockedResponse(form: FillForm, request: FillRequest): FillResponse {
     val auth = PendingIntent.getActivity(this, request.id, Intent(this, AutofillAuthActivity::class.java), AUTH_FLAGS)
     val locked = presentation(Ui.unlockNazPass, request).setAuthentication(auth.intentSender).populate(form)
-    return FillResponse.Builder().addDataset(locked).build()
+    val response = FillResponse.Builder().addDataset(locked)
+    val password = form.fields.entries.singleOrNull { it.value == Credential.Password }?.key
+    if (form.saveAllowed && password != null) {
+        val login = form.fields.entries.singleOrNull { it.value == Credential.Identifier }?.key
+        val types = if (login == null) SaveInfo.SAVE_DATA_TYPE_PASSWORD
+            else SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME
+        val save = SaveInfo.Builder(types, arrayOf(password))
+        if (login != null) save.setOptionalIds(arrayOf(login))
+        response.setSaveInfo(save.build())
+    }
+    return response.build()
 }
 
 internal fun Context.authenticationResult(form: FillForm, account: AccountNode) = Intent().apply {

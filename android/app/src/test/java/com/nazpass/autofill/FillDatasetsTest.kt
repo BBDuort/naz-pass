@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.service.autofill.Dataset
 import android.service.autofill.FillRequest
 import android.service.autofill.InlinePresentation
+import android.service.autofill.SaveInfo
+import android.view.autofill.AutofillId
 import android.util.Size
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.widget.inline.InlinePresentationSpec
@@ -40,7 +42,10 @@ class FillDatasetsTest {
         val form = structure(NATIVE, node(LOGIN), node(PASSWORD)).fillForm(OWN)!!
         val response = app.lockedResponse(form, request)
         val dataset = callInstanceMethod<List<Dataset>>(response, "getDatasets").single()
-        assertNull(getField<Any?>(response, "mSaveInfo"))
+        val save = getField<SaveInfo>(response, "mSaveInfo")
+        assertEquals(SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, getField<Int>(save, "mType"))
+        assertEquals(Credential.Password, form.fields[getField<Array<AutofillId>>(save, "mRequiredIds").single()])
+        assertEquals(Credential.Identifier, form.fields[getField<Array<AutofillId>>(save, "mOptionalIds").single()])
         assertNull(getField<Bundle?>(response, "mClientState"))
         assertEquals(form.fields.keys, dataset.values().keys)
         assertTrue(dataset.values().values.all { it == null })
@@ -51,6 +56,21 @@ class FillDatasetsTest {
         assertNull(shadowOf(auth).savedIntent.extras)
         assertEquals(AutofillAuthActivity::class.java.name, shadowOf(auth).savedIntent.component!!.className)
         return dataset
+    }
+
+    @Test fun saveRequiresVerifiedOriginAndPassword() {
+        fun info(form: FillForm): SaveInfo? =
+            getField(app.lockedResponse(form, callConstructor(FillRequest::class.java)), "mSaveInfo")
+        val password = node(PASSWORD, DOMAIN) { setFocused(true) }
+        val save = info(structure(CHROME, password).fillForm(OWN)!!)!!
+        assertEquals(SaveInfo.SAVE_DATA_TYPE_PASSWORD, getField<Int>(save, "mType"))
+        assertEquals(password.autofillId, getField<Array<AutofillId>>(save, "mRequiredIds").single())
+        assertNull(getField<Any?>(save, "mOptionalIds"))
+        assertNull(info(structure(CHROME, node(LOGIN, DOMAIN)).fillForm(OWN)!!))
+        assertNull(info(structure(CHROME, node(PASSWORD)).fillForm(OWN)!!))
+        assertNull(info(structure(CHROME, node(LOGIN, "other.org"), password).fillForm(OWN)!!))
+        assertNull(info(structure(NATIVE, password).fillForm(OWN)!!))
+        assertNull(info(structure(CHROME, node(PASSWORD, DOMAIN), password).fillForm(OWN)!!))
     }
 
     @Config(sdk = [O])

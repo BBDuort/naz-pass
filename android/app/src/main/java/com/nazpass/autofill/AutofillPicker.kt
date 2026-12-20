@@ -22,6 +22,19 @@ internal fun AutofillPicker(
     cancel: () -> Unit,
     choose: (Int) -> Unit,
 ) {
+    AutofillScreen(session, Ui.accounts, cancel) {
+        Destination(form)
+        if (session.unlocked) Choices(session, choose) else UnlockForm(session, browse)
+    }
+}
+
+@Composable
+internal fun AutofillScreen(
+    session: EphemeralUnlock,
+    title: String,
+    cancel: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     if (session.closed) return
     VaultTheme(gateTheme = session.gateTheme) {
         CompositionLocalProvider(
@@ -34,12 +47,11 @@ internal fun AutofillPicker(
                     Column(Modifier.widthIn(max = formWidth).fillMaxSize()
                         .trackTouch(session::touch).padding(inset), verticalArrangement = Arrangement.spacedBy(gap)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (session.unlocked) Ui.accounts else Ui.unlockNazPass, Modifier.weight(1f),
+                            Text(if (session.unlocked) title else Ui.unlockNazPass, Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleLarge)
                             Action(Ui.cancel, act = cancel)
                         }
-                        Destination(form)
-                        if (session.unlocked) Choices(session, choose) else UnlockForm(session, browse)
+                        content()
                     }
                 }
             }
@@ -60,11 +72,11 @@ private fun Destination(form: FillForm) {
 }
 
 @Composable
-private fun UnlockForm(session: EphemeralUnlock, browse: () -> Unit) {
+internal fun UnlockForm(session: EphemeralUnlock, browse: (() -> Unit)? = null) {
     val quick = session.quick
     val ready = !session.busy && !quick.prompting
     Pane(Modifier.fillMaxWidth()) {
-        Action(Ui.open, ready, act = browse)
+        if (browse != null) Action(Ui.open, ready, act = browse)
         val document = session.document ?: return@Pane Text(session.error ?: Ui.noFile)
         Pill(document.name)
         Field(Ui.master, session.master, session::typeKey, secret = true, animateReveal = false, enabled = ready,

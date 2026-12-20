@@ -15,10 +15,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val POLL_MS = 10L
 private const val FIRST = 0
+private const val ONE_WRITE = 1
 internal val matchedAccount = AccountNode(newId(), "Personal", "alex", mode = MANUAL, config = emptyMap(),
     password = "synthetic secret", uris = listOf(DOMAIN))
 internal val manualAccount = matchedAccount.copy(id = newId(), label = "Work", identifier = "jo",
@@ -111,6 +113,39 @@ class EphemeralUnlockTest {
         session.choose(FIRST) { chosen = it }
         assertEquals(matchedAccount, chosen)
         assertCleared()
+    }
+
+    @Test fun authenticatedSaveReleasesReviewOnCloseWhileCommittedWriteFinishes() {
+        session.close()
+        val review = SaveReview(submission())
+        session = EphemeralUnlock(documents, QuickUnlockStore(app, keys), prompt, ORIGIN, review) { session.close() }
+        enroll()
+        session.authenticate()
+        prompt.succeed()
+        finishWork()
+        assertTrue(session.unlocked)
+        assertEquals(matchedAccount.id, review.selected?.id)
+        assertTrue(session.rows().isEmpty())
+        val writing = CountDownLatch(ONE_WRITE)
+        val release = CountDownLatch(ONE_WRITE)
+        provider.beforeWrite = {
+            writing.countDown()
+            check(release.await(WAIT_MS, TimeUnit.MILLISECONDS))
+        }
+        try {
+            session.save { fail("A closed review was delivered a result") }
+            assertTrue(writing.await(WAIT_MS, TimeUnit.MILLISECONDS))
+            session.close()
+            assertCleared()
+            assertEquals("", review.password)
+            assertTrue(review.copyKey().all { it == ERASED })
+        } finally {
+            release.countDown()
+        }
+        finishWork()
+        val entry = VaultCrypto.loadVault(provider.file, MASTER).accounts.locationIndex().getValue(matchedAccount.id).node
+        assertEquals(matchedAccount.copy(password = SUBMITTED), entry)
+        assertEquals(NoticeSeverity.Success, documents.writeNotice(documents.recent())?.severity)
     }
 
     @Test fun biometricCancellationKeepsPasswordFallbackAndIdleClosesPicker() {

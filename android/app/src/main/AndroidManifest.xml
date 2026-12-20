@@ -21,6 +21,12 @@
             android:excludeFromRecents="true"
             android:exported="false" />
         <activity
+            android:name=".autofill.AutofillSaveActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true">

@@ -21,17 +21,19 @@ internal class EphemeralUnlock(
     store: QuickUnlockStore,
     private val host: BiometricHost,
     private val target: String?,
+    val review: SaveReview? = null,
     expired: () -> Unit,
 ) {
     private val idle = IdleTimer(expired)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var accounts = emptyList<Candidate>()
+    private var commit: VaultCommit? = null
     val quick = QuickUnlock(store)
     val gateTheme = documents.gateTheme()
     var document by mutableStateOf(documents.recent())
         private set
-    var master by mutableStateOf("")
-        private set
+    private val typedKey = SecretInput()
+    val master get() = typedKey.text
     var query by mutableStateOf("")
         private set
     var error by mutableStateOf<String?>(null)
@@ -52,7 +54,7 @@ internal class EphemeralUnlock(
 
     fun select(uri: Uri) {
         if (!touch() || busy || unlocked || quick.prompting) return
-        master = ""
+        typedKey.clear()
         try {
             val selected = documents.select(uri)
             if (selected.uri != document?.uri && quick.enabled) quick.disable()
@@ -66,21 +68,21 @@ internal class EphemeralUnlock(
     }
 
     fun typeKey(value: String) {
-        if (touch() && !busy && !unlocked && !quick.prompting) master = value
+        if (touch() && !busy && !unlocked && !quick.prompting) typedKey.replace(value)
     }
 
     fun unlock() {
         val selected = document ?: return
         if (!touch() || busy || unlocked || quick.prompting || master.isEmpty()) return
         val key = master.toCharArray()
-        master = ""
+        typedKey.clear()
         read(selected, key, biometric = false)
     }
 
     fun authenticate() {
         val selected = document ?: return
         if (!touch() || busy || unlocked || quick.prompting || documents.recent() != selected) return
-        master = ""
+        typedKey.clear()
         quick.unlock(selected, valid = {
             touch() && !busy && !unlocked && document == selected && documents.recent() == selected
         }) { read(selected, it.copyOf(), biometric = true) }
@@ -91,25 +93,30 @@ internal class EphemeralUnlock(
         error = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val (minutes, candidates) = withContext(Dispatchers.IO) {
-                    val data = vaultIo.withLock {
+                val (opened, candidates) = withContext(Dispatchers.IO) {
+                    val vault = vaultIo.withLock {
                         try {
-                            documents.readRevision(selected, key) { ensureActive() }.data
+                            documents.readRevision(selected, key) { ensureActive() }
                         } finally {
-                            key.fill(ERASED)
+                            if (review == null) key.fill(ERASED)
                         }
                     }
                     ensureActive()
-                    val choices = data.accounts.locationIndex().values.mapNotNull {
+                    val choices = vault.data.accounts.locationIndex().values.mapNotNull {
                         ensureActive()
                         val account = it.node as? AccountNode ?: return@mapNotNull null
-                        Candidate(account, target != null && account.uris.any { uri -> uriMatches(uri, target) })
+                        val matched = target != null && account.uris.any { uri -> uriMatches(uri, target) }
+                        if (review != null && !matched) return@mapNotNull null
+                        Candidate(account, matched)
                     }
-                    data.settings.idleLockMinutes to choices.sortedByDescending { it.matched }
+                    vault to choices.sortedByDescending { it.matched }
                 }
                 if (!touch()) return@launch
-                idle.configure(minutes)
-                accounts = candidates
+                idle.configure(opened.data.settings.idleLockMinutes)
+                if (review == null) accounts = candidates else {
+                    review.open(opened, key, candidates.map { it.account })
+                    if (opened.recovered) error = Ui.recoveredDocument
+                }
                 unlocked = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -121,6 +128,51 @@ internal class EphemeralUnlock(
             } finally {
                 key.fill(ERASED)
                 busy = false
+            }
+        }
+    }
+
+    fun save(finish: () -> Unit) {
+        val draft = review ?: return
+        val selected = document ?: return
+        if (!touch() || !unlocked || busy || draft.validation != null || draft.needsConfirmation) return
+        val updated = draft.updated()
+        val revision = draft.revision
+        val key = draft.copyKey()
+        val write = VaultCommit(rotating = false)
+        commit = write
+        busy = true
+        error = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val failure = try {
+                withContext(Dispatchers.IO) {
+                    vaultIo.withLock {
+                        documents.write(selected, key, updated, creating = false, expectedRevision = revision,
+                            beforeCommit = {
+                                key.fill(ERASED)
+                                write.begin()
+                            }, checkActive = { ensureActive() })
+                    }
+                }
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure
+            } finally {
+                key.fill(ERASED)
+                commit = null
+                busy = false
+            }
+            if (closed || idle.checkDeadline()) {
+                documents.recordWriteNotice(selected, write.outcome(null, failure))
+                scope.cancel()
+            } else if (failure == null) {
+                close()
+                finish()
+            } else {
+                if (failure is RestoredDocumentWrite) draft.restored(failure.revision)
+                error = (failure as? VaultError)?.message ?: Ui.fileError
             }
         }
     }
@@ -149,12 +201,13 @@ internal class EphemeralUnlock(
     fun close() {
         if (closed) return
         closed = true
+        review?.clear()
         accounts = emptyList()
         unlocked = false
-        master = ""
+        typedKey.clear()
         query = ""
         idle.stop()
-        scope.cancel()
+        if (commit?.cancelPending() != false) scope.cancel()
         quick.detach(host)
     }
 }

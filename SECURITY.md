@@ -104,7 +104,7 @@ an external rotation requires password entry and fresh opt-in.
 ## Android Autofill
 
 Android binds the service with `BIND_AUTOFILL_SERVICE`. NazPass ignores its
-own package. Before authentication it reads only form metadata and offers
+own package. For filling it reads only form metadata before unlock and offers
 one **Unlock NazPass** entry. No vault lookup, account name, identifier,
 password or match count goes into the dropdown, keyboard chip or launch
 intent. Android adds the form to an explicit mutable authentication intent.
@@ -131,6 +131,23 @@ selection, cancellation, idle expiry, backgrounding the unlocked picker
 or destruction. A cancelled worker clears its private buffer as it exits.
 Android receives only the selected field values. The memory limits above
 also apply to the picker, framework copies and the receiving app.
+
+Saving requires an unambiguous password form with a verified destination.
+`onSaveRequest` rejects unlisted apps claiming web origins, mixed packages
+or origins, and missing or empty final passwords. A login may come from
+an earlier step at the same origin. The private save activity receives
+only a random single-use token. The in-process slot clears its buffers on
+claim, replacement, discard or one-minute expiry. Process death loses the
+submission. The system document picker runs before claim if needed.
+
+Save review requires fresh authentication and always uses `FLAG_SECURE`.
+URI edits must preserve the origin. A Generated (Key 2) match defaults to
+a separate Manual entry in `Auto-Saved`. Conversion requires explicit
+confirmation. Save immediately uses the revision-checked, journaled
+`VaultDocuments` writer under `vaultIo`, regardless of Auto-Save settings.
+Success, cancellation, stop, idle expiry and destruction clear mutable
+review buffers and release vault references. A worker clears its private
+key on exit. The same limits on immutable and system copies apply.
 
 ## Reporting a vulnerability
 
