@@ -1,6 +1,6 @@
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import engine
@@ -24,6 +24,28 @@ def hint(layout, text):
     label.setWordWrap(True)
     layout.addWidget(label)
     return label
+
+
+class HotkeyField(QLineEdit):
+    def keyPressEvent(self, event):
+        modifiers = Qt.KeyboardModifier
+        names = [
+            name for flag, name in (
+                (modifiers.ControlModifier, "Ctrl"), (modifiers.AltModifier, "Alt"),
+                (modifiers.ShiftModifier, "Shift"), (modifiers.MetaModifier, "Win"),
+            ) if event.modifiers() & flag
+        ]
+        key = event.key()
+        if Qt.Key.Key_F1 <= key <= Qt.Key.Key_F24:
+            primary = f"F{key - Qt.Key.Key_F1 + 1}"
+        elif Qt.Key.Key_A <= key <= Qt.Key.Key_Z or Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+            primary = chr(key)
+        else:
+            return super().keyPressEvent(event)
+        if not names:
+            return super().keyPressEvent(event)
+        self.setText("+".join([*names, primary]))
+        self.editingFinished.emit()
 
 
 class SettingsView(QScrollArea):
@@ -75,6 +97,20 @@ class SettingsView(QScrollArea):
         timers.addRow("Idle Auto-Lock", self.idle_lock)
         timers.addRow("Clipboard Auto-Clear", self.clipboard_clear)
         layout.addLayout(timers)
+        section(layout, "Global Auto-Type")
+        self.hotkey = HotkeyField(self.settings.get("auto_type_hotkey", fields.DEFAULT_AUTO_TYPE_HOTKEY))
+        self.hotkey.setAccessibleName("Global Auto-Type hotkey")
+        self.hotkey.setPlaceholderText("Press a shortcut or type it and press Enter")
+        self.hotkey.editingFinished.connect(lambda: self.set_hotkey(self.hotkey.text()))
+        layout.addWidget(self.hotkey)
+        shortcuts = QHBoxLayout()
+        self.reset_hotkey = add_button(shortcuts, "Reset to Default", lambda: self.set_hotkey(fields.DEFAULT_AUTO_TYPE_HOTKEY))
+        self.disable_hotkey = add_button(shortcuts, "Disable", lambda: self.set_hotkey(""))
+        layout.addLayout(shortcuts)
+        self.hotkey_status = hint(layout, "")
+        self.hotkey_error = hint(layout, "")
+        self.hotkey_error.setProperty("invalid", True)
+        self.hotkey_error.hide()
         section(layout, "Vault security")
         self.protect_screenshots = ToggleSwitch("Protect Screenshots")
         self.protect_screenshots.setChecked(self.settings["protect_screenshots"])
@@ -83,6 +119,25 @@ class SettingsView(QScrollArea):
         self.change_key = add_button(layout, "Change Master Key", change_key)
         hint(layout, "Settings are stored inside this encrypted vault.")
         layout.addStretch()
+
+    def set_hotkey(self, value):
+        fields = engine.vault_fields
+        previous = self.settings.get("auto_type_hotkey", fields.DEFAULT_AUTO_TYPE_HOTKEY)
+        try:
+            shortcut = fields.normalize_hotkey(value)
+        except engine.VaultError as error:
+            self.hotkey.setText(previous)
+            self.hotkey_error.setText(f"{error} Shortcut unchanged.")
+            self.hotkey_error.show()
+            return
+        self.hotkey_error.hide()
+        self.hotkey.setText(shortcut)
+        if shortcut != previous:
+            if shortcut == fields.DEFAULT_AUTO_TYPE_HOTKEY:
+                self.settings.pop("auto_type_hotkey", None)
+            else:
+                self.settings["auto_type_hotkey"] = shortcut
+            self.changed.emit("auto_type_hotkey")
 
     def update_save_hint(self):
         if self.auto_save.isChecked():

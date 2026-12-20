@@ -39,6 +39,7 @@ Packaging removes `build/desktop/` in `finally` even on failure/interruption, th
 | `protect_screenshots` | `true` | Boolean |
 | `custom_colors` | `{}` | UTF-8 string token names and values |
 | `auto_save` | `true` | Boolean |
+| `auto_type_hotkey` | `Ctrl+Alt+A` | Empty disables. Otherwise one or more distinct modifiers (`Ctrl`, `Alt`, `Shift`, `Win`) plus A–Z, 0–9 or F1–F24 except F12, joined with `+`. |
 | `idle_lock_minutes` | `5` | Integer 1–60 |
 | `clipboard_clear_seconds` | `20` | Integer 5–300 |
 
@@ -47,6 +48,13 @@ Outside the vault, Qt `QSettings` and Android `SharedPreferences` keep the non-s
 - **Idle:** desktop monotonic last-activity deadline checks activation/before input; sleep-wake/queued input cannot renew expired sessions. Android `IdleTimer` uses elapsed real time. Timer edits apply immediately, counting elapsed inactivity; overdue shorter deadlines lock immediately.
 - **Clipboard:** expiry/timeout edits count from original copy. Windows writes `ExcludeClipboardContentFromMonitorProcessing`, zero DWORDs `CanIncludeInClipboardHistory`/`CanUploadClipboardDataToCloud`; clearing checks sequence, caching copy-owner `HWND` across `WinIdChange`. Android `SecretClipboard` checks marker + digest; empty foreground clipboard releases token/wipes digest; unavailable background access retains both for retry. Shorter expiry may clear immediately.
 - **Capture:** Gate always protected; unlocked window/dialogs follow setting immediately. Windows best-effort `SetWindowDisplayAffinity`: `WDA_EXCLUDEFROMCAPTURE` → `WDA_MONITOR` fallback, disabled `WDA_NONE`. Android activity `FLAG_SECURE` matches Compose dialog policy.
+
+### Windows Global Auto-Type
+
+- Desktop `vault_fields.py` normalizes case, spacing and modifier order. Missing keys resolve to the default without inserting it. `vault_schema.py` omits an explicit default on save to preserve compact plaintext bytes. Android retains custom and disabled values in `VaultSettings.extras`.
+- In `pc/ui/`, `settings` uses the usual dirty and Auto-Save path. `window` owns the `auto_type` native event filter. It registers only for an unlocked Windows desktop session, rebinds on shortcut or window handle changes, and suspends before lock or close can wait for a save. Workspace shortcuts stay local. Settings reports registration conflicts.
+- `auto_type_windows` probes the foreground window before `auto_type_picker` opens. `auto_type_match` ranks exact web hosts, domain stems, executable names and labels, retaining tree order for ties. All accounts remain searchable. The picker uses the vault theme, dialog capture policy and managed clipboard.
+- `auto_type_runner` waits up to one second for focus and two seconds for modifier release. A 10 ms Qt timer advances one Unicode character or Tab per step. `auto_type_input` builds the native input array and keeps both surrogate units in one call. See [Auto-Type security](SECURITY.md#windows-global-auto-type).
 
 ### Android Quick-Unlock
 

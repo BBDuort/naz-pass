@@ -6,6 +6,7 @@ from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSlot
 from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
+from .auto_type import AutoType
 from .gate import Gate
 from .reveal_dialogs import fade_dialog
 from . import engine
@@ -78,6 +79,7 @@ class VaultWindow(QWidget):
         layout.addWidget(self.stack)
 
         self.morph = ThemeMorph(self)
+        self.auto_type = AutoType(self)
         QApplication.instance().installEventFilter(self)
 
     def gate_settings(self):
@@ -110,6 +112,8 @@ class VaultWindow(QWidget):
         self.apply_screenshot_protection()
 
     def apply_settings(self, settings, key=None):
+        if key == "auto_type_hotkey":
+            self.auto_type.refresh()
         if key in (None, "theme", "custom_colors", "custom_themes"):
             visible = self.gate.isVisible() if self.workspace is None else self.workspace.settings.isVisible()
             if key is not None and visible:
@@ -143,6 +147,7 @@ class VaultWindow(QWidget):
                 fade_dialog(watched, self)
         elif watched is self and event_type == QEvent.Type.WinIdChange:
             set_screenshot_protection(self, self.screenshot_protection_enabled())
+            self.auto_type.refresh()
         if self.workspace is not None:
             if event_type in (QEvent.Type.WindowActivate, QEvent.Type.ApplicationStateChange):
                 self.check_idle_deadline()
@@ -249,6 +254,8 @@ class VaultWindow(QWidget):
                 elif self.commit is not None:
                     screen.saves.failure(result)
                     self.close_pending = self.lock_pending = False
+                    if not self.auto_type.enabled:
+                        self.auto_type.resume()
                 screen.banner.notify(result, "error")
         self.wipe_pending_key()
         if self.thread is not None:
@@ -302,6 +309,7 @@ class VaultWindow(QWidget):
         self.apply_settings(vault["settings"])
         self.workspace.explorer.search.setFocus()
         self.reset_idle_activity()
+        self.auto_type.resume()
 
     def wipe_key(self):
         self.appkey[:] = bytes(len(self.appkey))
@@ -317,6 +325,8 @@ class VaultWindow(QWidget):
     def lock_workspace(self, *, timed_out=False):
         if self.workspace is None:
             return
+        self.last_activity = None
+        self.auto_type.suspend()
         path = self.workspace.path
         QDrag.cancel()
         for popup in self.workspace.findChildren(QMenu):
@@ -348,6 +358,7 @@ class VaultWindow(QWidget):
             self.gate.banner.notify(notice, animate=False)
 
     def reset(self):
+        self.auto_type.suspend()
         self.idle_timer.stop()
         self.idle_deadline_timer.stop()
         self.last_activity = None
@@ -366,6 +377,7 @@ class VaultWindow(QWidget):
         self.apply_settings(self.gate_settings())
 
     def lock(self):
+        self.auto_type.suspend()
         if self.workspace is None:
             return
         self.workspace.settings.studio.flush()
@@ -375,6 +387,8 @@ class VaultWindow(QWidget):
             self.workspace.setEnabled(False)
         elif self.workspace.can_leave():
             self.lock_workspace()
+        elif self.workspace is not None:
+            self.auto_type.resume()
 
     @property
     def active_banner(self):
@@ -442,6 +456,7 @@ class VaultWindow(QWidget):
             self.clear_clipboard()
 
     def closeEvent(self, event):
+        self.auto_type.suspend()
         if self.workspace is not None:
             self.workspace.settings.studio.flush()
             self.workspace.saves.flush_notes()
@@ -453,6 +468,8 @@ class VaultWindow(QWidget):
             event.ignore()
             return
         if not self.closing and self.workspace is not None and not self.workspace.can_leave():
+            if self.workspace is not None:
+                self.auto_type.resume()
             event.ignore()
             return
         cleared = self.clear_clipboard()

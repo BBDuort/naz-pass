@@ -6,6 +6,7 @@ from .palettes import control_colors, resolve_colors
 
 
 TOKENS = {
+    "auto_type_size": (480, 420),
     "dialog_ms": 165, "clear_ms": 150, "clear_scale": 0.6, "clear_size": 24, "clear_half": 5,
     "gate_toggle_size": 34, "swatch_ms": 90, "swatch_pop": 1.06, "swatch_size": 36,
     "swatch_radius": 11, "ring_gap": 3, "ring_width": 2, "swatch_columns": 4, "swatch_font_size": 11, "swatch_label_height": 16, "studio_columns": 3,

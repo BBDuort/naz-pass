@@ -1,3 +1,4 @@
+from string import ascii_uppercase, digits
 import uuid
 
 from .generator import _integer
@@ -18,6 +19,13 @@ BUILTIN_THEMES = (
 IDLE_LOCK_MINUTES_RANGE = (1, 60)
 CLIPBOARD_CLEAR_SECONDS_RANGE = (5, 300)
 DEFAULT_AUTO_SAVE = True
+DEFAULT_AUTO_TYPE_HOTKEY = "Ctrl+Alt+A"
+HOTKEY_MODIFIERS = ("Ctrl", "Alt", "Shift", "Win")
+LAST_FUNCTION_KEY = 24
+DEBUGGER_KEY = "F12"
+HOTKEY_KEYS = set(ascii_uppercase + digits) | {
+    f"F{number}" for number in range(1, LAST_FUNCTION_KEY + 1)
+} - {DEBUGGER_KEY}
 DEFAULT_IDLE_LOCK_MINUTES = 5
 DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
 DEFAULT_PROTECT_SCREENSHOTS = True
@@ -28,8 +36,28 @@ DEFAULT_KEY2_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
 DEFAULT_KEY2_PROFILE_NAME = "Default"
 
 
+class Settings(dict):
+    def __missing__(self, key):
+        if key == "auto_type_hotkey":
+            return DEFAULT_AUTO_TYPE_HOTKEY
+        raise KeyError(key)
+
+
+def normalize_hotkey(value):
+    _text(value)
+    if not value:
+        return ""
+    if not value.isascii() or not value.isprintable():
+        raise VaultError("Invalid Auto-Type shortcut.")
+    *modifiers, key = (part.strip().upper() for part in value.split("+"))
+    ordered = [name for name in HOTKEY_MODIFIERS if name.upper() in modifiers]
+    if not ordered or len(ordered) != len(modifiers) or key not in HOTKEY_KEYS:
+        raise VaultError("Use Ctrl, Alt, Shift or Win with a letter, digit or F1–F24 except F12.")
+    return "+".join([*ordered, key])
+
+
 def default_settings():
-    return dict(
+    return Settings(
         theme=THEME_CARBON,
         custom_colors={},
         auto_save=DEFAULT_AUTO_SAVE,
@@ -75,7 +103,10 @@ def next_custom_theme_name(custom_themes):
 def read_settings(raw):
     if not isinstance(raw, dict):
         raise VaultError("Invalid vault settings.")
-    settings = default_settings() | raw
+    settings = default_settings()
+    settings.update(raw)
+    if "auto_type_hotkey" in settings:
+        settings["auto_type_hotkey"] = normalize_hotkey(settings["auto_type_hotkey"])
     _text(settings["theme"])
     _read_color_map(settings["custom_colors"], "Invalid custom colors.")
     if not isinstance(settings["auto_save"], bool):

@@ -75,6 +75,29 @@ and deterministic generation.
   `fullBackupContent="false"`, and `data_extraction_rules.xml`). Vault
   documents saved through a storage provider follow that provider's policies.
 
+## Windows Global Auto-Type
+
+Desktop unlock still requires the Key 1 password. While unlocked, Windows
+registers the encrypted vault's `auto_type_hotkey` (default `Ctrl+Alt+A`,
+empty to disable). The picker follows `protect_screenshots` and shows the
+captured title and executable. It never lists passwords. Verify the site,
+application, focused field and Tab order before choosing Auto-Type. Titles
+and executable names can be spoofed. Matching only ranks suggestions.
+
+NazPass rejects its own process and checks the idle deadline before opening
+the picker. Elevated targets, including those subject to Windows UIPI, and
+targets whose elevation cannot be checked allow only explicit managed copy.
+The picker closes before focus restoration. Typing waits for both sides of
+Ctrl, Alt, Shift and Win to be released. Each step checks the unlocked session,
+idle deadline, foreground `HWND` and process ID. Timeouts, detected focus
+loss, new modifiers or incomplete input stop the sequence without retry or
+automatic copy. Lock, idle expiry and close cancel immediately. Cancellation
+clears pending input and wipes mutable buffers with 0 ms added delay.
+
+Windows can change focus between a check and delivery. The same window can
+also change tabs, fields or content. Already delivered input cannot be
+recalled, and a target or keyboard monitor can retain it.
+
 ## Android Quick-Unlock
 
 Quick-Unlock is off by default. Enabling it lets anyone with a strong
