@@ -22,6 +22,7 @@ KEY_DOWN = 0x8000
 MOD_NOREPEAT = 0x4000
 MODIFIERS = {"Alt": 0x0001, "Ctrl": 0x0002, "Shift": 0x0004, "Win": 0x0008}
 VK_F1 = 0x70
+SW_RESTORE = 9
 
 
 def windows_backend():
@@ -48,6 +49,8 @@ class Windows:
         self.unregister = bind(user.UnregisterHotKey, w.BOOL, w.HWND, c.c_int)
         self.foreground = bind(user.GetForegroundWindow, w.HWND)
         self.restore = bind(user.SetForegroundWindow, w.BOOL, w.HWND)
+        self.is_iconic = bind(user.IsIconic, w.BOOL, w.HWND)
+        self.show_window = bind(user.ShowWindow, w.BOOL, w.HWND, c.c_int)
         self.window_pid = bind(user.GetWindowThreadProcessId, w.DWORD, w.HWND, w.LPDWORD)
         self.window_text = bind(user.GetWindowTextW, c.c_int, w.HWND, w.LPWSTR, c.c_int)
         self.open_process = bind(kernel.OpenProcess, w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
@@ -110,6 +113,11 @@ class Windows:
 
     def modifiers_down(self):
         return any(self.key_state(key) & KEY_DOWN for key in MODIFIER_KEYS)
+
+    def focus_window(self, hwnd):
+        if self.is_iconic(hwnd):
+            self.show_window(hwnd, SW_RESTORE)
+        return bool(self.restore(hwnd))
 
     def send(self, events):
         return self.send_input(len(events), events, c.sizeof(INPUT)) == len(events)

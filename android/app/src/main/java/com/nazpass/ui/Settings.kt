@@ -28,6 +28,7 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
         Pane(Modifier.widthIn(max = formWidth).fillMaxWidth()) {
             Heading(Ui.appearance)
             ThemeStudio(session, settings)
+            Toggle(Ui.revealAnimation, settings.revealAnimation) { update { copy(revealAnimation = it) } }
             HorizontalDivider()
             Heading(Ui.savingSection)
             Toggle(Ui.autoSave, settings.autoSave) { update { copy(autoSave = it) } }

@@ -13,16 +13,19 @@ MODIFIER_TIMEOUT_SECONDS = 2
 
 
 class TypingRunner:
-    def __init__(self, window, backend):
+    def __init__(self, window, backend, on_done=None):
         self.window = window
         self.backend = backend
+        self.on_done = on_done
         self.timer = QTimer(window)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.step)
         self.buffer = bytearray()
+        self.target = None
         self.cancel()
 
     def cancel(self, reason=None):
+        was_running = self.target is not None or bool(self.buffer)
         self.timer.stop()
         self.target = None
         wipe(self.buffer)
@@ -31,6 +34,8 @@ class TypingRunner:
         self.deadline = None
         if reason and self.window.workspace is not None:
             self.window.active_banner.notify(reason, "warning")
+        if was_running and self.on_done is not None:
+            self.on_done(reason)
 
     def start(self, target, account, mode):
         self.cancel()

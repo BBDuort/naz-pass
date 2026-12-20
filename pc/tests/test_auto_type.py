@@ -10,7 +10,7 @@ from pc.ui.auto_type_input import (
     INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, Mode, VK_TAB, input_step, typing_buffer,
 )
 from pc.ui.auto_type_match import Target, rank_accounts, search_accounts
-from pc.ui.auto_type_windows import KEY_DOWN, MODIFIER_KEYS, MODIFIERS, MOD_NOREPEAT, VK_F1, Windows
+from pc.ui.auto_type_windows import KEY_DOWN, MODIFIER_KEYS, MODIFIERS, MOD_NOREPEAT, SW_RESTORE, VK_F1, Windows
 
 
 TARGET_HWND = 345
@@ -151,3 +151,19 @@ def test_capture_elevation_and_unavailable_process():
     assert api.capture().elevated is None
     api.foreground = Mock(side_effect=[TARGET_HWND, None])
     assert api.capture() is None
+
+
+def test_focus_window_restores_iconic_only():
+    api = Windows.__new__(Windows)
+    api.is_iconic = Mock(return_value=True)
+    api.show_window = Mock(return_value=True)
+    api.restore = Mock(return_value=True)
+    assert api.focus_window(TARGET_HWND)
+    api.show_window.assert_called_once_with(TARGET_HWND, SW_RESTORE)
+    api.restore.assert_called_once_with(TARGET_HWND)
+    api.is_iconic.return_value = False
+    api.show_window.reset_mock()
+    api.restore.reset_mock()
+    assert api.focus_window(TARGET_HWND)
+    api.show_window.assert_not_called()
+    api.restore.assert_called_once_with(TARGET_HWND)

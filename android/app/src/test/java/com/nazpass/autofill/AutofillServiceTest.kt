@@ -31,11 +31,16 @@ class FillRecorder {
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [FillRecorder::class])
 class AutofillServiceTest {
-    private fun fill(vararg forms: AssistStructure, cancelled: Boolean = false): List<FillResponse?> {
+    private fun fill(
+        vararg forms: AssistStructure,
+        cancelled: Boolean = false,
+        flags: Int = 0,
+    ): List<FillResponse?> {
         val service = Robolectric.buildService(NazPassAutofillService::class.java).create()
         val contexts = forms.map { form -> callConstructor(FillContext::class.java).also { setField(it, "mStructure", form) } }
         val request = callConstructor(FillRequest::class.java)
         setField(request, "mFillContexts", contexts)
+        setField(request, "mFlags", flags)
         val callback = callConstructor(FillCallback::class.java)
         val signal = CancellationSignal()
         if (cancelled) signal.cancel()
@@ -51,6 +56,14 @@ class AutofillServiceTest {
         assertNull(fill(form, structure(NATIVE, node("search"))).single())
         assertNull(fill().single())
         assertTrue(fill(form, cancelled = true).isEmpty())
+    }
+
+    @Test fun manualFlagReturnsFallbackWithoutSaveInfo() {
+        val unknown = structure(NATIVE, node { setHint("Portal code"); setFocused(true) })
+        assertNull(fill(unknown).single())
+        val response = fill(unknown, flags = FillRequest.FLAG_MANUAL_REQUEST).single()!!
+        assertNull(getField<SaveInfo?>(response, "mSaveInfo"))
+        assertEquals(1, callInstanceMethod<List<Dataset>>(response, "getDatasets").size)
     }
 
     @Suppress("DEPRECATION")

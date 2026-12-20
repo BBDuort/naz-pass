@@ -272,4 +272,21 @@ class AutofillSaveActivityTest {
         activity.onBackPressedDispatcher.onBackPressed()
         assertCleared()
     }
+
+    @Test fun unlockedSaveReviewAppliesVaultThemeAndKeepsFlagSecure() {
+        val custom = VaultSettings(
+            theme = THEME_WARM_PAPER,
+            customColors = mapOf(Token.Accent.field to "#3366AA"),
+            protectScreenshots = false,
+            autoSave = false,
+        )
+        start(vaultWith().copy(settings = custom))
+        assertNull(session.settings)
+        assertTrue(activity.window.attributes.flags and FLAG_SECURE != 0)
+        unlock()
+        assertEquals(custom, session.settings)
+        assertTrue(activity.window.attributes.flags and FLAG_SECURE != 0)
+        click(Ui.cancel)
+        assertCleared()
+    }
 }

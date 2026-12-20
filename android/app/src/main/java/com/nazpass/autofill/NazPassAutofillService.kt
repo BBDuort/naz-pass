@@ -16,8 +16,10 @@ private const val SAVE_FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLA
 class NazPassAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         if (cancellationSignal.isCanceled) return
+        val manual = (request.flags and FillRequest.FLAG_MANUAL_REQUEST) != 0
         val response = try {
-            request.fillContexts.lastOrNull()?.structure?.fillForm(packageName)?.let { lockedResponse(it, request) }
+            request.fillContexts.lastOrNull()?.structure?.fillForm(packageName, manual = manual)
+                ?.let { lockedResponse(it, request, manual) }
         } catch (_: RuntimeException) {
             null
         }

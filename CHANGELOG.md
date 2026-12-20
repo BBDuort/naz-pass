@@ -4,6 +4,67 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.2.0] - 2026-12-21
+
+> Branch release candidate on `feat/autofill` (not yet published on `main`).
+
+### Added
+
+- Added locked Windows Global Auto-Type ephemeral quick-unlock: locking resets
+  the active Windows hotkey listener in RAM to `Ctrl+Alt+A` (zero new
+  `QSettings` keys) and retains the last vault path in RAM on the Gate until
+  close; pressing `Ctrl+Alt+A` while locked captures the foreground window,
+  restores and focuses `VaultWindow` (`ShowWindow(SW_RESTORE)` when minimized +
+  `SetForegroundWindow`), opens `AutoTypePicker` (hiding **Open Vault**) after
+  Key 1 unlock if the target is still valid, and immediately re-locks with
+  `0 ms` teardown when Auto-Type completes or cancels, the picker closes, or
+  Copy Password completes (preserving a copied password until the vault's
+  `clipboard_clear_seconds` timer expires or the app closes). Creating a new
+  vault, pressing Escape on the Gate, or closing clears pending ephemeral
+  state.
+- Added an **Open Vault** button to `AutoTypePicker` when invoked while
+  unlocked to dismiss the picker and restore `VaultWindow` while staying
+  unlocked, and routed expired unlocked hotkey presses directly into locked
+  ephemeral wake.
+- Added Android manual Force Autofill (`FillRequest.FLAG_MANUAL_REQUEST`
+  forwarded via `EXTRA_MANUAL_REQUEST`), bypassing `IMPORTANT_FOR_AUTOFILL_NO*`
+  checks and falling back to the deepest focused visible, enabled,
+  non-assist-blocked `AUTOFILL_TYPE_TEXT` field (`manual = true`,
+  `saveAllowed = false`, no `SaveInfo`) while preserving all origin and
+  own-package defenses.
+- Added `FillMode` filter chips (**Login + Password**, **Login only**,
+  **Password only**) to `AutofillPicker` (single-value modes only on
+  single-field or manual forms, defaulting to **Password only** for single
+  password fields) with inline validation rejecting empty single-value picks
+  before closing `EphemeralUnlock`.
+- Added the encrypted in-vault `reveal_animation` boolean setting (default
+  `true`, omitted from serialized JSON when `true` and ordered before extension
+  fields) with a **Decryption Reveal Animation** toggle in Appearance settings
+  across Desktop and Android, centrally cancelling or skipping reveal
+  animations (`pc/ui/reveal.py` and `LocalRevealAnimation` in
+  `ThemePalette.kt`) when disabled, with live round-trip coverage in
+  `spec/round_trip.py` and `LiveVaultRoundTripTest`.
+
+### Changed
+
+- Extended Android `CredentialFields.kt` login detection to recognize explicit
+  student, school, member, employee, account, and user ID labels (including
+  plain numeric inputs only when those explicit ID labels match), and updated
+  `FillForm.kt` multi-focus tracking to resolve parent-container and
+  child-input focus chains to the deepest focused node while still rejecting
+  conflicting sibling focus.
+- Updated `EphemeralUnlock` and `AutofillScreen` to load `VaultSettings`
+  strictly after unlock and apply the unlocked vault's theme and custom colors
+  to the Android Autofill picker and save review while keeping the locked Gate
+  on `gate_theme`, preserving `FLAG_SECURE`, and clearing settings on close.
+- Aligned Desktop and Android versions to `4.2.0` (`versionCode = 14`), updated
+  packaging tests (`pc/tests/test_build_apps.py`) and `README.md` artifact
+  filenames, and updated the `SECURITY.md` supported versions table to `4.2.x`.
+- Updated `ARCHITECTURE.md`, `README.md`, and `SECURITY.md` to document locked
+  Windows Global Auto-Type ephemeral quick-unlock, Android manual Force
+  Autofill, fill-mode chips, ID field detection, post-unlock Autofill theming,
+  and the `reveal_animation` setting.
+
 ## [4.1.0] - 2026-12-21
 
 > Branch release candidate on `feat/autofill` (not yet published on `main`).

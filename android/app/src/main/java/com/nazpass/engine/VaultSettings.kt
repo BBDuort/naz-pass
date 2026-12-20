@@ -22,12 +22,14 @@ private const val DEFAULT_AUTO_SAVE = true
 private const val DEFAULT_IDLE_LOCK_MINUTES = 5
 private const val DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
 const val DEFAULT_PROTECT_SCREENSHOTS = true
+const val DEFAULT_REVEAL_ANIMATION = true
 private const val CUSTOM_THEME_NAME_PREFIX = "Custom "
 private const val FIRST_CUSTOM_THEME_INDEX = 1
 internal const val SETTINGS_FIELD = "settings"
 internal const val CUSTOM_COLORS_FIELD = "custom_colors"
 internal const val PROTECT_SCREENSHOTS_FIELD = "protect_screenshots"
 internal const val CUSTOM_THEMES_FIELD = "custom_themes"
+internal const val REVEAL_ANIMATION_FIELD = "reveal_animation"
 internal const val COLORS_FIELD = "colors"
 private const val THEME = "theme"
 private const val AUTO_SAVE = "auto_save"
@@ -36,7 +38,7 @@ private const val CLIPBOARD_CLEAR_SECONDS = "clipboard_clear_seconds"
 private val CUSTOM_THEME_FIELDS = setOf(ID_FIELD, NAME_FIELD, COLORS_FIELD)
 private val SETTINGS_FIELDS = setOf(
     THEME, CUSTOM_COLORS_FIELD, AUTO_SAVE, IDLE_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
-    PROTECT_SCREENSHOTS_FIELD, CUSTOM_THEMES_FIELD,
+    PROTECT_SCREENSHOTS_FIELD, CUSTOM_THEMES_FIELD, REVEAL_ANIMATION_FIELD,
 )
 
 data class CustomTheme(
@@ -54,6 +56,7 @@ data class VaultSettings(
     val clipboardClearSeconds: Int = DEFAULT_CLIPBOARD_CLEAR_SECONDS,
     val protectScreenshots: Boolean = DEFAULT_PROTECT_SCREENSHOTS,
     val customThemes: List<CustomTheme> = emptyList(),
+    val revealAnimation: Boolean = DEFAULT_REVEAL_ANIMATION,
     val extras: Map<String, Any?> = emptyMap(),
 )
 
@@ -104,6 +107,8 @@ internal fun readSettings(raw: Any?): VaultSettings {
         protectScreenshots = values.getOrDefault(PROTECT_SCREENSHOTS_FIELD, DEFAULT_PROTECT_SCREENSHOTS) as? Boolean
             ?: throw VaultError("Invalid screenshot protection setting."),
         customThemes = readCustomThemes(values.getOrDefault(CUSTOM_THEMES_FIELD, emptyList<Any>())),
+        revealAnimation = values.getOrDefault(REVEAL_ANIMATION_FIELD, DEFAULT_REVEAL_ANIMATION) as? Boolean
+            ?: throw VaultError("Invalid reveal animation setting."),
         extras = values.extrasExcept(SETTINGS_FIELDS),
     )
 }
@@ -112,9 +117,15 @@ internal fun CustomTheme.toJsonObject() = mapOf(
     ID_FIELD to id, NAME_FIELD to name, COLORS_FIELD to colors,
 ).withExtras(extras)
 
-internal fun VaultSettings.toJsonObject() = mapOf(
-    THEME to theme, CUSTOM_COLORS_FIELD to customColors, AUTO_SAVE to autoSave,
-    IDLE_LOCK_MINUTES to idleLockMinutes, CLIPBOARD_CLEAR_SECONDS to clipboardClearSeconds,
-    PROTECT_SCREENSHOTS_FIELD to protectScreenshots,
-    CUSTOM_THEMES_FIELD to customThemes.map { it.toJsonObject() },
-).withExtras(extras)
+internal fun VaultSettings.toJsonObject() = buildMap<String, Any?> {
+    put(THEME, theme)
+    put(CUSTOM_COLORS_FIELD, customColors)
+    put(AUTO_SAVE, autoSave)
+    put(IDLE_LOCK_MINUTES, idleLockMinutes)
+    put(CLIPBOARD_CLEAR_SECONDS, clipboardClearSeconds)
+    put(PROTECT_SCREENSHOTS_FIELD, protectScreenshots)
+    put(CUSTOM_THEMES_FIELD, customThemes.map { it.toJsonObject() })
+    if (revealAnimation != DEFAULT_REVEAL_ANIMATION) {
+        put(REVEAL_ANIMATION_FIELD, revealAnimation)
+    }
+}.withExtras(extras)

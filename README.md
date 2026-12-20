@@ -12,12 +12,12 @@ open, edit, and save the same vault format.
 | Vault storage | Filesystem picker and atomic file replacement | Android document picker (SAF) and verified writes with an encrypted recovery journal in `noBackupFilesDir` |
 | Account destinations | Edit, search and copy website and app URIs. Open the shared `Auto-Saved` folder. | Same URI tools. Autofill saves new logins in `Auto-Saved`. |
 | Unlock | Key 1 password | Key 1 or optional biometric Quick-Unlock for the selected document |
-| Sign-in | Windows Global Auto-Type while unlocked | Android `AutofillService` with dropdown, inline fill and Auto-Save review |
+| Sign-in | Windows Global Auto-Type while unlocked or locked (ephemeral quick-unlock) | Android `AutofillService` with dropdown, inline fill, manual Force Autofill, fill-mode chips, and Auto-Save review |
 | App icon | Carbon emblem in Qt and the Windows executable | Adaptive and round launcher icons with an Android 13+ monochrome layer |
 | Vault contents | Collapsible folder trees with drag-and-drop reordering and item menus, encrypted accounts (deterministic recipes and manual passwords), custom fields, encrypted notes with search and undo/redo, generator presets, and encrypted Multi-Key 2 profiles | Same format, trees, drag-and-drop, item menus, notes search/undo, and content types |
 | Secret generation | Password, pattern, passphrase, and PIN recipes plus manual password mode; shared word list and entropy gauge | Same recipes, manual mode, word list, entropy gauge, and identical outputs |
 | Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots` toggle), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
-| Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), and persistent local Gate Light/Dark toggle | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), and persistent local Gate Light/Dark toggle |
+| Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), toggleable Decryption Reveal Animation, and persistent local Gate Light/Dark toggle | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), toggleable Decryption Reveal Animation, and persistent local Gate Light/Dark toggle |
 | Layout & navigation | Split-pane explorers, single-flow account editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `F2`, `Ctrl+C`, `Ctrl+Z`/`Ctrl+Y`) | Adaptive phone and side-by-side tablet layout (`720 dp+`), single-flow editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `Ctrl+Z`/`Ctrl+Y`) |
 
 To move between devices, save and close the vault on the first device, then
@@ -41,10 +41,17 @@ such as `https://example.org` or an app such as `androidapp://com.example.app`.
 Both clients preserve the encrypted `uris` list. Check the destination before
 choosing an account, even when it appears first.
 
-- **Windows.** Unlock the vault, focus the target field and press `Ctrl+Alt+A`.
-  Verify the window and Tab order, then choose an account and typing mode.
-  Change or disable the shortcut under **Settings → Global Auto-Type**.
-  Elevated windows offer **Copy Password** only.
+- **Windows.** Focus the target field and press `Ctrl+Alt+A` (or your custom
+  unlocked shortcut). While locked, NazPass keeps `Ctrl+Alt+A` registered in
+  RAM, restores and focuses the Gate for Key 1 (keeping the last vault path in
+  RAM until close), opens the picker for the captured window, and immediately
+  re-locks with 0 ms teardown when Auto-Type completes/cancels, the picker
+  closes, or Copy Password completes (keeping the copied password until its
+  vault auto-clear timer expires or the app closes). While unlocked, use
+  **Open Vault** on the picker to restore NazPass and stay unlocked. Change or
+  disable the unlocked shortcut under **Settings → Global Auto-Type**; locking
+  resets the active listener to `Ctrl+Alt+A`. Elevated windows offer
+  **Copy Password** only.
 - **Android Quick-Unlock.** Open a document with persistent access and choose
   **Settings → Vault Security → Enable Quick-Unlock** on supported hardware.
   Anyone with a strong biometric enrolled on the device can unlock that vault.
@@ -52,8 +59,15 @@ choosing an account, even when it appears first.
 - **Android Autofill.** Choose **Enable Autofill** under **Vault Security** and
   select NazPass in Android. In Chrome, also select **Settings → Autofill
   services → Third-party autofill**. Choose **Unlock NazPass** in the dropdown
-  or a compatible keyboard on Android 11+. Authenticate and select an entry
-  from the saved vault. Unsaved workspace edits are unavailable here.
+  or a compatible keyboard on Android 11+. Standard login detection also
+  recognizes explicit student, school, member, employee, account, and user ID
+  fields (including numeric inputs labeled as IDs). Manual Force Autofill
+  requests (`FLAG_MANUAL_REQUEST`) bypass `IMPORTANT_FOR_AUTOFILL_NO*` flags
+  and fall back to the deepest focused visible text field without saving.
+  After unlocking, the picker and save review adopt the vault theme, and
+  fill-mode chips let you pick **Login + Password**, **Login only**, or
+  **Password only** (single-value modes only on manual or single-field forms).
+  Unsaved workspace edits are unavailable here.
 - **Android Autofill Auto-Save.** After a supported submission, authenticate
   again and review the destination. A unique Manual match with a nonempty login
   defaults to an update. New Manual entries go in the top-level `Auto-Saved`
@@ -83,8 +97,8 @@ choosing an account, even when it appears first.
 - **v4 vault model.** Encrypted vaults store Multi-Key 2 profiles (replacing
   the legacy single `saved_key2`), optional per-account custom Key 2 overrides,
   both deterministic and manual password accounts, per-vault settings
-  (Auto-Save, idle lock, clipboard auto-clear, screenshot protection), and
-  saved custom themes. Older vaults migrate automatically in memory without
+  (Auto-Save, idle lock, clipboard auto-clear, screenshot protection, reveal
+  animation), and saved custom themes. Older vaults migrate automatically in memory without
   modifying the file on unlock, and unknown JSON extension fields are preserved
   across edits.
 
@@ -141,7 +155,7 @@ python3.13 -m venv .venv
 ```
 
 Build on the target desktop operating system. The packaging script writes
-`app/NazPass-PC-v4.1.0.exe` on Windows and `app/NazPass-PC-v4.1.0` on Linux and macOS.
+`app/NazPass-PC-v4.2.0.exe` on Windows and `app/NazPass-PC-v4.2.0` on Linux and macOS.
 Filenames use the current app version, and packaging checks that both clients' versions match.
 
 ## Android setup, build, and tests
@@ -204,7 +218,7 @@ secrets outside the repository. Run one of the following commands.
 
 `--release` alone builds desktop and a signed APK. Missing or blank inputs
 and missing keystore files stop packaging before either build starts.
-Both Android variants write `app/NazPass-Android-v4.1.0.apk`, so the next
+Both Android variants write `app/NazPass-Android-v4.2.0.apk`, so the next
 build replaces the previous APK. The script does not publish either build.
 
 ## License

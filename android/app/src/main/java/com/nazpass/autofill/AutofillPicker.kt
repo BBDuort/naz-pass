@@ -1,13 +1,14 @@
 package com.nazpass.autofill
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,11 +21,11 @@ internal fun AutofillPicker(
     session: EphemeralUnlock,
     browse: () -> Unit,
     cancel: () -> Unit,
-    choose: (Int) -> Unit,
+    choose: (Int, FillMode) -> Unit,
 ) {
     AutofillScreen(session, Ui.accounts, cancel) {
         Destination(form)
-        if (session.unlocked) Choices(session, choose) else UnlockForm(session, browse)
+        if (session.unlocked) Choices(form, session, choose) else UnlockForm(session, browse)
     }
 }
 
@@ -36,7 +37,7 @@ internal fun AutofillScreen(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (session.closed) return
-    VaultTheme(gateTheme = session.gateTheme) {
+    VaultTheme(settings = session.settings, gateTheme = session.gateTheme) {
         CompositionLocalProvider(
             LocalSaveableStateRegistry provides null,
             LocalTouch provides session::touch,
@@ -65,6 +66,7 @@ private fun Destination(form: FillForm) {
     if (form.target == null) Text(Ui.unverifiedOrigin, color = MaterialTheme.colorScheme.error)
     if (form.target?.startsWith("http://") == true) Text(Ui.insecureOrigin, color = MaterialTheme.colorScheme.error)
     Text(when {
+        form.manual -> Ui.fillManual
         form.fields.size > 1 -> Ui.fillBoth
         Credential.Password in form.fields.values -> Ui.fillPassword
         else -> Ui.fillLogin
@@ -91,15 +93,42 @@ internal fun UnlockForm(session: EphemeralUnlock, browse: (() -> Unit)? = null) 
     }
 }
 
+private fun FillMode.label() = when (this) {
+    FillMode.Both -> Ui.fillModeBoth
+    FillMode.Identifier -> Ui.fillModeLogin
+    FillMode.Password -> Ui.fillModePassword
+}
+
 @Composable
-private fun Choices(session: EphemeralUnlock, choose: (Int) -> Unit) {
+private fun Choices(form: FillForm, session: EphemeralUnlock, choose: (Int, FillMode) -> Unit) {
+    var mode by remember(form) { mutableStateOf(form.defaultMode()) }
+    val touch = LocalTouch.current
+    val modes = form.availableModes()
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        for (option in modes) {
+            FilterChip(
+                selected = mode == option,
+                onClick = {
+                    if (touch()) {
+                        mode = option
+                        session.clearError()
+                    }
+                },
+                label = { Text(option.label()) },
+            )
+        }
+    }
+    session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Field(Ui.search, session.query, session::search)
     val (matches, others) = session.rows().partition { it.matched }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(gap)) {
         if (matches.isNotEmpty()) item { Heading(Ui.autofillMatches) }
-        items(matches, key = { it.index }) { AccountChoice(it, choose) }
+        items(matches, key = { it.index }) { AccountChoice(it) { index -> choose(index, mode) } }
         if (others.isNotEmpty() && matches.isNotEmpty()) item { Heading(Ui.otherAccounts) }
-        items(others, key = { it.index }) { AccountChoice(it, choose) }
+        items(others, key = { it.index }) { AccountChoice(it) { index -> choose(index, mode) } }
         if (others.isEmpty() && matches.isEmpty()) item { Text(Ui.noResults) }
     }
 }

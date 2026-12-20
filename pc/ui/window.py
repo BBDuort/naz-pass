@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QStackedWidget, QVBoxL
 
 from .auto_type import AutoType
 from .gate import Gate
+from .reveal import set_reveal_animations_enabled
 from .reveal_dialogs import fade_dialog
 from . import engine
 from .system import VaultWorker, load_gate_theme, save_gate_theme, set_screenshot_protection, windows_clipboard
@@ -79,7 +80,9 @@ class VaultWindow(QWidget):
         layout.addWidget(self.stack)
 
         self.morph = ThemeMorph(self)
-        self.auto_type = AutoType(self)
+        self.auto_type = auto_type = AutoType(self)
+        self.destroyed.connect(auto_type.unregister_hotkey)
+        set_reveal_animations_enabled(engine.vault_fields.DEFAULT_REVEAL_ANIMATION)
         QApplication.instance().installEventFilter(self)
 
     def gate_settings(self):
@@ -110,10 +113,26 @@ class VaultWindow(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.apply_screenshot_protection()
+        if not self.closing:
+            self.auto_type.refresh()
+
+    def bring_to_foreground(self):
+        if self.isMinimized():
+            self.setWindowState((self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
+        self.show()
+        hwnd = self.effectiveWinId()
+        if hwnd and self.auto_type.backend is not None:
+            self.auto_type.backend.focus_window(int(hwnd))
+        self.raise_()
+        self.activateWindow()
 
     def apply_settings(self, settings, key=None):
         if key == "auto_type_hotkey":
             self.auto_type.refresh()
+        if key in (None, "reveal_animation"):
+            set_reveal_animations_enabled(
+                settings.get("reveal_animation", engine.vault_fields.DEFAULT_REVEAL_ANIMATION)
+            )
         if key in (None, "theme", "custom_colors", "custom_themes"):
             visible = self.gate.isVisible() if self.workspace is None else self.workspace.settings.isVisible()
             if key is not None and visible:
@@ -147,7 +166,8 @@ class VaultWindow(QWidget):
                 fade_dialog(watched, self)
         elif watched is self and event_type == QEvent.Type.WinIdChange:
             set_screenshot_protection(self, self.screenshot_protection_enabled())
-            self.auto_type.refresh()
+            if not self.closing:
+                self.auto_type.refresh()
         if self.workspace is not None:
             if event_type in (QEvent.Type.WindowActivate, QEvent.Type.ApplicationStateChange):
                 self.check_idle_deadline()
@@ -298,7 +318,7 @@ class VaultWindow(QWidget):
                 message = f"{message} {result}"
             self.gate.banner.notify(f"{self.lock_notice} {message}", "success" if success else "error")
 
-    def open_vault(self, path, vault, revision=None):
+    def open_vault(self, path, vault, revision=None, *, creating=False):
         self.workspace = Workspace(self, path, vault, revision)
         self.workspace.tabs.currentChanged.connect(self.morph.clear)
         self.stack.addWidget(self.workspace)
@@ -310,6 +330,10 @@ class VaultWindow(QWidget):
         self.workspace.explorer.search.setFocus()
         self.reset_idle_activity()
         self.auto_type.resume()
+        if creating:
+            self.auto_type.clear_ephemeral()
+        else:
+            self.auto_type.complete_ephemeral_unlock()
 
     def wipe_key(self):
         self.appkey[:] = bytes(len(self.appkey))
@@ -322,7 +346,7 @@ class VaultWindow(QWidget):
     def auto_lock(self):
         self.lock_workspace(timed_out=True)
 
-    def lock_workspace(self, *, timed_out=False):
+    def lock_workspace(self, *, timed_out=False, preserve_clipboard=False):
         if self.workspace is None:
             return
         self.last_activity = None
@@ -351,21 +375,27 @@ class VaultWindow(QWidget):
                 self.write_cancelled = not flush and self.commit.cancel_pending()
                 status = "was cancelled before commit." if self.write_cancelled else "is finishing."
                 notice = f"{notice} {self.commit.operation} {status}"
-        self.clear_clipboard()
-        self.reset()
+        if not preserve_clipboard:
+            self.clear_clipboard()
+        self.reset(preserve_clipboard=preserve_clipboard)
+        self.gate.set_path(path, creating=False, clear_banner=not preserve_clipboard)
         if timed_out or self.thread is not None:
-            self.gate.set_path(path, creating=False)
             self.gate.banner.notify(notice, animate=False)
 
-    def reset(self):
-        self.auto_type.suspend()
+    def reset(self, *, preserve_clipboard=False):
+        self.auto_type.clear_ephemeral()
+        self.auto_type.unregister()
+        preserved_timeout = (
+            self.clipboard_timeout_ms if preserve_clipboard and self.clipboard_timer.isActive() else None
+        )
         self.idle_timer.stop()
         self.idle_deadline_timer.stop()
         self.last_activity = None
         self.wipe_pending_key()
         self.wipe_key()
         self.gate.reset()
-        self.gate.banner.reset()
+        if preserved_timeout is None:
+            self.gate.banner.reset()
         stop_motion(self)
         self.stack.setCurrentWidget(self.gate)
         self.setWindowTitle(APP_TITLE)
@@ -375,6 +405,12 @@ class VaultWindow(QWidget):
             self.stack.removeWidget(workspace)
             workspace.deleteLater()
         self.apply_settings(self.gate_settings())
+        if preserved_timeout is not None:
+            self.clipboard_timeout_ms = preserved_timeout
+            self.gate.banner.set_timeout(preserved_timeout)
+            self.gate.banner.notify("Copied to clipboard.", "success", animate=False)
+            self.tick_clipboard()
+        self.auto_type.reset_session()
 
     def lock(self):
         self.auto_type.suspend()
@@ -444,6 +480,9 @@ class VaultWindow(QWidget):
             return False
         self.clipboard_retry.stop()
         self.clipboard_sequence = self.clipboard_text = self.clipboard_owner = None
+        if self.workspace is None:
+            self.clipboard_timeout_ms = CLIPBOARD_TIMEOUT_MS
+            self.gate.banner.set_timeout(CLIPBOARD_TIMEOUT_MS)
         if report:
             message = "Clipboard cleared." if cleared else "Clipboard now contains a different item."
             self.active_banner.notify(message)

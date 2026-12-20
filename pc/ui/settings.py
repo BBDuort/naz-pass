@@ -71,6 +71,12 @@ class SettingsView(QScrollArea):
         self.studio = ThemeStudio(self.settings, copy)
         self.studio.changed.connect(self.changed)
         appearance.addWidget(self.studio)
+        self.reveal_animation = ToggleSwitch("Decryption Reveal Animation")
+        self.reveal_animation.setChecked(
+            self.settings.get("reveal_animation", engine.vault_fields.DEFAULT_REVEAL_ANIMATION)
+        )
+        self.reveal_animation.toggled.connect(self.set_reveal_animation)
+        appearance.addWidget(self.reveal_animation)
         appearance.addStretch()
         self.build_session(session, change_key)
         self.profiles = ProfileManager(vault, copy)
@@ -152,6 +158,17 @@ class SettingsView(QScrollArea):
         field.setValue(self.settings[key])
         field.valueChanged.connect(lambda value: self.update_setting(key, value))
         return field
+
+    def set_reveal_animation(self, enabled):
+        default = engine.vault_fields.DEFAULT_REVEAL_ANIMATION
+        previous = self.settings.get("reveal_animation", default)
+        if previous == enabled:
+            return
+        if enabled is default:
+            self.settings.pop("reveal_animation", None)
+        else:
+            self.settings["reveal_animation"] = enabled
+        self.changed.emit("reveal_animation")
 
     def update_setting(self, key, value):
         if self.settings[key] != value:

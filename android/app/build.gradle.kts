@@ -13,8 +13,8 @@ android {
         applicationId = "com.nazpass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "4.1.0"
+        versionCode = 14
+        versionName = "4.2.0"
         manifestPlaceholders["appLabel"] = "NazPass v$versionName"
     }
 

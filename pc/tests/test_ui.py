@@ -28,8 +28,10 @@ from pc.ui.motion import MotionTimer
 from pc.ui.reveal_dialogs import RenameReveal
 from pc.ui.reveal_widgets import LineReveal
 from pc.ui.settings import SettingsView
-from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
-from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
+from pc.ui.reveal import (
+    GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS,
+    reveal_animations_enabled, revealable_graphemes, settled_count, substitute_glyph,
+)
 from pc.ui.system import (
     CF_UNICODETEXT, CLIPBOARD_CLOUD_OPT_OUT_FORMAT, CLIPBOARD_HISTORY_OPT_OUT_FORMAT,
     CLIPBOARD_MONITOR_EXCLUDE_DATA, CLIPBOARD_MONITOR_EXCLUDE_FORMAT, CLIPBOARD_OPT_OUT_DWORD,
@@ -2914,3 +2916,45 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(source.baseline, (SESSION, ""))
         source.reset()
         self.assertFalse(source.refresh(profile["id"].upper(), True))
+
+    def test_reveal_animation_toggle_cancels_skips_persists_and_resets_on_lock(self):
+        w = self.w
+        self.assertTrue(reveal_animations_enabled())
+        self.assertTrue(w.settings.reveal_animation.isChecked())
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        detail = w.detail
+        self.assertTrue(detail.title.scramble.active)
+        self.assertTrue(detail.login.scramble.active)
+        self.assertTrue(detail.field_reveal.scramble.active)
+        w.settings.reveal_animation.setChecked(False)
+        self.assertFalse(reveal_animations_enabled())
+        self.assertFalse(detail.title.scramble.active)
+        self.assertFalse(detail.login.scramble.active)
+        self.assertFalse(detail.field_reveal.scramble.active)
+        self.assertIs(w.vault["settings"]["reveal_animation"], False)
+        self.await_worker()
+        self.assertIs(self.saved_vault()["settings"]["reveal_animation"], False)
+        detail.start_reveal()
+        self.assertFalse(detail.title.scramble.active)
+        self.assertFalse(detail.login.scramble.active)
+        self.assertFalse(detail.note.scramble.active)
+        self.assertFalse(detail.field_reveal.scramble.active)
+        detail.password.reveal.click()
+        self.assertFalse(detail.password.entry.scramble.active)
+        entry_id = self.entry["id"]
+        self.win.lock()
+        self.assertTrue(reveal_animations_enabled())
+        self.win.gate.set_path(str(self.path), creating=False)
+        self.win.gate.key.entry.setText("master")
+        self.win.gate.submit()
+        self.await_worker()
+        w2 = self.win.workspace
+        self.assertFalse(w2.settings.reveal_animation.isChecked())
+        self.assertFalse(reveal_animations_enabled())
+        w2.settings.reveal_animation.setChecked(True)
+        self.assertTrue(reveal_animations_enabled())
+        self.assertNotIn("reveal_animation", w2.vault["settings"])
+        self.await_worker()
+        self.assertNotIn("reveal_animation", self.saved_vault()["settings"])
+        w2.explorer.tree.setCurrentItem(w2.explorer.tree.items[entry_id])
+        self.assertTrue(w2.detail.title.scramble.active)

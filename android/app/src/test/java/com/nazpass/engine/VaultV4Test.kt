@@ -145,6 +145,8 @@ class VaultV4Test {
             mapOf("custom_colors" to mapOf("invalid" to null)), mapOf("custom_colors" to mapOf(UNPAIRED_SURROGATE to "")),
             mapOf(PROTECT_SCREENSHOTS_FIELD to null), mapOf(PROTECT_SCREENSHOTS_FIELD to INITIAL_VERSION),
             mapOf(PROTECT_SCREENSHOTS_FIELD to "true"),
+            mapOf(REVEAL_ANIMATION_FIELD to null), mapOf(REVEAL_ANIMATION_FIELD to INITIAL_VERSION),
+            mapOf(REVEAL_ANIMATION_FIELD to "false"), mapOf(REVEAL_ANIMATION_FIELD to emptyList<Any>()),
             mapOf(CUSTOM_THEMES_FIELD to null), mapOf(CUSTOM_THEMES_FIELD to false),
             mapOf(CUSTOM_THEMES_FIELD to listOf(emptyMap<String, Any>())),
             mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme, customTheme.copy(id = customTheme.id.uppercase())).map { it.toJsonObject() }),
@@ -184,6 +186,8 @@ class VaultV4Test {
         val defaults = VaultSettings()
         assertEquals(THEME_CARBON, defaults.theme)
         assertTrue(defaults.protectScreenshots)
+        assertTrue(defaults.revealAnimation)
+        assertFalse(REVEAL_ANIMATION_FIELD in defaults.toJsonObject())
         assertTrue(defaults.customThemes.isEmpty())
         assertEquals("Custom 1", nextCustomThemeName(emptyList()))
         val themes = listOf(
@@ -192,5 +196,24 @@ class VaultV4Test {
         )
         assertEquals("Custom 2", nextCustomThemeName(themes))
         assertEquals("Custom 4", nextCustomThemeName(themes + CustomTheme(newId(), " Custom 2 ", emptyMap())))
+    }
+
+    @Test
+    fun revealAnimationOmitsTrueAndSerializesFalseBeforeExtras() {
+        val extras = mapOf("extension" to listOf(true, null))
+        val defaultJson = VaultSettings(extras = extras).toJsonObject()
+        assertFalse(REVEAL_ANIMATION_FIELD in defaultJson)
+        val explicitTrue = readVault(raw + (SETTINGS_FIELD to (extras + (REVEAL_ANIMATION_FIELD to true)))).settings
+        assertTrue(explicitTrue.revealAnimation)
+        assertFalse(REVEAL_ANIMATION_FIELD in explicitTrue.toJsonObject())
+        val disabled = VaultSettings(revealAnimation = false, extras = extras)
+        val encoded = jsonBytes(disabled.toJsonObject()).decodeToString()
+        assertTrue(encoded.contains(""""reveal_animation":false,"extension":[true,null]"""))
+        val reloaded = readVault(raw + (SETTINGS_FIELD to disabled.toJsonObject())).settings
+        assertFalse(reloaded.revealAnimation)
+        assertEquals(extras, reloaded.extras)
+        assertVaultError(DUPLICATE_JSON_FIELD) {
+            VaultSettings(revealAnimation = false, extras = mapOf(REVEAL_ANIMATION_FIELD to false)).toJsonObject()
+        }
     }
 }

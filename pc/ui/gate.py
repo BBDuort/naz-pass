@@ -69,7 +69,7 @@ class Gate(QWidget):
     def reset(self):
         self.set_path("", creating=False)
 
-    def set_path(self, path, *, creating):
+    def set_path(self, path, *, creating, clear_banner=True):
         self.path = path
         self.creating = creating
         self.path_field.setText(os.path.normpath(path) if path else "")
@@ -80,7 +80,8 @@ class Gate(QWidget):
         self.submit_button.setText("Create Vault" if creating else "Unlock Vault")
         self.key.reset()
         self.confirm_key.reset()
-        self.banner.clear()
+        if clear_banner:
+            self.banner.clear()
         self.key.setFocus()
 
     def browse(self):
@@ -91,6 +92,7 @@ class Gate(QWidget):
             self.set_path(os.path.realpath(path), creating=False)
 
     def choose_new(self):
+        self.window.auto_type.clear_ephemeral()
         path, _ = QFileDialog.getSaveFileName(
             self, "Create New Vault", os.path.join(os.getcwd(), "vault.json"), FILE_FILTER,
             options=PRIVATE_DIALOG | QFileDialog.Option.DontConfirmOverwrite,
@@ -104,6 +106,15 @@ class Gate(QWidget):
             self.invalid(str(exc), "error")
             return
         self.set_path(path, creating=True)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.window.auto_type.pending_ephemeral:
+            self.window.auto_type.clear_ephemeral()
+            self.key.reset()
+            self.banner.clear()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def invalid(self, message, severity):
         self.banner.notify(message, severity)
@@ -161,10 +172,13 @@ class Gate(QWidget):
         finally:
             encoded[:] = bytes(len(encoded))
 
+        if creating:
+            self.window.auto_type.clear_ephemeral()
+
         def open_file():
             if creating:
                 return create_vault(path, appkey, replace, expected_revision=revision)
             return engine.load_vault_revision(path, appkey)
 
         self.window.run(self, "Deriving vault key...", open_file,
-                        lambda result: self.window.open_vault(path, *result))
+                        lambda result: self.window.open_vault(path, *result, creating=creating))

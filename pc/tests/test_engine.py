@@ -447,6 +447,42 @@ class VaultV4Tests(unittest.TestCase):
         themes.append({"id": engine.new_id(), "name": " Custom 2 ", "colors": {}})
         self.assertEqual(engine.next_custom_theme_name(themes), "Custom 4")
 
+    def test_reveal_animation_default_omission_order_and_validation(self):
+        original = engine.empty_vault()
+        original["settings"]["extension"] = [True, None]
+        expected = vault_json.encode_json(original)
+        self.assertNotIn(b"reveal_animation", expected)
+        self.assertTrue(vault_fields.read_settings({})["reveal_animation"])
+        original["settings"]["reveal_animation"] = True
+        canonical = vault_schema.canonical_vault(original)
+        self.assertTrue(canonical["settings"]["reveal_animation"])
+        self.assertNotIn("reveal_animation", canonical["settings"])
+        self.assertEqual(vault_json.encode_json(canonical), expected)
+        original["settings"]["reveal_animation"] = False
+        canonical_off = vault_schema.canonical_vault(original)
+        self.assertFalse(canonical_off["settings"]["reveal_animation"])
+        self.assertEqual(
+            list(canonical_off["settings"].keys()),
+            [*vault_fields.SETTINGS_ORDER, "extension"],
+        )
+        encoded_off = vault_json.encode_json(canonical_off)
+        self.assertIn(b'"reveal_animation":false,"extension":[true,null]', encoded_off)
+        for invalid in (None, 0, 1, "false", [], {}):
+            with self.subTest(value=repr(invalid)), self.assertRaises(engine.VaultError):
+                vault_fields.read_settings({"reveal_animation": invalid})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reveal.json"
+            key = b"sample key"
+            engine.save_vault(path, key, canonical_off)
+            loaded = engine.load_vault(path, key)
+            self.assertFalse(loaded["settings"]["reveal_animation"])
+            self.assertEqual(loaded["settings"]["extension"], [True, None])
+            loaded["settings"].pop("reveal_animation", None)
+            engine.save_vault(path, key, loaded)
+            reopened = engine.load_vault(path, key)
+            self.assertTrue(reopened["settings"]["reveal_animation"])
+            self.assertNotIn("reveal_animation", reopened["settings"])
+
 
 class MigrationTests(unittest.TestCase):
     def test_previous_tree_vault_gets_defaults_on_unlock(self):

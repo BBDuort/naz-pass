@@ -20,8 +20,9 @@ def plain_label(layout, text):
 
 class AutoTypePicker(QDialog):
     chosen = pyqtSignal(object, object)
+    open_vault_requested = pyqtSignal()
 
-    def __init__(self, target, root):
+    def __init__(self, target, root, *, ephemeral=False):
         super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Global Auto-Type")
         self.finishing = False
@@ -54,11 +55,13 @@ class AutoTypePicker(QDialog):
         actions = QHBoxLayout()
         layout.addLayout(actions)
         cancel = add_button(actions, "Cancel", self.reject)
+        self.open_vault_button = add_button(actions, "Open Vault", self.request_open_vault)
+        self.open_vault_button.setVisible(not ephemeral)
         actions.addStretch()
         self.copy = add_button(actions, "Copy Password", lambda: self.choose(None))
         self.type_button = add_button(actions, "Auto-Type", self.activate_selection)
         self.type_button.setProperty("primary", True)
-        for button in (cancel, self.copy, self.type_button):
+        for button in (cancel, self.open_vault_button, self.copy, self.type_button):
             button.setAutoDefault(False)
         QApplication.instance().applicationStateChanged.connect(self.application_state_changed)
         self.search.installEventFilter(self)
@@ -100,6 +103,10 @@ class AutoTypePicker(QDialog):
                     self.items.setCurrentRow(row)
                 return True
         return super().eventFilter(watched, event)
+
+    def request_open_vault(self):
+        if not self.finishing:
+            self.open_vault_requested.emit()
 
     def activate_selection(self):
         self.choose(self.mode.currentData() if self.can_type else None)

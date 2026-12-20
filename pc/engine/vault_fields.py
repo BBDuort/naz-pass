@@ -29,6 +29,11 @@ HOTKEY_KEYS = set(ascii_uppercase + digits) | {
 DEFAULT_IDLE_LOCK_MINUTES = 5
 DEFAULT_CLIPBOARD_CLEAR_SECONDS = 20
 DEFAULT_PROTECT_SCREENSHOTS = True
+DEFAULT_REVEAL_ANIMATION = True
+SETTINGS_ORDER = (
+    "theme", "custom_colors", "auto_save", "idle_lock_minutes",
+    "clipboard_clear_seconds", "protect_screenshots", "custom_themes", "reveal_animation",
+)
 CUSTOM_THEME_FIELDS = {"id", "name", "colors"}
 CUSTOM_THEME_NAME_PREFIX = "Custom "
 FIRST_CUSTOM_THEME_INDEX = 1
@@ -40,6 +45,8 @@ class Settings(dict):
     def __missing__(self, key):
         if key == "auto_type_hotkey":
             return DEFAULT_AUTO_TYPE_HOTKEY
+        if key == "reveal_animation":
+            return DEFAULT_REVEAL_ANIMATION
         raise KeyError(key)
 
 
@@ -103,19 +110,23 @@ def next_custom_theme_name(custom_themes):
 def read_settings(raw):
     if not isinstance(raw, dict):
         raise VaultError("Invalid vault settings.")
-    settings = default_settings()
-    settings.update(raw)
-    if "auto_type_hotkey" in settings:
-        settings["auto_type_hotkey"] = normalize_hotkey(settings["auto_type_hotkey"])
-    _text(settings["theme"])
-    _read_color_map(settings["custom_colors"], "Invalid custom colors.")
-    if not isinstance(settings["auto_save"], bool):
+    merged = default_settings()
+    merged.update(raw)
+    if "auto_type_hotkey" in merged:
+        merged["auto_type_hotkey"] = normalize_hotkey(merged["auto_type_hotkey"])
+    _text(merged["theme"])
+    _read_color_map(merged["custom_colors"], "Invalid custom colors.")
+    if not isinstance(merged["auto_save"], bool):
         raise VaultError("Invalid auto-save setting.")
-    _integer(settings["idle_lock_minutes"], *IDLE_LOCK_MINUTES_RANGE, "Idle lock minutes")
-    _integer(settings["clipboard_clear_seconds"], *CLIPBOARD_CLEAR_SECONDS_RANGE, "Clipboard clear seconds")
-    if not isinstance(settings["protect_screenshots"], bool):
+    _integer(merged["idle_lock_minutes"], *IDLE_LOCK_MINUTES_RANGE, "Idle lock minutes")
+    _integer(merged["clipboard_clear_seconds"], *CLIPBOARD_CLEAR_SECONDS_RANGE, "Clipboard clear seconds")
+    if not isinstance(merged["protect_screenshots"], bool):
         raise VaultError("Invalid screenshot protection setting.")
-    _read_custom_themes(settings["custom_themes"])
+    _read_custom_themes(merged["custom_themes"])
+    if "reveal_animation" in merged and not isinstance(merged["reveal_animation"], bool):
+        raise VaultError("Invalid reveal animation setting.")
+    settings = Settings((key, merged[key]) for key in SETTINGS_ORDER if key in merged)
+    settings.update(merged)
     return settings
 
 

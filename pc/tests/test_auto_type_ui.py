@@ -15,6 +15,7 @@ from pc.ui.auto_type import GENERIC_MESSAGE, HOTKEY_ID, WM_HOTKEY
 from pc.ui.auto_type_input import Mode
 from pc.ui.auto_type_match import Target
 from pc.ui.auto_type_windows import Windows, windows_backend
+from pc.ui.widgets import CLIPBOARD_TIMEOUT_MS, MILLISECONDS_PER_SECOND
 from pc.ui.window import VaultWindow
 
 
@@ -44,6 +45,7 @@ def window(app, tmp_path):
     backend.register = Mock(return_value=True)
     backend.unregister = Mock()
     backend.restore = Mock()
+    backend.focus_window = Mock(return_value=True)
     backend.foreground = Mock(return_value=TARGET.hwnd)
     backend.pid.return_value = TARGET.pid
     backend.capture.return_value = TARGET
@@ -52,7 +54,7 @@ def window(app, tmp_path):
     with patch("pc.ui.auto_type.windows_backend", return_value=backend), patch("pc.ui.window.load_gate_theme", return_value="carbon"):
         window = VaultWindow()
     window.show()
-    backend.register.assert_not_called()
+    backend.register.assert_called_once_with(int(window.effectiveWinId()), HOTKEY_ID, "Ctrl+Alt+A")
     window.appkey[:] = MASTER
     vault = engine.empty_vault()
     vault["settings"]["auto_save"] = False
@@ -132,7 +134,9 @@ def test_registration_filter_and_rebind(window, app):
     assert not hotkey(controller, hwnd=hwnd)
     window.reset()
     api.unregister.assert_called_with(OTHER_HWND, HOTKEY_ID)
-    assert not hotkey(controller, hwnd=OTHER_HWND)
+    assert controller.hwnd == hwnd
+    window.close()
+    assert not controller.hwnd
 
 
 def test_settings_capture_disable_conflict_reset_and_auto_save(window):
@@ -221,6 +225,7 @@ def test_picker_search_modes_screenshot_protection_and_escape(window, protect):
         picker = open_picker(window)
         protection.assert_any_call(picker, protect)
     assert picker.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert picker.open_vault_button.isVisible()
     assert picker.title.text() == TARGET.title and picker.process.text() == TARGET.process
     assert picker.items.item(0).text().startswith("Work")
     assert all(SECRET not in picker.items.item(i).text() for i in range(picker.items.count()))
@@ -371,11 +376,16 @@ def test_picker_never_activates_without_selection(window, elevated):
     assert controller.picker is None
 
 
-def test_expired_hotkey_never_captures_target(window):
+def test_expired_hotkey_auto_locks_and_wakes_ephemerally(window):
     window.last_activity = monotonic() - OVERDUE_SECONDS
-    assert hotkey(window.auto_type)
-    window.auto_type.backend.capture.assert_not_called()
-    assert window.workspace is None and not window.auto_type.hwnd
+    with patch.object(window, "bring_to_foreground") as wake:
+        assert hotkey(window.auto_type)
+        wake.assert_called_once()
+    assert window.workspace is None
+    assert window.auto_type.hwnd
+    assert window.auto_type.pending_ephemeral
+    assert window.auto_type.pending_target == TARGET
+    window.auto_type.backend.send.assert_not_called()
 
 
 @pytest.mark.parametrize("operation", ["lock", "auto_lock", "close", "reset", "deactivate"])
@@ -386,7 +396,10 @@ def test_picker_teardown_is_synchronous(window, app, operation):
         app.sendEvent(picker, QEvent(QEvent.Type.WindowDeactivate))
     else:
         getattr(window, operation)()
-        assert not window.auto_type.hwnd
+        if operation == "close":
+            assert not window.auto_type.hwnd
+        else:
+            assert window.auto_type.hwnd
     assert not picker.isVisible() and window.auto_type.picker is None
     assert not picker.results and not picker.ranked and not picker.search.text()
 
@@ -452,7 +465,10 @@ def test_cancel_during_typing(window, operation):
     else:
         getattr(window, operation)()
         assert_cancelled(runner)
-        assert not window.auto_type.hwnd
+        if operation == "close":
+            assert not window.auto_type.hwnd
+        else:
+            assert window.auto_type.hwnd
     runner.step()
     assert not buffer
     assert_cancelled(runner)
@@ -469,3 +485,161 @@ def test_partial_native_input_stops_without_retry_or_copy(window):
         assert_cancelled(runner)
         native.send_input.assert_called_once()
         copy.assert_not_called()
+
+
+CUSTOM_CLIPBOARD_SECONDS = 45
+CLIPBOARD_SEQUENCE = 7
+
+
+def lock_and_save(window, tmp_path, *, shortcut="Ctrl+Alt+A", clipboard_seconds=CUSTOM_CLIPBOARD_SECONDS):
+    vault = window.workspace.vault
+    vault["settings"]["auto_type_hotkey"] = shortcut
+    vault["settings"]["clipboard_clear_seconds"] = clipboard_seconds
+    path = str(tmp_path / "ephemeral.json")
+    engine.save_vault(path, MASTER, vault)
+    window.workspace.path = path
+    with patch.object(window.workspace, "can_leave", return_value=True):
+        window.lock()
+    return path
+
+
+def unlock_via_gate(window, app):
+    window.gate.key.entry.setText(MASTER.decode("utf-8"))
+    window.gate.submit()
+    wait_for_worker(window)
+    app.processEvents()
+
+
+def test_lock_resets_custom_and_disabled_hotkey_to_default_and_retains_path_in_ram(window, tmp_path):
+    api = window.auto_type.backend
+    view = window.workspace.settings
+    view.set_hotkey("Alt+B")
+    assert "Resets to Ctrl+Alt+A" in view.hotkey_status.text()
+    view.disable_hotkey.click()
+    assert "Disabled while unlocked" in view.hotkey_status.text()
+    assert "Resets to Ctrl+Alt+A" in view.hotkey_status.text()
+    path = lock_and_save(window, tmp_path, shortcut="")
+    assert window.workspace is None
+    assert window.gate.path == path
+    assert window.auto_type.hwnd == int(window.effectiveWinId())
+    api.register.assert_called_with(int(window.effectiveWinId()), HOTKEY_ID, "Ctrl+Alt+A")
+    window.close()
+    assert window.gate.path == ""
+    assert not window.auto_type.hwnd
+
+
+def test_locked_hotkey_ephemeral_unlock_autotype_and_cancel_relock(window, app, tmp_path):
+    path = lock_and_save(window, tmp_path, shortcut="")
+    api = window.auto_type.backend
+    window.showMinimized()
+    assert hotkey(window.auto_type)
+    api.focus_window.assert_called_once_with(int(window.effectiveWinId()))
+    assert window.auto_type.pending_ephemeral
+    assert window.gate.path == path
+    unlock_via_gate(window, app)
+    picker = window.auto_type.picker
+    assert picker is not None and picker.isVisible()
+    assert not picker.open_vault_button.isVisible()
+    picker.type_button.click()
+    runner = window.auto_type.runner
+    assert runner.target == TARGET
+    runner.cancel()
+    assert window.workspace is None
+    assert window.gate.path == path
+    assert window.auto_type.hwnd
+    assert not window.auto_type.ephemeral_session
+
+    assert hotkey(window.auto_type)
+    unlock_via_gate(window, app)
+    picker = window.auto_type.picker
+    assert picker is not None
+    QTest.keyClick(picker.search, Qt.Key.Key_Escape)
+    assert window.workspace is None
+    assert window.auto_type.hwnd
+
+    assert hotkey(window.auto_type)
+    unlock_via_gate(window, app)
+    picker = window.auto_type.picker
+    assert picker is not None
+    picker.type_button.click()
+    runner = window.auto_type.runner
+    assert runner.target == TARGET
+    while runner.target is not None:
+        runner.step()
+    assert window.workspace is None
+    assert window.gate.path == path
+    assert window.auto_type.hwnd
+    assert not window.auto_type.ephemeral_session
+
+
+def test_locked_hotkey_ephemeral_copy_password_keeps_vault_countdown(window, app, tmp_path):
+    path = lock_and_save(window, tmp_path, shortcut="", clipboard_seconds=CUSTOM_CLIPBOARD_SECONDS)
+    assert hotkey(window.auto_type)
+    unlock_via_gate(window, app)
+    picker = window.auto_type.picker
+    assert picker is not None
+    with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+        picker.copy.click()
+    assert window.workspace is None
+    assert window.gate.path == path
+    assert window.clipboard_timeout_ms == CUSTOM_CLIPBOARD_SECONDS * MILLISECONDS_PER_SECOND
+    assert window.clipboard_timer.isActive()
+    assert window.gate.banner.message.text() == "Copied to clipboard."
+    assert window.gate.banner.progress.maximum() == CUSTOM_CLIPBOARD_SECONDS * MILLISECONDS_PER_SECOND
+    with patch("pc.ui.window.windows_clipboard", return_value=True) as clear:
+        window.clipboard_timeout_ms = 0
+        window.tick_clipboard()
+        clear.assert_called()
+    assert not window.clipboard_timer.isActive()
+    assert window.clipboard_timeout_ms == CLIPBOARD_TIMEOUT_MS
+    assert window.gate.banner.message.text() == "Clipboard cleared."
+
+    assert hotkey(window.auto_type)
+    unlock_via_gate(window, app)
+    picker = window.auto_type.picker
+    assert picker is not None
+    with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+        picker.copy.click()
+    assert window.clipboard_timeout_ms == CUSTOM_CLIPBOARD_SECONDS * MILLISECONDS_PER_SECOND
+    assert window.clipboard_timer.isActive()
+    with patch("pc.ui.window.windows_clipboard", return_value=True) as clear:
+        window.close()
+        clear.assert_called()
+    assert not window.clipboard_timer.isActive()
+
+
+def test_locked_hotkey_guards_escape_choose_new_and_gone_target(window, app, tmp_path):
+    path = lock_and_save(window, tmp_path)
+    api = window.auto_type.backend
+    window.gate.setEnabled(False)
+    assert hotkey(window.auto_type)
+    assert not window.auto_type.pending_ephemeral
+    window.gate.setEnabled(True)
+    assert hotkey(window.auto_type)
+    assert window.auto_type.pending_ephemeral
+    QTest.keyClick(window.gate, Qt.Key.Key_Escape)
+    assert not window.auto_type.pending_ephemeral
+    assert hotkey(window.auto_type)
+    assert window.auto_type.pending_ephemeral
+    with patch("pc.ui.gate.QFileDialog.getSaveFileName", return_value=("", "")):
+        window.gate.choose_new()
+    assert not window.auto_type.pending_ephemeral
+    assert hotkey(window.auto_type)
+    api.pid.return_value = TARGET.pid + 99
+    unlock_via_gate(window, app)
+    assert window.workspace is None
+    assert window.gate.path == path
+    assert "target changed" in window.gate.banner.message.text().lower()
+
+
+def test_unlocked_picker_open_vault_button_restores_window_and_stays_unlocked(window, app):
+    window.showMinimized()
+    api = window.auto_type.backend
+    api.focus_window.reset_mock()
+    picker = open_picker(window)
+    assert picker.open_vault_button.isVisible()
+    picker.open_vault_button.click()
+    assert window.auto_type.picker is None
+    assert window.workspace is not None
+    assert not window.isMinimized()
+    api.focus_window.assert_called_once_with(int(window.effectiveWinId()))

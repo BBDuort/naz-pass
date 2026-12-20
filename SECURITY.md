@@ -4,7 +4,7 @@
 
 | Version | Security updates |
 | --- | --- |
-| 4.1.x | Supported |
+| 4.2.x | Supported |
 | Earlier versions | Unsupported |
 
 This policy covers the desktop and Android apps, the shared vault format,
@@ -79,10 +79,20 @@ and deterministic generation.
 
 Desktop unlock still requires the Key 1 password. While unlocked, Windows
 registers the encrypted vault's `auto_type_hotkey` (default `Ctrl+Alt+A`,
-empty to disable). The picker follows `protect_screenshots` and shows the
-captured title and executable. It never lists passwords. Verify the site,
-application, focused field and Tab order before choosing Auto-Type. Titles
-and executable names can be spoofed. Matching only ranks suggestions.
+empty to disable). On lock, NazPass always resets the active Windows hotkey
+listener to `Ctrl+Alt+A` in RAM only (zero new `QSettings` keys) and retains
+the last vault path in RAM on the Gate until close so locked quick-unlock
+goes straight to Key 1. A locked hotkey press checks for modal dialogs or
+active workers, captures the foreground target, and wakes the window for
+ephemeral quick-unlock. After unlocking, NazPass opens the picker and re-locks
+immediately with 0 ms teardown once Auto-Type finishes/cancels, the picker
+closes, or Copy Password completes. If Copy Password succeeded during ephemeral
+locked mode, the copied password stays on the clipboard only for the vault's
+`clipboard_clear_seconds` auto-clear countdown and clears immediately on app
+close. The picker follows `protect_screenshots` and shows the captured title
+and executable. It never lists passwords. Verify the site, application,
+focused field and Tab order before choosing Auto-Type. Titles and executable
+names can be spoofed. Matching only ranks suggestions.
 
 NazPass rejects its own process and checks the idle deadline before opening
 the picker. Elevated targets, including those subject to Windows UIPI, and
@@ -148,12 +158,21 @@ Check the destination and requested fields before selecting an account.
 Manual search can release an unrelated account to the requesting app or site.
 
 The private picker always uses `FLAG_SECURE` and requires a fresh Key 1
-or Quick-Unlock operation. It clears mutable key buffers after reading,
-disables Compose state saving and drops decrypted account references on
-selection, cancellation, idle expiry, backgrounding the unlocked picker
-or destruction. A cancelled worker clears its private buffer as it exits.
-Android receives only the selected field values. The memory limits above
-also apply to the picker, framework copies and the receiving app.
+or Quick-Unlock operation. Unlocked vault theme colors are loaded into
+`EphemeralUnlock.settings` strictly after unlock and cleared on close, keeping
+the locked Gate on `gate_theme` with zero pre-unlock theme leak even when
+`protect_screenshots` is off. Manual Force Autofill (`FLAG_MANUAL_REQUEST`)
+preserves all *AutoFail* defenses (own-package rejection, trusted-browser
+`webDomain` allowlist, missing/conflicting origin clearing, cleartext `http://`
+no-match, and visibility/enabled/assist-blocked checks) and never attaches
+`SaveInfo` on manual fallback or without a verified password field. Empty
+single-value `FillMode` picks are rejected before closing the session. It
+clears mutable key buffers after reading, disables Compose state saving and
+drops decrypted account references and settings on selection, cancellation,
+idle expiry, backgrounding the unlocked picker or destruction. A cancelled
+worker clears its private buffer as it exits. Android receives only the
+selected field values. The memory limits above also apply to the picker,
+framework copies and the receiving app.
 
 Saving requires an unambiguous password form with a verified destination.
 `onSaveRequest` rejects unlisted apps claiming web origins, mixed packages

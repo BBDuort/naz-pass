@@ -12,7 +12,7 @@ import build_apps
 from pc.main import application_icon
 
 
-CURRENT_VERSION = "4.1.0"
+CURRENT_VERSION = "4.2.0"
 BUILD_FAILURE_CODE = 1
 CLI_USAGE_ERROR = 2
 ICON_SIZES = (16, 32, 48, 64, 128, 256)

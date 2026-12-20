@@ -26,10 +26,13 @@ internal val matchedAccount = AccountNode(newId(), "Personal", "alex", mode = MA
 internal val manualAccount = matchedAccount.copy(id = newId(), label = "Work", identifier = "jo",
     password = "synthetic manual", uris = listOf("other.example"), customFields = listOf(CustomField("Region", "Pacific")))
 
-internal fun TestDocumentProvider.populate() {
+internal fun TestDocumentProvider.populate(settings: VaultSettings = VaultSettings()) {
     val vault = emptyVault()
     val folder = FolderNode(newId(), "Nested", listOf(manualAccount, matchedAccount))
-    file.writeBytes(VaultCrypto.saveVault(MASTER, vault.copy(accounts = vault.accounts.copy(children = listOf(folder)))))
+    file.writeBytes(VaultCrypto.saveVault(
+        MASTER,
+        vault.copy(accounts = vault.accounts.copy(children = listOf(folder)), settings = settings),
+    ))
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -70,6 +73,7 @@ class EphemeralUnlockTest {
     private fun assertCleared() {
         assertTrue(session.closed)
         assertFalse(session.unlocked)
+        assertNull(session.settings)
         assertTrue(session.master.isEmpty())
         assertTrue(session.query.isEmpty())
         assertTrue(session.rows().isEmpty())
@@ -185,6 +189,41 @@ class EphemeralUnlockTest {
         }
         finishWork()
         assertFalse(read)
+        assertCleared()
+    }
+
+    @Test fun settingsLoadedOnUnlockAndClearedOnClose() {
+        val custom = VaultSettings(theme = THEME_WARM_PAPER, customColors = mapOf(Token.Accent.field to "#33AA77"))
+        provider.populate(custom)
+        assertNull(session.settings)
+        session.typeKey(MASTER)
+        session.unlock()
+        finishWork()
+        assertEquals(custom, session.settings)
+        session.close()
+        assertCleared()
+    }
+
+    @Test fun emptySingleValueSelectionShowsInlineErrorWithoutClosing() {
+        val emptyLogin = AccountNode(newId(), "NoLogin", "", mode = MANUAL, config = emptyMap(),
+            password = "secret value", uris = listOf(DOMAIN))
+        val vault = emptyVault()
+        val folder = FolderNode(newId(), "Nested", listOf(emptyLogin))
+        provider.file.writeBytes(VaultCrypto.saveVault(MASTER, vault.copy(accounts = vault.accounts.copy(children = listOf(folder)))))
+        session.typeKey(MASTER)
+        session.unlock()
+        finishWork()
+        assertTrue(session.unlocked)
+        var delivered: AccountNode? = null
+        session.choose(FIRST, FillMode.Identifier) { delivered = it }
+        assertNull(delivered)
+        assertFalse(session.closed)
+        assertTrue(session.unlocked)
+        assertEquals(Ui.emptyLoginError, session.error)
+        session.clearError()
+        assertNull(session.error)
+        session.choose(FIRST, FillMode.Password) { delivered = it }
+        assertEquals(emptyLogin, delivered)
         assertCleared()
     }
 }

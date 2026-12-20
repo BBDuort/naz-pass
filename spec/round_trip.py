@@ -88,9 +88,11 @@ def verify(directory):
     accounts = expected["accounts"]["children"][0]["children"]
     assert accounts[0]["uris"] == accounts[-1]["uris"] == ACCOUNT_URIS
     assert all("uris" not in account for account in accounts[1:-1])
+    assert "reveal_animation" not in expected["settings"]
     expected["settings"]["auto_save"] = True
     expected["settings"]["protect_screenshots"] = not expected["settings"]["protect_screenshots"]
     expected["settings"]["custom_themes"][0]["name"] = ANDROID_THEME_NAME
+    expected["settings"] = engine.vault_fields.read_settings(expected["settings"] | {"reveal_animation": False})
     expected["key2_profiles"][0]["name"] = "Renamed on Android"
     expected["notes"]["children"][0]["children"][0]["content"] = ANDROID_NOTE
     expected["accounts"]["children"][0]["children"][0]["custom_fields"][0]["value"] = ANDROID_VALUE

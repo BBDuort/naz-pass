@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.nazpass.engine.AccountNode
 import com.nazpass.engine.INCORRECT_VAULT_KEY
 import com.nazpass.engine.VaultError
+import com.nazpass.engine.VaultSettings
 import com.nazpass.engine.uriMatches
 import com.nazpass.ui.*
 import kotlinx.coroutines.*
@@ -41,6 +42,8 @@ internal class EphemeralUnlock(
     var busy by mutableStateOf(false)
         private set
     var unlocked by mutableStateOf(false)
+        private set
+    var settings by mutableStateOf<VaultSettings?>(null)
         private set
     var closed by mutableStateOf(false)
         private set
@@ -113,6 +116,7 @@ internal class EphemeralUnlock(
                 }
                 if (!touch()) return@launch
                 idle.configure(opened.data.settings.idleLockMinutes)
+                settings = opened.data.settings
                 if (review == null) accounts = candidates else {
                     review.open(opened, key, candidates.map { it.account })
                     if (opened.recovered) error = Ui.recoveredDocument
@@ -178,7 +182,14 @@ internal class EphemeralUnlock(
     }
 
     fun search(text: String) {
-        if (touch() && unlocked) query = text
+        if (touch() && unlocked) {
+            query = text
+            error = null
+        }
+    }
+
+    fun clearError() {
+        if (touch() && unlocked) error = null
     }
 
     fun rows(): List<AccountRow> {
@@ -191,9 +202,18 @@ internal class EphemeralUnlock(
         }
     }
 
-    fun choose(index: Int, deliver: (AccountNode) -> Unit) {
+    fun choose(index: Int, mode: FillMode? = null, deliver: (AccountNode) -> Unit) {
         if (!touch() || !unlocked) return
         val account = accounts.getOrNull(index)?.account ?: return
+        if (mode == FillMode.Identifier && account.identifier.isEmpty()) {
+            error = Ui.emptyLoginError
+            return
+        }
+        if (mode == FillMode.Password && account.password.isEmpty()) {
+            error = Ui.emptyPasswordError
+            return
+        }
+        error = null
         close()
         deliver(account)
     }
@@ -203,6 +223,7 @@ internal class EphemeralUnlock(
         closed = true
         review?.clear()
         accounts = emptyList()
+        settings = null
         unlocked = false
         typedKey.clear()
         query = ""

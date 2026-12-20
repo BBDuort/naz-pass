@@ -133,6 +133,24 @@ class MotionUiTest : VaultUiFixture() {
         assertNull(session.vault)
     }
 
+    @Test fun revealAnimationToggleDisablesAndSkipsReveal() {
+        val data = manualVault()
+        open(data.copy(accounts = data.accounts.copy(children = listOf(folder))))
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.revealAnimation).performScrollTo().performClick()
+        assertFalse(session.vault!!.settings.revealAnimation)
+        click(Ui.accounts)
+        click(folder.name)
+        click(account.label)
+        ui.onNodeWithContentDescription(Ui.show).performClick()
+        ui.onNodeWithContentDescription(Ui.hide).assertExists()
+        assertFalse(session.vault!!.settings.revealAnimation)
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.revealAnimation).performScrollTo().performClick()
+        assertTrue(session.vault!!.settings.revealAnimation)
+        assertFalse(REVEAL_ANIMATION_FIELD in session.vault!!.settings.toJsonObject())
+    }
+
     private companion object {
         const val FIELD_COUNT = 12
     }

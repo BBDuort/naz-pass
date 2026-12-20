@@ -15,12 +15,28 @@ private val browsers = setOf(
     "com.vivaldi.browser", "com.duckduckgo.mobile.android",
 )
 
+internal enum class FillMode { Both, Identifier, Password }
+
 internal data class FillForm(
     val requester: String,
     val target: String?,
     val fields: Map<AutofillId, Credential>,
     val saveAllowed: Boolean,
-)
+    val manual: Boolean = false,
+) {
+    fun availableModes(): List<FillMode> =
+        if (!manual && Credential.Identifier in fields.values && Credential.Password in fields.values) {
+            listOf(FillMode.Both, FillMode.Identifier, FillMode.Password)
+        } else {
+            listOf(FillMode.Identifier, FillMode.Password)
+        }
+
+    fun defaultMode(): FillMode = when {
+        !manual && Credential.Identifier in fields.values && Credential.Password in fields.values -> FillMode.Both
+        !manual && fields.values.singleOrNull() == Credential.Password -> FillMode.Password
+        else -> FillMode.Identifier
+    }
+}
 
 private fun webOrigin(domain: String?, scheme: String?): String? {
     if (domain.isNullOrEmpty() || domain.any { it in "/?#" }) return null
@@ -30,7 +46,34 @@ private fun webOrigin(domain: String?, scheme: String?): String? {
     return "$protocol://${uri.host}" + (uri.port?.let { ":$it" } ?: "")
 }
 
-private data class Branch(val node: ViewNode, val origin: String? = null, val conflict: Boolean = false) {
+private class NodePath(val id: Int, val parent: NodePath?) {
+    fun contains(target: Int): Boolean {
+        var current: NodePath? = this
+        while (current != null) {
+            if (current.id == target) return true
+            current = current.parent
+        }
+        return false
+    }
+}
+
+private data class FocusedNode(
+    val nodeId: Int,
+    val autofillId: AutofillId,
+    val depth: Int,
+    val path: NodePath,
+    val isText: Boolean,
+    val origin: String?,
+    val conflict: Boolean,
+)
+
+private data class Branch(
+    val node: ViewNode,
+    val origin: String? = null,
+    val conflict: Boolean = false,
+    val depth: Int = 0,
+    val path: NodePath? = null,
+) {
     fun resolve(): Branch {
         val domain = node.webDomain
         val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.webScheme
@@ -51,6 +94,7 @@ private fun ViewNode.role(): Credential? {
 internal fun AssistStructure.fillForm(
     ownPackage: String,
     submitted: MutableMap<Credential, ViewNode>? = null,
+    manual: Boolean = false,
 ): FillForm? {
     val requester = activityComponent?.packageName ?: return null
     if (requester == ownPackage) return null
@@ -61,24 +105,37 @@ internal fun AssistStructure.fillForm(
     repeat(windowNodeCount) { pending.addLast(Branch(getWindowNodeAt(it).rootViewNode)) }
     val origins = mutableSetOf<String?>()
     val fields = linkedMapOf<AutofillId, Credential>()
-    var focus: AutofillId? = null
+    var focus: FocusedNode? = null
+    var nextNodeId = 0
     while (pending.isNotEmpty()) {
         val branch = pending.removeLast()
         val node = branch.node
         if (node.visibility != View.VISIBLE || node.alpha <= 0f || node.isAssistBlocked) continue
         val importance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.importantForAutofill
             else View.IMPORTANT_FOR_AUTOFILL_AUTO
-        if (importance == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS) continue
+        if (!manual && importance == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS) continue
+        val nodeId = nextNodeId++
+        val nodePath = NodePath(nodeId, branch.path)
         val resolved = branch.resolve()
         if (importance != View.IMPORTANT_FOR_AUTOFILL_YES_EXCLUDE_DESCENDANTS) {
-            repeat(node.childCount) { pending.addLast(resolved.copy(node = node.getChildAt(it))) }
+            repeat(node.childCount) {
+                pending.addLast(resolved.copy(node = node.getChildAt(it), depth = branch.depth + 1, path = nodePath))
+            }
         }
         val id = node.autofillId ?: continue
-        if (!node.isEnabled || importance == View.IMPORTANT_FOR_AUTOFILL_NO || node.autofillType == View.AUTOFILL_TYPE_NONE) continue
+        if (!node.isEnabled || (!manual && importance == View.IMPORTANT_FOR_AUTOFILL_NO) || node.autofillType == View.AUTOFILL_TYPE_NONE) continue
         val role = if (node.autofillType == View.AUTOFILL_TYPE_TEXT) node.role() else null
         if (node.isFocused && (submitted == null || role != null)) {
-            if (focus != null) return null
-            focus = id
+            val candidate = FocusedNode(
+                nodeId, id, branch.depth, nodePath, node.autofillType == View.AUTOFILL_TYPE_TEXT,
+                resolved.origin, resolved.conflict,
+            )
+            focus = when {
+                focus == null -> candidate
+                candidate.depth > focus.depth && candidate.path.contains(focus.nodeId) -> candidate
+                focus.depth > candidate.depth && focus.path.contains(candidate.nodeId) -> focus
+                else -> return null
+            }
         }
         if (role == null) continue
         if (fields.put(id, role) != null) return null
@@ -86,12 +143,18 @@ internal fun AssistStructure.fillForm(
         if (browser) origins.add(resolved.origin.takeUnless { resolved.conflict })
         else if (resolved.origin != null || resolved.conflict) origins.add(null)
     }
-    if (fields.isEmpty() || focus != null && focus !in fields) return null
-    val target = if (browser) origins.singleOrNull() else application
-    val ambiguous = fields.values.distinct().size != fields.size
-    val selected = if (target == null || ambiguous) {
-        val single = focus ?: fields.keys.singleOrNull() ?: return null
-        mapOf(single to fields.getValue(single))
-    } else fields
-    return FillForm(requester, target, selected, target != null && !ambiguous && (browser || origins.isEmpty()))
+    if (fields.isNotEmpty() && (focus == null || focus.autofillId in fields)) {
+        val target = if (browser) origins.singleOrNull() else application
+        val ambiguous = fields.values.distinct().size != fields.size
+        val selected = if (target == null || ambiguous) {
+            val single = focus?.autofillId ?: fields.keys.singleOrNull() ?: return null
+            mapOf(single to fields.getValue(single))
+        } else fields
+        return FillForm(requester, target, selected, target != null && !ambiguous && (browser || origins.isEmpty()))
+    }
+    if (manual && submitted == null && focus != null && focus.isText) {
+        val manualTarget = if (browser) focus.origin.takeUnless { focus.conflict } else application
+        return FillForm(requester, manualTarget, mapOf(focus.autofillId to Credential.Identifier), saveAllowed = false, manual = true)
+    }
+    return null
 }

@@ -39,9 +39,10 @@ class AutofillAuthActivity : FragmentActivity() {
         window.addFlags(FLAG_SECURE)
         super.onCreate(savedInstanceState)
         setResult(RESULT_CANCELED)
+        val manual = intent.getBooleanExtra(EXTRA_MANUAL_REQUEST, false)
         val form = try {
             IntentCompat.getParcelableExtra(intent, AutofillManager.EXTRA_ASSIST_STRUCTURE, AssistStructure::class.java)
-                ?.fillForm(packageName)
+                ?.fillForm(packageName, manual = manual)
         } catch (_: RuntimeException) {
             null
         } ?: return finish()
@@ -55,9 +56,9 @@ class AutofillAuthActivity : FragmentActivity() {
         val picker = ComposeView(this)
         content = picker
         picker.setContent {
-            AutofillPicker(form, unlock, { browse.launch(arrayOf(ALL_DOCUMENTS)) }, ::finish) { index ->
-                unlock.choose(index) { account ->
-                    setResult(RESULT_OK, authenticationResult(form, account))
+            AutofillPicker(form, unlock, { browse.launch(arrayOf(ALL_DOCUMENTS)) }, ::finish) { index, mode ->
+                unlock.choose(index, mode) { account ->
+                    setResult(RESULT_OK, authenticationResult(form, account, mode))
                     finish()
                 }
             }

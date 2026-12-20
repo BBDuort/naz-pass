@@ -26,6 +26,7 @@ import com.nazpass.ui.Ui
 
 private const val ATTRIBUTION_REQUEST = 0
 private const val AUTH_FLAGS = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+internal const val EXTRA_MANUAL_REQUEST = "com.nazpass.autofill.MANUAL_REQUEST"
 
 private fun Context.menu(title: String) = RemoteViews(packageName, R.layout.autofill_item).apply {
     setTextViewText(R.id.autofill_title, title)
@@ -61,10 +62,29 @@ private fun Context.presentation(title: String, request: FillRequest? = null): D
     }
 }
 
-private fun Dataset.Builder.populate(form: FillForm, account: AccountNode? = null): Dataset {
+private fun Dataset.Builder.populate(
+    form: FillForm,
+    account: AccountNode? = null,
+    mode: FillMode = form.defaultMode(),
+): Dataset {
+    val singleField = form.manual || form.fields.size == 1
     for ((id, role) in form.fields) {
+        if (account != null && !singleField) {
+            val include = when (mode) {
+                FillMode.Both -> true
+                FillMode.Identifier -> role == Credential.Identifier
+                FillMode.Password -> role == Credential.Password
+            }
+            if (!include) continue
+        }
         val value = account?.let {
-            AutofillValue.forText(if (role == Credential.Identifier) it.identifier else it.password)
+            val text = when {
+                mode == FillMode.Identifier -> it.identifier
+                mode == FillMode.Password -> it.password
+                role == Credential.Identifier -> it.identifier
+                else -> it.password
+            }
+            AutofillValue.forText(text)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val field = Field.Builder()
@@ -75,12 +95,14 @@ private fun Dataset.Builder.populate(form: FillForm, account: AccountNode? = nul
     return build()
 }
 
-internal fun Context.lockedResponse(form: FillForm, request: FillRequest): FillResponse {
-    val auth = PendingIntent.getActivity(this, request.id, Intent(this, AutofillAuthActivity::class.java), AUTH_FLAGS)
+internal fun Context.lockedResponse(form: FillForm, request: FillRequest, manual: Boolean = false): FillResponse {
+    val intent = Intent(this, AutofillAuthActivity::class.java)
+    if (manual) intent.putExtra(EXTRA_MANUAL_REQUEST, true)
+    val auth = PendingIntent.getActivity(this, request.id, intent, AUTH_FLAGS)
     val locked = presentation(Ui.unlockNazPass, request).setAuthentication(auth.intentSender).populate(form)
     val response = FillResponse.Builder().addDataset(locked)
     val password = form.fields.entries.singleOrNull { it.value == Credential.Password }?.key
-    if (form.saveAllowed && password != null) {
+    if (form.saveAllowed && !form.manual && password != null) {
         val login = form.fields.entries.singleOrNull { it.value == Credential.Identifier }?.key
         val types = if (login == null) SaveInfo.SAVE_DATA_TYPE_PASSWORD
             else SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME
@@ -91,8 +113,12 @@ internal fun Context.lockedResponse(form: FillForm, request: FillRequest): FillR
     return response.build()
 }
 
-internal fun Context.authenticationResult(form: FillForm, account: AccountNode) = Intent().apply {
-    putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, presentation(Ui.app).populate(form, account))
+internal fun Context.authenticationResult(
+    form: FillForm,
+    account: AccountNode,
+    mode: FillMode = form.defaultMode(),
+) = Intent().apply {
+    putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, presentation(Ui.app).populate(form, account, mode))
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true)
     }

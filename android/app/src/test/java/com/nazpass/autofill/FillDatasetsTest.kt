@@ -107,4 +107,39 @@ class FillDatasetsTest {
     @Test fun androidElevenInlineChip() = assertChip()
 
     @Test fun presentationsIncludeChipAndDropdown() = assertChip()
+
+    @Test fun manualFallbackSetsExtraAndOmitsSaveInfo() {
+        val request = callConstructor(FillRequest::class.java)
+        setField(request, "mId", REQUEST + 1)
+        val field = node { setHint("Portal code"); setFocused(true) }
+        val form = structure(NATIVE, field).fillForm(OWN, manual = true)!!
+        val response = app.lockedResponse(form, request, manual = true)
+        assertNull(getField<SaveInfo?>(response, "mSaveInfo"))
+        val auth = PendingIntent.getActivity(app, REQUEST + 1, Intent(app, AutofillAuthActivity::class.java),
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_NO_CREATE)!!
+        assertTrue(shadowOf(auth).savedIntent.getBooleanExtra(EXTRA_MANUAL_REQUEST, false))
+    }
+
+    @Test fun authenticationResultPopulatesOnlySelectedFillModeFields() {
+        val login = node(LOGIN, DOMAIN)
+        val password = node(PASSWORD, DOMAIN)
+        val twoField = structure(CHROME, login, password).fillForm(OWN)!!
+        val account = matchedAccount
+        fun values(form: FillForm, mode: FillMode): Map<AutofillId, String?> {
+            val intent = app.authenticationResult(form, account, mode)
+            val dataset = androidx.core.content.IntentCompat.getParcelableExtra(
+                intent, android.view.autofill.AutofillManager.EXTRA_AUTHENTICATION_RESULT, Dataset::class.java,
+            )!!
+            return dataset.values()
+        }
+        assertEquals(mapOf(login.autofillId to account.identifier, password.autofillId to account.password),
+            values(twoField, FillMode.Both))
+        assertEquals(mapOf(login.autofillId to account.identifier), values(twoField, FillMode.Identifier))
+        assertEquals(mapOf(password.autofillId to account.password), values(twoField, FillMode.Password))
+
+        val focused = node { setFocused(true) }
+        val manualForm = structure(NATIVE, focused).fillForm(OWN, manual = true)!!
+        assertEquals(mapOf(focused.autofillId to account.identifier), values(manualForm, FillMode.Identifier))
+        assertEquals(mapOf(focused.autofillId to account.password), values(manualForm, FillMode.Password))
+    }
 }
