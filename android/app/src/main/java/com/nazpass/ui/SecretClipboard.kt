@@ -94,7 +94,11 @@ internal class SecretClipboard(context: Context) {
     private fun checkExternalOverwrite() {
         val owned = token ?: return
         try {
-            val description = manager.primaryClipDescription ?: return
+            val description = manager.primaryClipDescription
+            if (description == null) {
+                if (hasWindowFocus) activeSource = null
+                return
+            }
             if (description.extras?.getString(OWNER) != owned) activeSource = null
         } catch (_: SecurityException) {
         }

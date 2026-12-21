@@ -107,23 +107,23 @@ class GeneratorPanel(QWidget):
                     grid.addWidget(rule, row + 1, column)
                     grid.addWidget(minimum, row + 1, column + 1)
             if mode == "pattern":
-                self.add_control(fields, mode, "pattern", "Pattern Blueprint")
+                self.add_control(fields, mode, "pattern", "Pattern blueprint")
                 hint = QLabel("U uppercase · l lowercase · d digit · S symbol")
                 hint.setWordWrap(True)
                 fields.addRow(hint)
             if mode in ("password", "pattern"):
-                self.add_control(fields, mode, "custom_symbols", "Custom Symbols")
-                self.add_control(fields, mode, "exclude_chars", "Exclude Chars")
+                self.add_control(fields, mode, "custom_symbols", "Custom symbols")
+                self.add_control(fields, mode, "exclude_chars", "Exclude characters")
                 self.add_control(fields, mode, "exclude_lookalikes",
-                                 f"Exclude Look-Alikes ({engine.LOOKALIKE_CHARACTERS})")
+                                 f"Exclude look-alikes ({engine.LOOKALIKE_CHARACTERS})")
             if mode == "passphrase":
-                self.add_control(fields, mode, "word_count", "Word Count", engine.LIMITS["word_count"])
+                self.add_control(fields, mode, "word_count", "Word count", engine.LIMITS["word_count"])
                 self.add_control(fields, mode, "separator", "Separator")
                 self.add_control(fields, mode, "capitalize", "Capitalize")
-                self.add_control(fields, mode, "append_number", "Append Number")
+                self.add_control(fields, mode, "append_number", "Append number")
             if mode == "pin":
-                self.add_control(fields, mode, "length", "PIN Length", engine.LIMITS["pin_length"])
-                self.add_control(fields, mode, "no_repeats", "No Adjacent Repeats")
+                self.add_control(fields, mode, "length", "PIN length", engine.LIMITS["pin_length"])
+                self.add_control(fields, mode, "no_repeats", "No adjacent repeats")
             self.stack.addWidget(page)
 
     def show_mode(self, index):

@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
 
 from . import engine
 from .buttons import (
-    CopyButton, account_field_source, account_password_source, account_username_source,
+    CopyButton, account_field_source, account_note_source, account_password_source, account_username_source,
 )
 from .key2_source import KEY_TITLE, source_name
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
@@ -19,6 +19,9 @@ from .widgets import FIELD_HEADERS, AccountNoteEdit, CollapsibleSection, SecretF
 RECIPE_PILL_COLUMNS = 3
 RECIPE_PILL_COUNT = 6
 RECIPE_TITLE = "Recipe & Details"
+NOTE_TITLE = "Account Note"
+FIELDS_TITLE = "Custom Fields"
+COPY_NOTE_NAME = "Copy account note"
 FORM_LABEL_COLUMN = 0
 FORM_VALUE_COLUMN = 1
 FORM_ACTION_COLUMN = 2
@@ -132,13 +135,22 @@ class AccountDetailCard(QFrame):
         self.entropy_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.entropy_summary.setWordWrap(True)
         self.recipe.content.addWidget(self.entropy_summary)
+        self.note_header = QWidget()
+        note_header_layout = QHBoxLayout(self.note_header)
+        note_header_layout.setContentsMargins(*TOKENS["no_margins"])
+        self.note_label = QLabel(NOTE_TITLE)
+        note_header_layout.addWidget(self.note_label)
+        note_header_layout.addStretch(1)
+        self.copy_note = CopyButton(self.copy_account_note, COPY_NOTE_NAME, clipboard=clipboard)
+        self.copy_note.setEnabled(False)
+        note_header_layout.addWidget(self.copy_note)
+        self.note_header.hide()
         self.note = AccountNoteEdit(copy, readonly=True)
         self.note.hide()
-        layout.addWidget(self.note)
         self.fields = ReadOnlyFields(copy)
         self.field_reveal = ItemRevealDelegate(self.fields, range(len(FIELD_HEADERS)))
         self.fields.setItemDelegate(self.field_reveal)
-        self.fields.setAccessibleName("Custom fields")
+        self.fields.setAccessibleName(FIELDS_TITLE)
         self.fields.setHorizontalHeaderLabels((*FIELD_HEADERS, ""))
         self.fields.setMinimumHeight(0)
         self.fields.verticalHeader().hide()
@@ -146,6 +158,8 @@ class AccountDetailCard(QFrame):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(FIELD_COPY_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.fields, 1)
+        layout.addWidget(self.note_header)
+        layout.addWidget(self.note)
         layout.addWidget(self.recipe)
         self.spacer = QWidget()
         layout.addWidget(self.spacer, 1)
@@ -194,6 +208,11 @@ class AccountDetailCard(QFrame):
             return False
         return self.copy(item.text(), source=account_field_source(self.account["id"], row))
 
+    def copy_account_note(self):
+        if self.account is None or not self.account["note"]:
+            return False
+        return self.copy(self.account["note"], source=account_note_source(self.account["id"]))
+
     def show_account(self, account, path, recipe, profiles):
         self.account = account
         self.copy_password.set_source(account_password_source(account["id"]))
@@ -216,8 +235,12 @@ class AccountDetailCard(QFrame):
         self.pills[-1].display(recipe.detail_entropy, recipe.summary)
         self.entropy_summary.setText(recipe.summary)
         self.entropy_summary.setVisible(bool(recipe.summary))
+        has_note = bool(account["note"])
+        self.copy_note.set_source(account_note_source(account["id"]) if has_note else None)
+        self.copy_note.setEnabled(has_note)
+        self.note_header.setVisible(has_note)
         self.note.setPlainText(account["note"])
-        self.note.setVisible(bool(account["note"]))
+        self.note.setVisible(has_note)
         self.fields.setRowCount(0)
         self.fields.setVisible(bool(account["custom_fields"]))
         self.spacer.setVisible(not account["custom_fields"])
@@ -252,6 +275,9 @@ class AccountDetailCard(QFrame):
         self.fields.setRowCount(0)
         self.key_source.clear()
         self.entropy_summary.clear()
+        self.copy_note.set_source(None)
+        self.copy_note.setEnabled(False)
+        self.note_header.hide()
         self.note.clear()
         self.note.hide()
         for label in (self.title, self.path, self.login, *self.pills):

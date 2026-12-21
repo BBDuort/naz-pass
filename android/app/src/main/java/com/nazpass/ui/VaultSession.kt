@@ -53,7 +53,8 @@ internal class VaultSession @JvmOverloads constructor(
     private var commitTimeout: Int? = null
     private var master = charArrayOf()
     private var screenshotProtectionObserver: ((Boolean) -> Unit)? = null
-    var navigation = WorkspaceState()
+    private fun newNavigation() = WorkspaceState { clipboard.clearSource(EDITOR_PASSWORD_SOURCE) }
+    var navigation = newNavigation()
         private set
 
     var errorTick by mutableIntStateOf(0)
@@ -476,7 +477,7 @@ internal class VaultSession @JvmOverloads constructor(
         master = charArrayOf()
         navigation.clear()
         setVault(null)
-        navigation = WorkspaceState()
+        navigation = newNavigation()
         busy = lockedCommit != null || saving
         notice = when {
             background != null -> background

@@ -12,7 +12,8 @@ from .account_editor import AccountEditor
 from .accounts_tree import AccountsTree
 from .banner import NotificationBanner
 from .buttons import (
-    EDITOR_PASSWORD_SOURCE, account_field_source, account_password_source, account_username_source,
+    EDITOR_PASSWORD_SOURCE, account_field_source, account_note_source,
+    account_password_source, account_username_source,
 )
 from .controls import SaveStatus
 from .motion import Shake, stop_motion
@@ -296,6 +297,7 @@ class Workspace(QWidget):
         account = self.editing_account
         previous_password = account["password"] if account is not None else None
         previous_identifier = account["identifier"] if account is not None else None
+        previous_note = account["note"] if account is not None else None
         previous_fields = account["custom_fields"] if account is not None else None
         if account is None:
             parent = self.explorer.tree.nodes.get(self.draft_parent_id)
@@ -315,6 +317,8 @@ class Workspace(QWidget):
             self.window.clear_clipboard_source(account_password_source(account["id"]))
         if previous_identifier is not None and previous_identifier != account["identifier"]:
             self.window.clear_clipboard_source(account_username_source(account["id"]))
+        if previous_note is not None and previous_note != account["note"]:
+            self.window.clear_clipboard_source(account_note_source(account["id"]))
         if previous_fields is not None:
             current_fields = account["custom_fields"]
             for index, field in enumerate(previous_fields):

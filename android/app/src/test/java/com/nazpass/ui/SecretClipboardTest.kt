@@ -174,6 +174,26 @@ class SecretClipboardTest {
         }
     }
 
+    @Test fun externalClipboardClearUnlatchesActiveSourceOnlyWhenFocused() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val manager = clipboard.manager
+        val shadow = Shadow.extract<BackgroundClipboardShadow>(manager)
+        try {
+            val passwordSource = accountPasswordSource(SAMPLE_ID)
+            clipboard.setWindowFocus(false)
+            clipboard.copy(TEST_SECRET, passwordSource)
+            shadow.descriptionVisible = false
+            manager.clearPrimaryClip()
+            assertEquals(passwordSource, clipboard.activeSource)
+
+            clipboard.setWindowFocus(true)
+            manager.clearPrimaryClip()
+            assertNull(clipboard.activeSource)
+        } finally {
+            clipboard.dispose()
+        }
+    }
+
     private companion object {
         const val PROGRESS_TOLERANCE = 0.0001f
         const val EXPIRED = 0

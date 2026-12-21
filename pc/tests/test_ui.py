@@ -23,7 +23,7 @@ from pc.ui.tree_actions import FolderPicker
 from pc.ui.banner import NotificationBanner
 from pc.ui.buttons import (
     COPIED, COPY, CopyButton, EDITOR_PASSWORD_SOURCE, THEME_JSON_SOURCE,
-    account_field_source, account_password_source, account_username_source,
+    account_field_source, account_note_source, account_password_source, account_username_source,
 )
 from pc.ui.controls import TOGGLE_WIDTH
 from pc.ui.motion import MotionTimer
@@ -43,7 +43,7 @@ from pc.ui.system import (
     windows_clipboard,
 )
 from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
-from pc.ui.theme_studio import COPY_JSON
+from pc.ui.theme_studio import COPY_JSON, color_feedback
 from pc.ui.theme import TOKENS
 from pc.ui.transitions import remaining_page_fade
 from pc.ui.vault_saves import NOTEPAD_DEBOUNCE_MS
@@ -3183,6 +3183,8 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_recent_vault_path(), "")
             self.assertEqual(cold.gate.path, "")
             self.assertEqual(cold.gate.path_field.text(), "")
+            self.assertEqual(cold.gate.banner.message.text(), "Remembered vault selection cleared.")
+            self.assertEqual(cold.gate.banner.badge.property("severity"), "info")
             self.assertTrue(cold.gate.clear_recent_button.isHidden())
         finally:
             cold.close()
@@ -3204,3 +3206,168 @@ class DesktopTests(unittest.TestCase):
         self.win.lock()
         self.assertEqual(self.win.gate.path, os.path.normpath(str(vault_file)))
         self.assertFalse(self.win.gate.clear_recent_button.isHidden())
+
+    def test_account_detail_note_copy_section_order_and_invalidation(self):
+        w = self.w
+        w.settings.confirm_password_copy.setChecked(True)
+        noted = dict(
+            type="account", id=engine.new_id(), label="Noted", identifier="alias",
+            version=1, mode=engine.MANUAL, config={}, password="noted-password",
+            custom_fields=[{"key": "Player", "value": "One"}], note="hint",
+        )
+        other = dict(
+            type="account", id=engine.new_id(), label="No Note", identifier="",
+            version=1, mode=engine.MANUAL, config={}, password="other-password",
+            custom_fields=[], note="",
+        )
+        w.vault["accounts"]["children"].extend([noted, other])
+        w.explorer.rebuild(noted["id"])
+        w.load_form(noted)
+        detail = w.detail
+        body_layout = detail.scroll.widget().layout()
+        order = [body_layout.indexOf(widget) for widget in (
+            detail.fields, detail.note_header, detail.note, detail.recipe,
+        )]
+        self.assertEqual(order, sorted(order))
+        self.assertTrue(all(index >= 0 for index in order))
+        self.assertFalse(detail.note_header.isHidden())
+        self.assertFalse(detail.note.isHidden())
+        self.assertEqual(detail.note_label.text(), "Account Note")
+        self.assertTrue(detail.copy_note.isEnabled())
+
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE), \
+                patch("pc.ui.window.windows_clipboard_matches", return_value=False), \
+                patch("pc.ui.workspace.confirm") as prompt:
+            detail.copy_note.click()
+            prompt.assert_not_called()
+            self.assertEqual(self.win.clipboard_source, account_note_source(noted["id"]))
+            self.assertEqual(detail.copy_note.text(), COPIED)
+            self.assertTrue(detail.copy_note.latched)
+
+            w.explorer.tree.setCurrentItem(w.explorer.tree.items[other["id"]])
+            self.assertTrue(detail.note_header.isHidden())
+            self.assertTrue(detail.note.isHidden())
+            self.assertFalse(detail.copy_note.isEnabled())
+            self.assertEqual(detail.copy_note.text(), COPY)
+
+            w.explorer.tree.setCurrentItem(w.explorer.tree.items[noted["id"]])
+            self.assertEqual(detail.copy_note.text(), COPIED)
+
+            w.tabs.setCurrentWidget(w.notes)
+            w.tabs.setCurrentWidget(w.accounts)
+            self.assertEqual(detail.copy_note.text(), COPIED)
+
+            w.edit_entry()
+            w.editor.label.setText("Noted Renamed")
+            w.editor.save_entry()
+            self.assertEqual(noted["label"], "Noted Renamed")
+            self.assertEqual(self.win.clipboard_source, account_note_source(noted["id"]))
+            self.assertEqual(detail.copy_note.text(), COPIED)
+
+            w.edit_entry()
+            w.editor.extra.note.setPlainText("updated hint")
+            w.editor.save_entry()
+            self.assertEqual(noted["note"], "updated hint")
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_note.text(), COPY)
+
+            detail.copy_note.click()
+            self.assertEqual(detail.copy_note.text(), COPIED)
+            detail.copy_login.click()
+            self.assertEqual(detail.copy_note.text(), COPY)
+            self.assertEqual(detail.copy_login.text(), COPIED)
+
+            detail.copy_note.click()
+            self.assertEqual(detail.copy_note.text(), COPIED)
+            self.win.clear_clipboard()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_note.text(), COPY)
+
+            detail.copy_note.click()
+            self.assertEqual(detail.copy_note.text(), COPIED)
+            with patch.object(self.win, "clipboard_elapsed") as elapsed:
+                elapsed.elapsed.return_value = self.win.clipboard_timeout_ms
+                self.win.tick_clipboard()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_note.text(), COPY)
+
+            detail.copy_note.click()
+            self.assertEqual(detail.copy_note.text(), COPIED)
+            with patch.object(QApplication.clipboard(), "ownsClipboard", return_value=False):
+                self.win._on_clipboard_data_changed()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_note.text(), COPY)
+        self.await_worker()
+
+    def test_editor_password_copy_source_clears_across_drafts_and_keeps_latch_across_tabs(self):
+        w = self.w
+        other = dict(
+            type="account", id=engine.new_id(), label="Second", identifier="",
+            version=1, mode=engine.MANUAL, config={}, password="second-password",
+            custom_fields=[], note="",
+        )
+        w.vault["accounts"]["children"].append(other)
+        w.explorer.rebuild(self.entry["id"])
+        w.load_form(self.entry)
+        w.edit_entry()
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+            w.editor.copy_password.click()
+            self.assertEqual(self.win.clipboard_source, EDITOR_PASSWORD_SOURCE)
+            self.assertEqual(w.editor.copy_password.text(), COPIED)
+            w.tabs.setCurrentWidget(w.settings)
+            w.tabs.setCurrentWidget(w.accounts)
+            self.assertEqual(self.win.clipboard_source, EDITOR_PASSWORD_SOURCE)
+            self.assertEqual(w.editor.copy_password.text(), COPIED)
+            w.back_to_details()
+            self.assertIsNone(self.win.clipboard_source)
+            w.explorer.tree.setCurrentItem(w.explorer.tree.items[other["id"]])
+            w.edit_entry()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(w.editor.copy_password.text(), COPY)
+
+    def test_settings_headings_hint_and_theme_studio_feedback_pluralization(self):
+        w = self.w
+        w.tabs.setCurrentWidget(w.settings)
+        texts = {label.text() for label in w.settings.findChildren(QLabel)}
+        for heading in ("Appearance", "Saving", "Session Timers", "Key 2 Profiles", "Vault Security"):
+            self.assertIn(heading, texts)
+        self.assertIn("Settings are stored inside this encrypted vault.", texts)
+        self.assertEqual(color_feedback({}), "Valid color JSON.")
+        self.assertEqual(color_feedback({"bad": "#zzzzzz"}), "1 unsupported token or value will be ignored.")
+        self.assertEqual(
+            color_feedback({"bad": "#zzzzzz", "extra": "#111"}),
+            "2 unsupported tokens or values will be ignored.",
+        )
+
+    def test_account_search_unicode_folding_fields_and_folder_expansion_restore(self):
+        w = self.w
+        nested_account = dict(
+            type="account", id=engine.new_id(), label="Straße Account", identifier="user-name",
+            version=1, mode=engine.MANUAL, config={}, password="secret-only-value",
+            custom_fields=[{"key": "Recovery", "value": "backup-token"}], note="note-only-value",
+        )
+        self.group["children"].append(nested_account)
+        w.explorer.rebuild(self.entry["id"])
+        group_item = w.explorer.tree.items[self.group["id"]]
+        nested_item = w.explorer.tree.items[nested_account["id"]]
+        group_item.setExpanded(False)
+        self.assertFalse(group_item.isExpanded())
+
+        w.explorer.search.setText("\u00a0STRASSE\u00a0")
+        self.assertFalse(nested_item.isHidden())
+        self.assertTrue(group_item.isExpanded())
+
+        for query, expected_visible in (
+            ("user-name", True),
+            ("recovery", True),
+            ("backup-token", True),
+            ("secret-only-value", False),
+            ("note-only-value", False),
+            ("gaming", False),
+        ):
+            w.explorer.search.setText(query)
+            self.assertEqual(not nested_item.isHidden(), expected_visible, query)
+
+        w.explorer.search.setText("\u00a0")
+        self.assertFalse(group_item.isExpanded())
+        self.assertFalse(nested_item.isHidden())

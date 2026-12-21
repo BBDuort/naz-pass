@@ -53,7 +53,7 @@ internal enum class WorkspaceTab(val label: String) {
     Accounts(Ui.accounts), Notepad(Ui.notes), Settings(Ui.vaultSettings)
 }
 
-internal class WorkspaceState {
+internal class WorkspaceState(private val onEntryChanged: () -> Unit = {}) {
     val themeDraft = ThemeDraft()
     val accounts = Browser()
     val notes = Browser()
@@ -74,7 +74,10 @@ internal class WorkspaceState {
     var entry: EntryDraft?
         get() = activeEntry
         set(value) {
-            if (activeEntry !== value) activeEntry?.clear()
+            if (activeEntry !== value) {
+                activeEntry?.clear()
+                onEntryChanged()
+            }
             activeEntry = value
         }
     var noteDraft by mutableStateOf<NoteDraft?>(null)

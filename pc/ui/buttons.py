@@ -34,6 +34,10 @@ def account_field_source(account_id, index):
     return ("account", account_id, "field", index)
 
 
+def account_note_source(account_id):
+    return ("account", account_id, "note")
+
+
 class ActionButton(QPushButton):
     def __init__(self, title):
         super().__init__(title)

@@ -71,7 +71,7 @@ class SettingsView(QScrollArea):
         self.save_hint = hint(layout, "")
         self.auto_save.toggled.connect(self.update_save_hint)
         self.update_save_hint()
-        section(layout, "Session timers")
+        section(layout, "Session Timers")
         timers = QFormLayout()
         timers.setSpacing(TOKENS["settings_spacing"])
         fields = engine.vault_fields
@@ -82,7 +82,7 @@ class SettingsView(QScrollArea):
         timers.addRow("Idle Auto-Lock", self.idle_lock)
         timers.addRow("Clipboard Auto-Clear", self.clipboard_clear)
         layout.addLayout(timers)
-        section(layout, "Vault security")
+        section(layout, "Vault Security")
         self.protect_screenshots = ToggleSwitch("Protect Screenshots")
         self.protect_screenshots.setChecked(self.settings["protect_screenshots"])
         self.protect_screenshots.toggled.connect(lambda enabled: self.update_setting("protect_screenshots", enabled))

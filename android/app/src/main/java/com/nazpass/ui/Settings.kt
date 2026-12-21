@@ -50,6 +50,7 @@ internal fun Settings(session: VaultSession, data: VaultData, rotate: () -> Unit
                 quick.status?.let { Hint(it) }
             }
             Action(Ui.rotate, session.canRotate, act = rotate)
+            Hint(Ui.settingsStoredInVault)
         }
     }
 }

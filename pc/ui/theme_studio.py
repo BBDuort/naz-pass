@@ -30,7 +30,11 @@ def pretty(colors):
 
 def color_feedback(values):
     ignored = sum(not supported_color(key, value) for key, value in values.items())
-    return f"{ignored} unsupported tokens or values will be ignored." if ignored else "Valid color JSON."
+    if ignored == 0:
+        return "Valid color JSON."
+    if ignored == 1:
+        return "1 unsupported token or value will be ignored."
+    return f"{ignored} unsupported tokens or values will be ignored."
 
 
 class ThemeStudio(QWidget):

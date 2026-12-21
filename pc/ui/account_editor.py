@@ -211,6 +211,8 @@ class AccountEditor(QWidget):
             self.identifier.setEditText(text)
 
     def load(self, account):
+        if self.clipboard is not None:
+            self.clipboard.clear_clipboard_source(EDITOR_PASSWORD_SOURCE)
         self.loading = True
         self.pending_generation = None
         self.keys.load(account)

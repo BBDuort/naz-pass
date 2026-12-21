@@ -113,7 +113,7 @@ python3.13 -m venv .venv
 ```
 
 Build on the target desktop operating system. The packaging script writes
-`app/NazPass-PC-v4.1.0.exe` on Windows and `app/NazPass-PC-v4.1.0` on Linux and macOS.
+`app/NazPass-PC-v4.1.1.exe` on Windows and `app/NazPass-PC-v4.1.1` on Linux and macOS.
 Filenames use the current app version, and packaging checks that both clients' versions match.
 
 ## Android setup, build, and tests
@@ -155,7 +155,7 @@ and save it on desktop. It verifies the decrypted JSON bytes and checks that
 Android can reopen the final vault.
 
 From the repository root, run `build_apps.py --android` with the desktop virtual
-environment's Python to copy the debug APK to `app/NazPass-Android-v4.1.0.apk`. Run the
+environment's Python to copy the debug APK to `app/NazPass-Android-v4.1.1.apk`. Run the
 script without flags to package both apps. Add `--release` (alone or with
 `--android`) for a fail-closed signed release APK requiring nonblank
 `NAZPASS_KEYSTORE_PATH` (existing file), `NAZPASS_KEYSTORE_PASSWORD`,

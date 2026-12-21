@@ -4,6 +4,39 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.1.1] - 2026-12-21
+
+### Added
+
+- Added a latched `Copy`/`Copied` Account Note button to Desktop Account Detail
+  that tracks managed clipboard ownership and clears on note edits, matching
+  Android.
+- Added descriptive prompt copy to Android password copy and Key 2 profile
+  deletion sheets, plus a `"Settings are stored inside this encrypted vault."`
+  hint in Android Settings.
+- Added a `"Remembered vault selection cleared."` confirmation banner when
+  clearing the recent vault on Desktop Gate.
+
+### Changed
+
+- Aligned UI labels, accessibility names, search placeholder text, and
+  destructive button styling (`Delete Profile`) across Desktop and Android.
+- Reordered Desktop Account Detail to display Custom Fields above Account Note.
+- Singularized Desktop Theme Studio's unsupported-token feedback for a single
+  ignored entry.
+
+### Fixed
+
+- Preserved Desktop Accounts tree expansion state across searches and restored
+  it when clearing the search query.
+- Cleared editor password clipboard ownership when reloading/switching accounts
+  in Desktop `AccountEditor.load` and when `WorkspaceState.entry` changes on
+  Android.
+- Cleared Android `SecretClipboard` ownership when `primaryClipDescription` is
+  null while the window has focus.
+- Used `trim { it.isWhitespace() }` for Android search query trimming in
+  `NoteSearch.kt`.
+
 ## [4.1.0] - 2026-12-21
 
 ### Added
@@ -251,6 +284,7 @@ milestones below come from their repository checkpoints.
 - Established the PyQt6 desktop vault and modular Python engine as the
   baseline for the Android port.
 
+[4.1.1]: https://github.com/BBDuort/naz-pass/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/BBDuort/naz-pass/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/BBDuort/naz-pass/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/BBDuort/naz-pass/compare/cd03a61...v4.0.0

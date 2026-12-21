@@ -16,7 +16,7 @@ from .transitions import remaining_page_fade
 
 
 APP_NAME = "NazPass"
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.1.1"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 FILE_FILTER = "All Files (*)"
 PRIVATE_DIALOG = QFileDialog.Option.DontUseNativeDialog
@@ -232,7 +232,7 @@ class PrivateNoteEdit(_PrivateClipboard, QPlainTextEdit):
 class AccountNoteEdit(PrivateNoteEdit):
     def __init__(self, copy, *, readonly=False):
         super().__init__(copy)
-        self.setAccessibleName("Account note")
+        self.setAccessibleName("Account Note")
         self.setReadOnly(readonly)
         self.setMaximumHeight(ACCOUNT_NOTE_MAX_HEIGHT)
         if not readonly:

@@ -66,12 +66,13 @@ internal fun Key2Profiles(session: VaultSession, data: VaultData) {
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         Action(Ui.editProfile) { nav.editProfile(ProfileEditor(profile)) }
-                        Action(Ui.deleteProfile) { deleting = profile.id }
+                        Action(Ui.deleteProfile, danger = true) { deleting = profile.id }
                     }
                 }
             }
             if (deleting == profile.id) Sheet(Ui.deleteProfile, { deleting = null }) {
-                Text(profile.name)
+                Text(Ui.deleteProfilePrompt, style = MaterialTheme.typography.bodyMedium)
+                RevealText(profile.name, MaterialTheme.typography.bodyLarge)
                 if (count > 0) Text(Ui.detachWarning(count))
                 Primary(Ui.delete) {
                     if (session.edit { it.deleteKey2Profile(profile.id) }) deleting = null

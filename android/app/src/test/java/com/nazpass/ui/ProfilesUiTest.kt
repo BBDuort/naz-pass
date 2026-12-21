@@ -44,6 +44,8 @@ class ProfilesUiTest : VaultUiFixture() {
         assertEquals(profile.copy(name = RENAMED, key = NEW_KEY), updated.key2Profiles.single())
         assertEquals(account, updated.accounts.children.first())
         click(Ui.deleteProfile)
+        ui.onNodeWithText(Ui.deleteProfilePrompt).assertExists()
+        ui.onAllNodesWithText(RENAMED).assertCountEquals(2)
         ui.onNodeWithText(Ui.detachWarning(REFERENCE_COUNT)).assertExists()
         click(Ui.cancel)
         assertEquals(updated.key2Profiles, session.vault!!.key2Profiles)

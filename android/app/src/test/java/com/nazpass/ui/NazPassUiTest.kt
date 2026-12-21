@@ -98,6 +98,10 @@ class NazPassUiTest : VaultUiFixture() {
         open(emptyVault().copy(settings = initial))
         button(Ui.save).assertDoesNotExist()
         click(Ui.vaultSettings)
+        listOf(Ui.appearance, Ui.savingSection, Ui.timers, Ui.key2Profiles, Ui.security).forEach {
+            ui.onNodeWithText(it).performScrollTo().assertExists()
+        }
+        ui.onNodeWithText(Ui.settingsStoredInVault).performScrollTo().assertExists()
         button(Ui.custom).assertExists()
         click(Ui.autoSave)
         button(Ui.save).assertIsEnabled()
@@ -911,6 +915,12 @@ class NazPassUiTest : VaultUiFixture() {
     @Test fun gateCanForgetTheRecentVault() {
         open()
         click(Ui.lock)
+        assertEquals("Open Existing Vault", Ui.open)
+        assertEquals("Create New Vault", Ui.create)
+        assertEquals("Unlock Vault", Ui.unlock)
+        assertEquals("Create Vault", Ui.createVault)
+        assertEquals("Clear recent vault", Ui.forgetRecent)
+        assertEquals("Remembered vault selection cleared.", Ui.recentCleared)
         click(Ui.forgetRecent)
         ui.onNodeWithText(Ui.noFile).assertExists()
         ui.onNodeWithText(Ui.recentCleared).assertExists()

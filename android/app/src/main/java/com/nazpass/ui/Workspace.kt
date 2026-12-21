@@ -213,6 +213,7 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
     operation?.let { TreeActions(session, tree, locations, it, ::copyAccountPassword) { next -> operation = next } }
     pendingPasswordCopy?.let { account ->
         Sheet(Ui.copyPasswordTitle, { pendingPasswordCopy = null }) {
+            Text(Ui.copyPasswordPrompt, style = MaterialTheme.typography.bodyMedium)
             RevealText(account.title, MaterialTheme.typography.bodyLarge)
             Primary(Ui.copyPassword) {
                 pendingPasswordCopy = null

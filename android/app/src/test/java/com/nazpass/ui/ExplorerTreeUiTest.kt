@@ -240,6 +240,7 @@ class ExplorerTreeUiTest : VaultUiFixture() {
         click(detailed.label)
         ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[1].performClick()
         ui.onNodeWithText(Ui.copyPasswordTitle).assertExists()
+        ui.onNodeWithText(Ui.copyPasswordPrompt).assertExists()
         ui.onAllNodesWithText(detailed.label).assertCountEquals(3)
         click(Ui.cancel)
         assertFalse(session.clipboard.manager.hasPrimaryClip())
@@ -300,6 +301,52 @@ class ExplorerTreeUiTest : VaultUiFixture() {
         button(Ui.earlier).assertIsNotEnabled()
         click(Ui.later)
         assertEquals(top, session.vault!!.notes.children.first())
+    }
+
+    @Test fun accountSearchMatchesExactFieldsWithUnicodeTrimmingAndEditorSourceClearsAcrossDrafts() {
+        val secretAccount = AccountNode(
+            newId(), "Straße Account", "user-name", versionRange.first, MANUAL, emptyMap(),
+            "secret-only-value", listOf(CustomField("Recovery", "backup-token")), "note-only-value",
+        )
+        val group = FolderNode(newId(), "Gaming", listOf(secretAccount))
+        val data = manualVault().copy(accounts = manualVault().accounts.copy(children = listOf(group, last)))
+        open(data)
+        assertEquals("Search by label, username, or field", Ui.search)
+        val browser = session.navigation.accounts
+        assertFalse(browser.expanded(group.id))
+        type(Ui.search, "\u00a0STRASSE\u00a0")
+        button(secretAccount.label).assertExists()
+        assertTrue(browser.expanded(group.id))
+        for ((query, visible) in listOf(
+            "user-name" to true,
+            "recovery" to true,
+            "backup-token" to true,
+            "secret-only-value" to false,
+            "note-only-value" to false,
+            "gaming" to false,
+        )) {
+            type(Ui.search, query)
+            if (visible) button(secretAccount.label).assertExists()
+            else button(secretAccount.label).assertDoesNotExist()
+        }
+        type(Ui.search, "\u00a0")
+        assertFalse(browser.expanded(group.id))
+        button(group.name).assertExists()
+
+        click(last.label)
+        click(Ui.edit)
+        click(Ui.copy)
+        assertEquals(EDITOR_PASSWORD_SOURCE, session.clipboard.activeSource)
+        click(Ui.vaultSettings)
+        click(Ui.accounts)
+        assertEquals(EDITOR_PASSWORD_SOURCE, session.clipboard.activeSource)
+        click(Ui.back)
+        assertNull(session.clipboard.activeSource)
+        click(group.name)
+        click(secretAccount.label)
+        click(Ui.edit)
+        assertNull(session.clipboard.activeSource)
+        ui.onNodeWithText(Ui.copied).assertDoesNotExist()
     }
 
     companion object {

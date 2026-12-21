@@ -16,6 +16,7 @@ PANEL_MARGINS = (20, 17, 20, 20)
 PANEL_SPACING = 10
 GATE_MARGINS = (14, 12, 14, 12)
 CLEAR_RECENT = "Clear recent vault"
+RECENT_CLEARED = "Remembered vault selection cleared."
 
 
 class Gate(QWidget):
@@ -54,8 +55,8 @@ class Gate(QWidget):
         self.key = SecretField(copy=window.copy_password, animate=False)
         self.confirm_key = SecretField(copy=window.copy_password, animate=False)
         keys = QFormLayout()
-        keys.addRow("Vault Master Key (Key 1)", self.key)
-        keys.addRow("Confirm Vault Master Key", self.confirm_key)
+        keys.addRow("Vault master key (Key 1)", self.key)
+        keys.addRow("Confirm master key", self.confirm_key)
         self.confirm_label = keys.labelForField(self.confirm_key)
         form.addLayout(keys)
         self.replace = QCheckBox("Replace the selected file with an empty vault")
@@ -78,6 +79,7 @@ class Gate(QWidget):
     def clear_recent(self):
         clear_recent_vault_path()
         self.set_path("", creating=False)
+        self.banner.notify(RECENT_CLEARED)
 
     def set_path(self, path, *, creating):
         self.path = path
@@ -126,14 +128,14 @@ class Gate(QWidget):
         path = self.path
         key = self.key.entry.text()
         if not path or not key:
-            self.invalid("Choose a vault file and enter the Vault Master Key (Key 1).", "warning")
+            self.invalid("Choose a vault file and enter the vault master key (Key 1).", "warning")
             return
         if self.creating and self.confirm_key.entry.text() != key:
-            self.invalid("The vault master keys do not match.", "warning")
+            self.invalid("The master keys do not match.", "warning")
             return
         encoded = encode_utf8_bytes(key)
         if encoded is None:
-            self.invalid("Vault Master Key (Key 1) contains invalid UTF-8 characters.", "warning")
+            self.invalid("Vault master key (Key 1) contains invalid UTF-8 characters.", "warning")
             return
 
         try:

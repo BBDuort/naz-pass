@@ -7,7 +7,7 @@ import com.nazpass.engine.NoteNode
 import com.nazpass.engine.TreeNode
 
 internal fun Located.matches(query: String, draft: NoteDraft? = null): Boolean {
-    val folded = query.trim().caseFold()
+    val folded = query.trim { it.isWhitespace() }.caseFold()
     if (folded.isEmpty()) return true
     return when (node) {
         is AccountNode -> node.matchesFoldedQuery(folded)
@@ -23,7 +23,7 @@ private fun NoteNode.matchesNote(query: String, body: String) =
     query in name.caseFold() || query in body.caseFold()
 
 internal fun FolderNode.searchTree(query: String, keepNote: String?): Set<String>? {
-    val folded = query.trim().caseFold()
+    val folded = query.trim { it.isWhitespace() }.caseFold()
     if (folded.isEmpty()) return null
     val matches = mutableSetOf<String>()
     val notes = name == NOTES_ROOT_NAME

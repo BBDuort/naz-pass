@@ -51,12 +51,14 @@ class AccountsTree(QWidget):
         self.empty_state.setProperty("muted", True)
         self.empty_state.setWordWrap(True)
         layout.addWidget(self.empty_state)
+        self.expanded = None
         self.rebuild("root")
         self.tree.currentItemChanged.connect(self.choose)
         self.search.textChanged.connect(self.filter)
 
     def rebuild(self, select_id):
-        expanded = self.tree.expanded_ids()
+        expanded = self.expanded if self.expanded is not None else self.tree.expanded_ids()
+        self.expanded = None
         with QSignalBlocker(self.tree):
             self.tree.clear()
 
@@ -84,12 +86,16 @@ class AccountsTree(QWidget):
 
             add(self.tree, self.root)
             current = self.tree.items[select_id]
+            for ancestor in item_ancestors(current):
+                ancestor.setExpanded(True)
             self.tree.setCurrentItem(current)
             self.tree.scrollToItem(current)
             self.filter()
 
     def filter(self):
         query = self.search.text().strip().casefold()
+        if query and self.expanded is None:
+            self.expanded = self.tree.expanded_ids()
 
         def visit(node):
             item = self.tree.items[node["id"]]
@@ -98,6 +104,8 @@ class AccountsTree(QWidget):
                 visible = not query or any(children)
                 if query and any(children):
                     item.setExpanded(True)
+                elif not query and self.expanded is not None:
+                    item.setExpanded(node["id"] in self.expanded)
             else:
                 fields = [node["label"], node["identifier"]]
                 for field in node["custom_fields"]:
@@ -106,6 +114,8 @@ class AccountsTree(QWidget):
             item.setHidden(not visible and node is not self.root)
             return visible
         has_results = visit(self.root)
+        if not query and self.expanded is not None:
+            self.expanded = None
         if query and not has_results:
             message = "No matching accounts."
         elif not self.root["children"]:
@@ -230,6 +240,7 @@ class AccountsTree(QWidget):
             self.workspace.accounts_changed()
 
     def dispose(self):
+        self.expanded = None
         with QSignalBlocker(self.search), QSignalBlocker(self.tree):
             self.search.clear()
             self.tree.clear()

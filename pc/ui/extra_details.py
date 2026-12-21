@@ -7,8 +7,8 @@ from .widgets import FIELD_HEADERS, AccountNoteEdit, CollapsibleSection, Private
 
 
 EXTRA_TITLE = "Extra Details"
-NOTE_TITLE = "Account note"
-FIELDS_TITLE = "Custom fields"
+NOTE_TITLE = "Account Note"
+FIELDS_TITLE = "Custom Fields"
 ADD_FIELD = "Add Field"
 REMOVE_FIELD = "Remove Field"
 FIELD_EXAMPLES = ("e.g. Website, Recovery Email", "e.g. https://...")
