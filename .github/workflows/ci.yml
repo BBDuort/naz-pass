@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pc:
+    name: PC (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: pc/requirements.txt
+
+      - name: Install desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r pc/requirements.txt pytest pyinstaller
+
+      - name: Check comments and docstrings
+        run: python scripts/check_comments.py
+
+      - name: Verify build script CLI
+        run: python build_apps.py --help
+
+      - name: Run desktop tests
+        run: python -m pytest pc/tests
+
+      - name: Build desktop executable
+        run: python build_apps.py --pc
+
+      - name: Upload desktop executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: nazpass-pc
+          path: app/NazPass-PC-v*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install round-trip crypto dependency
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install cryptography==46.0.4
+
+      - name: Check comments and docstrings
+        run: python scripts/check_comments.py
+
+      - name: Verify build script CLI
+        run: python build_apps.py --help
+
+      - name: Run Android unit tests and live round-trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          NAZPASS_PC_PYTHON="$(python -c 'import sys; from pathlib import Path; print(Path(sys.executable).resolve())')"
+          export NAZPASS_PC_PYTHON
+          cd android
+          ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Verify LiveVaultRoundTripTest report
+        run: python -c "from pathlib import Path; from scripts.verify import LIVE_REPORT, verify_live_report; verify_live_report(Path('android') / LIVE_REPORT)"
+
+      - name: Build Android APK
+        env:
+          GRADLE_OPTS: -Dorg.gradle.daemon=false
+        run: python build_apps.py --android
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nazpass-android
+          path: app/NazPass-Android-v*.apk
+          if-no-files-found: error
+          retention-days: 14
