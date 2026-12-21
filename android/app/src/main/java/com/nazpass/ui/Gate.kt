@@ -47,5 +47,13 @@ internal fun Gate(session: VaultSession, browse: () -> Unit, create: () -> Unit)
                 keyboardActions = KeyboardActions(onDone = { submit() }))
         }
         Primary(if (session.creating) Ui.createVault else Ui.unlock, ready, act = ::submit)
+        if (!session.creating && session.document?.hasPersistentAccess == true) {
+            val quick = session.quickUnlock
+            LaunchedEffect(session.document) { quick.refresh(session.document) }
+            if (quick.enabled && quick.available) {
+                Action(Ui.biometricUnlock, !session.busy, act = session::unlockWithBiometrics)
+            }
+            quick.gateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }

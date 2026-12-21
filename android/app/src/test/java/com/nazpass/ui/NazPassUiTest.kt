@@ -973,7 +973,10 @@ class NazPassUiTest : VaultUiFixture() {
         val empty = emptyVault()
         val account = AccountNode(newId(), "Card", "", 1, PIN, emptyMap(), PIN_SECRET)
         open(empty.copy(accounts = empty.accounts.copy(children = listOf(account))))
-        fun copy() = ui.onNodeWithContentDescription(Ui.copy).performClick()
+        fun copy() {
+            ui.onNodeWithContentDescription(Ui.copy).performClick()
+            button(Ui.copyPassword).performClick()
+        }
         val clipboard = session.clipboard.manager
         copy()
         assertTrue(clipboard.primaryClipDescription!!.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))

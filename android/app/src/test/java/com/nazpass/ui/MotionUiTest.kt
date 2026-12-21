@@ -57,25 +57,20 @@ class MotionUiTest : VaultUiFixture() {
 
     @Test fun copyFeedbackRestartsAndLockClearsTheClipboardDuringTheHold() {
         openDetail()
+        button(Ui.copy).performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertExists()
         ui.mainClock.autoAdvance = false
-        button(Ui.copy).performClick()
-        ui.waitForIdle()
-        ui.mainClock.advanceTimeBy(COPY_MS + COPY_HOLD_MS / 2)
+        button(Ui.copyPassword).performClick()
+        ui.mainClock.advanceTimeBy(COPY_MS + COPY_HOLD_MS)
         assertTrue(session.clipboard.manager.hasPrimaryClip())
-        button(Ui.copied).performClick()
-        ui.waitForIdle()
-        ui.mainClock.advanceTimeBy(COPY_MS + COPY_HOLD_MS / 2)
         button(Ui.copied).assertExists()
-        ui.mainClock.advanceTimeBy(COPY_HOLD_MS + COPY_MS)
-        button(Ui.copy).performClick()
-        ui.waitForIdle()
-        ui.mainClock.advanceTimeBy(COPY_MS.toLong())
-        button(Ui.copied).assertExists()
+        assertEquals(accountPasswordSource(account.id), session.clipboard.activeSource)
         ui.runOnUiThread {
             assertTrue(session.clipboard.manager.hasPrimaryClip())
             session.lock()
             assertNull(session.vault)
             assertFalse(session.clipboard.manager.hasPrimaryClip())
+            assertNull(session.clipboard.activeSource)
         }
         ui.mainClock.advanceTimeByFrame()
         ui.onNodeWithContentDescription(Ui.master).assertExists()
@@ -131,6 +126,35 @@ class MotionUiTest : VaultUiFixture() {
         assertTrue(session.errorTick > first)
         assertEquals(warning, session.notice)
         assertNull(session.vault)
+    }
+
+    @Test fun revealAnimationToggleDisablesAndSkipsReveal() {
+        val data = manualVault()
+        open(data.copy(accounts = data.accounts.copy(children = listOf(folder))))
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.revealAnimation).performScrollTo().performClick()
+        assertFalse(session.vault!!.settings.revealAnimation)
+        click(Ui.accounts)
+        click(folder.name)
+        click(account.label)
+        ui.onNodeWithContentDescription(Ui.show).performClick()
+        ui.onNodeWithContentDescription(Ui.hide).assertExists()
+        assertFalse(session.vault!!.settings.revealAnimation)
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.revealAnimation).performScrollTo().performClick()
+        assertTrue(session.vault!!.settings.revealAnimation)
+        assertFalse(REVEAL_ANIMATION_FIELD in session.vault!!.settings.toJsonObject())
+    }
+
+    @Test fun confirmPasswordCopyTogglePersistsFalseAndReomitsTrue() {
+        open(manualVault())
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.confirmPasswordCopy).performScrollTo().performClick()
+        assertFalse(session.vault!!.settings.confirmPasswordCopy)
+        assertEquals(false, session.vault!!.settings.toJsonObject()[CONFIRM_PASSWORD_COPY_FIELD])
+        ui.onNodeWithText(Ui.confirmPasswordCopy).performScrollTo().performClick()
+        assertTrue(session.vault!!.settings.confirmPasswordCopy)
+        assertFalse(CONFIRM_PASSWORD_COPY_FIELD in session.vault!!.settings.toJsonObject())
     }
 
     private companion object {

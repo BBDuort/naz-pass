@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .buttons import CopyButton
+from .buttons import CopyButton, EDITOR_PASSWORD_SOURCE
 from .entry_password import PASSWORD_TITLE, EntryPassword
 from .extra_details import ExtraDetails
 from .generator_panel import GeneratorPanel
@@ -16,7 +16,7 @@ from .widgets import PrivateLineEdit, StyledComboBox, StyledSpinBox, add_button,
 
 
 SERVICE_TITLE = "Service / Label"
-LOGIN_TITLE = "Login / Identifier"
+LOGIN_TITLE = "Username"
 SAVE_LOGIN = "Save"
 REMOVE_LOGIN = "Remove"
 VERSION_TITLE = "Version"
@@ -36,10 +36,11 @@ class AccountEditor(QWidget):
     back_requested = pyqtSignal()
     entry_ready = pyqtSignal(dict)
 
-    def __init__(self, copy, run, vault):
+    def __init__(self, copy, run, vault, *, clipboard=None):
         super().__init__()
         self.run_task = run
         self.copy = copy
+        self.clipboard = clipboard
         self.identifiers = vault["identifiers"]
         self.loading = True
         self.pending_generation = None
@@ -80,7 +81,7 @@ class AccountEditor(QWidget):
 
         self.label.textChanged.connect(self.form_changed)
         self.extra.changed.connect(self.form_changed)
-        self.password.entry.textChanged.connect(self.copy_password.reset)
+        self.password.entry.textChanged.connect(self.reset_password_copy)
         self.password.entry.textChanged.connect(self.form_changed)
         self.version.valueChanged.connect(self.form_changed)
         self.identifier.editTextChanged.connect(self.form_changed)
@@ -104,8 +105,8 @@ class AccountEditor(QWidget):
         identifiers.addWidget(self.identifier, 1)
         for adding, title in ((True, SAVE_LOGIN), (False, REMOVE_LOGIN)):
             button = add_button(identifiers, title, lambda _, save=adding: self.change_identifier(save))
-            button.setToolTip(f"{title} login in the vault suggestion list")
-            button.setAccessibleName(f"{title} login suggestion")
+            button.setToolTip(f"{title} username in the vault suggestion list")
+            button.setAccessibleName(f"{title} username suggestion")
 
     def build_version(self, layout):
         self.version = StyledSpinBox()
@@ -124,7 +125,9 @@ class AccountEditor(QWidget):
         output, _ = editor_row(layout, PASSWORD_TITLE)
         self.password = EntryPassword(self.copy)
         output.addWidget(self.password, 1)
-        self.copy_password = CopyButton(self.copy_preview, COPY_PASSWORD)
+        self.copy_password = CopyButton(
+            self.copy_preview, COPY_PASSWORD, source=EDITOR_PASSWORD_SOURCE, clipboard=self.clipboard,
+        )
         output.addWidget(self.copy_password)
 
     def show_entry(self, has_account):
@@ -156,6 +159,11 @@ class AccountEditor(QWidget):
             self.update_actions()
             self.changed.emit()
 
+    def reset_password_copy(self):
+        if not self.loading and self.clipboard is not None:
+            self.clipboard.clear_clipboard_source(EDITOR_PASSWORD_SOURCE)
+        self.copy_password.reset()
+
     def update_actions(self):
         manual = self.generator.manual
         if self.password.manual != manual:
@@ -166,7 +174,7 @@ class AccountEditor(QWidget):
         matching = self.password.usable()
         can_generate = not manual and self.generator.valid and bool(self.keys.resolved())
         if changed or not matching:
-            self.copy_password.reset()
+            self.reset_password_copy()
         self.copy_password.setEnabled(matching)
         self.generate_button.setEnabled(can_generate)
         self.primary.setText(SAVE_ENTRY if manual or matching else GENERATE_AND_SAVE)
@@ -174,7 +182,8 @@ class AccountEditor(QWidget):
 
     def copy_preview(self):
         if self.password.usable():
-            return self.copy(self.password.entry.text())
+            return self.copy(self.password.entry.text(), source=EDITOR_PASSWORD_SOURCE)
+        return False
 
     def snapshot(self):
         return self.params(), self.extra.custom_fields(), self.password.snapshot(), self.extra.note.vault_text()
@@ -252,11 +261,11 @@ class AccountEditor(QWidget):
         elif not adding and identifier in identifiers:
             identifiers.remove(identifier)
         else:
-            self.message.emit("Enter a new identifier to save, or select a saved identifier to remove.", "warning")
+            self.message.emit("Enter a new username to save, or select a saved username to remove.", "warning")
             return
         self.refresh_identifiers(identifier)
         self.vault_changed.emit()
-        self.message.emit("Identifier list updated.", "success")
+        self.message.emit("Username list updated.", "success")
 
     def derivation(self, params):
         return self.stored_derivation if params["version"] == self.stored_version else engine.FRAMED_DERIVATION

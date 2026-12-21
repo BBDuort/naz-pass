@@ -2,14 +2,18 @@ import math
 import os
 from time import monotonic
 
-from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSlot
+from PyQt6.QtCore import QElapsedTimer, QEvent, QThread, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
 from .gate import Gate
+from .reveal import set_reveal_animations_enabled
 from .reveal_dialogs import fade_dialog
 from . import engine
-from .system import VaultWorker, load_gate_theme, save_gate_theme, set_screenshot_protection, windows_clipboard
+from .system import (
+    VaultWorker, load_gate_theme, save_gate_theme, save_recent_vault_path,
+    set_screenshot_protection, windows_clipboard, windows_clipboard_matches,
+)
 from .theme import TOKENS, apply_theme
 from .theme_morph import ThemeMorph
 from .motion import stop_motion
@@ -26,6 +30,8 @@ WINDOW_MIN_SIZE = (700, 480)
 
 
 class VaultWindow(QWidget):
+    clipboard_source_changed = pyqtSignal(object)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
@@ -48,6 +54,11 @@ class VaultWindow(QWidget):
         self.clipboard_sequence = None
         self.clipboard_owner = None
         self.clipboard_text = None
+        self.clipboard_source = None
+        self._writing_clipboard = False
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.dataChanged.connect(self._on_clipboard_data_changed)
         self.clipboard_elapsed = QElapsedTimer()
         self.clipboard_timer = QTimer(self)
         self.clipboard_timer.setInterval(CLIPBOARD_TICK_MS)
@@ -78,6 +89,7 @@ class VaultWindow(QWidget):
         layout.addWidget(self.stack)
 
         self.morph = ThemeMorph(self)
+        set_reveal_animations_enabled(engine.vault_fields.DEFAULT_REVEAL_ANIMATION)
         QApplication.instance().installEventFilter(self)
 
     def gate_settings(self):
@@ -110,6 +122,10 @@ class VaultWindow(QWidget):
         self.apply_screenshot_protection()
 
     def apply_settings(self, settings, key=None):
+        if key in (None, "reveal_animation"):
+            set_reveal_animations_enabled(
+                settings.get("reveal_animation", engine.vault_fields.DEFAULT_REVEAL_ANIMATION)
+            )
         if key in (None, "theme", "custom_colors", "custom_themes"):
             visible = self.gate.isVisible() if self.workspace is None else self.workspace.settings.isVisible()
             if key is not None and visible:
@@ -297,6 +313,7 @@ class VaultWindow(QWidget):
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.setWindowTitle(f"{APP_TITLE} — {os.path.basename(path)}")
+        save_recent_vault_path(path)
         self.gate.reset()
         self.gate.banner.countdown(None)
         self.apply_settings(vault["settings"])
@@ -351,6 +368,7 @@ class VaultWindow(QWidget):
         self.idle_timer.stop()
         self.idle_deadline_timer.stop()
         self.last_activity = None
+        self.set_clipboard_source(None)
         self.wipe_pending_key()
         self.wipe_key()
         self.gate.reset()
@@ -380,9 +398,34 @@ class VaultWindow(QWidget):
     def active_banner(self):
         return self.stack.currentWidget().banner
 
-    def copy_password(self, password):
+    def set_clipboard_source(self, source):
+        if self.clipboard_source != source:
+            self.clipboard_source = source
+            self.clipboard_source_changed.emit(source)
+
+    def clear_clipboard_source(self, source):
+        if self.clipboard_source == source:
+            self.set_clipboard_source(None)
+
+    @pyqtSlot()
+    def _on_clipboard_data_changed(self):
+        if self._writing_clipboard:
+            return
+        if self.clipboard_source is None and self.clipboard_sequence is None and self.clipboard_text is None:
+            return
+        if os.name == "nt" and self.clipboard_sequence is not None:
+            if windows_clipboard_matches(self.clipboard_owner, self.clipboard_sequence):
+                return
+        elif os.name != "nt" and self.clipboard_text is not None:
+            clipboard = QApplication.clipboard()
+            if clipboard is not None and clipboard.ownsClipboard() and clipboard.text() == self.clipboard_text:
+                return
+        self.set_clipboard_source(None)
+
+    def copy_password(self, password, *, source=None):
         if not password:
             return False
+        self._writing_clipboard = True
         try:
             if os.name == "nt":
                 owner = int(self.winId())
@@ -395,8 +438,11 @@ class VaultWindow(QWidget):
         except OSError:
             self.active_banner.notify("Clipboard unavailable.", "error")
             return False
+        finally:
+            self._writing_clipboard = False
         self.clipboard_retry.stop()
         self.clipboard_elapsed.start()
+        self.set_clipboard_source(source)
         self.active_banner.notify("Copied to clipboard.", "success")
         self.active_banner.countdown(self.clipboard_timeout_ms)
         self.clipboard_timer.start()
@@ -413,7 +459,9 @@ class VaultWindow(QWidget):
         self.active_banner.countdown(None)
         self.gate.banner.countdown(None)
         if self.clipboard_sequence is None and self.clipboard_text is None:
+            self.set_clipboard_source(None)
             return True
+        self._writing_clipboard = True
         try:
             if os.name == "nt":
                 owner = int(self.winId()) if self.clipboard_owner is None else self.clipboard_owner
@@ -428,8 +476,11 @@ class VaultWindow(QWidget):
                 self.active_banner.notify("Clipboard busy. Retrying...", "warning")
             self.clipboard_retry.start()
             return False
+        finally:
+            self._writing_clipboard = False
         self.clipboard_retry.stop()
         self.clipboard_sequence = self.clipboard_text = self.clipboard_owner = None
+        self.set_clipboard_source(None)
         if report:
             message = "Clipboard cleared." if cleared else "Clipboard now contains a different item."
             self.active_banner.notify(message)

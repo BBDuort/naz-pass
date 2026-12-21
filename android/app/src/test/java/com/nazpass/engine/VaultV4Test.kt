@@ -100,6 +100,10 @@ class VaultV4Test {
             mapOf("custom_colors" to mapOf("invalid" to null)), mapOf("custom_colors" to mapOf(UNPAIRED_SURROGATE to "")),
             mapOf(PROTECT_SCREENSHOTS_FIELD to null), mapOf(PROTECT_SCREENSHOTS_FIELD to INITIAL_VERSION),
             mapOf(PROTECT_SCREENSHOTS_FIELD to "true"),
+            mapOf(REVEAL_ANIMATION_FIELD to null), mapOf(REVEAL_ANIMATION_FIELD to INITIAL_VERSION),
+            mapOf(REVEAL_ANIMATION_FIELD to "false"), mapOf(REVEAL_ANIMATION_FIELD to emptyList<Any>()),
+            mapOf(CONFIRM_PASSWORD_COPY_FIELD to null), mapOf(CONFIRM_PASSWORD_COPY_FIELD to INITIAL_VERSION),
+            mapOf(CONFIRM_PASSWORD_COPY_FIELD to "false"), mapOf(CONFIRM_PASSWORD_COPY_FIELD to emptyList<Any>()),
             mapOf(CUSTOM_THEMES_FIELD to null), mapOf(CUSTOM_THEMES_FIELD to false),
             mapOf(CUSTOM_THEMES_FIELD to listOf(emptyMap<String, Any>())),
             mapOf(CUSTOM_THEMES_FIELD to listOf(customTheme, customTheme.copy(id = customTheme.id.uppercase())).map { it.toJsonObject() }),
@@ -139,6 +143,10 @@ class VaultV4Test {
         val defaults = VaultSettings()
         assertEquals(THEME_CARBON, defaults.theme)
         assertTrue(defaults.protectScreenshots)
+        assertTrue(defaults.revealAnimation)
+        assertTrue(defaults.confirmPasswordCopy)
+        assertFalse(REVEAL_ANIMATION_FIELD in defaults.toJsonObject())
+        assertFalse(CONFIRM_PASSWORD_COPY_FIELD in defaults.toJsonObject())
         assertTrue(defaults.customThemes.isEmpty())
         assertEquals("Custom 1", nextCustomThemeName(emptyList()))
         val themes = listOf(
@@ -147,5 +155,37 @@ class VaultV4Test {
         )
         assertEquals("Custom 2", nextCustomThemeName(themes))
         assertEquals("Custom 4", nextCustomThemeName(themes + CustomTheme(newId(), " Custom 2 ", emptyMap())))
+    }
+
+    @Test
+    fun optionalBooleanSettingsOmitTrueAndSerializeFalseInOrder() {
+        val extras = mapOf("extension" to listOf(true, null))
+        val defaultJson = VaultSettings(extras = extras).toJsonObject()
+        assertFalse(REVEAL_ANIMATION_FIELD in defaultJson)
+        assertFalse(CONFIRM_PASSWORD_COPY_FIELD in defaultJson)
+        val explicitTrue = readVault(
+            raw + (SETTINGS_FIELD to (extras + (REVEAL_ANIMATION_FIELD to true) + (CONFIRM_PASSWORD_COPY_FIELD to true)))
+        ).settings
+        assertTrue(explicitTrue.revealAnimation)
+        assertTrue(explicitTrue.confirmPasswordCopy)
+        assertFalse(REVEAL_ANIMATION_FIELD in explicitTrue.toJsonObject())
+        assertFalse(CONFIRM_PASSWORD_COPY_FIELD in explicitTrue.toJsonObject())
+        val disabled = VaultSettings(revealAnimation = false, confirmPasswordCopy = false, extras = extras)
+        val encoded = jsonBytes(disabled.toJsonObject()).decodeToString()
+        assertTrue(
+            encoded.contains(
+                """"protect_screenshots":true,"reveal_animation":false,"confirm_password_copy":false,"custom_themes":[],"extension":[true,null]"""
+            )
+        )
+        val reloaded = readVault(raw + (SETTINGS_FIELD to disabled.toJsonObject())).settings
+        assertFalse(reloaded.revealAnimation)
+        assertFalse(reloaded.confirmPasswordCopy)
+        assertEquals(extras, reloaded.extras)
+        assertVaultError(DUPLICATE_JSON_FIELD) {
+            VaultSettings(revealAnimation = false, extras = mapOf(REVEAL_ANIMATION_FIELD to false)).toJsonObject()
+        }
+        assertVaultError(DUPLICATE_JSON_FIELD) {
+            VaultSettings(confirmPasswordCopy = false, extras = mapOf(CONFIRM_PASSWORD_COPY_FIELD to false)).toJsonObject()
+        }
     }
 }

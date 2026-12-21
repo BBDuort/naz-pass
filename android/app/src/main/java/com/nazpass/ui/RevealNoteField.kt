@@ -40,9 +40,10 @@ internal fun RevealText(value: String, style: TextStyle) {
 @Composable
 internal fun rememberRevealElapsed(enabled: Boolean, hasText: Boolean): Animatable<Float, *> {
     val ready = LocalEntranceComplete.current
-    val elapsed = remember(enabled, hasText) { Animatable(if (enabled && hasText) 0f else REVEAL_MS.toFloat()) }
+    val reveal = enabled && LocalRevealAnimation.current
+    val elapsed = remember(reveal, hasText) { Animatable(if (reveal && hasText) 0f else REVEAL_MS.toFloat()) }
     LaunchedEffect(elapsed, ready) {
-        if (enabled && hasText && ready) elapsed.animateTo(REVEAL_MS.toFloat(), tween(REVEAL_MS, easing = LinearEasing))
+        if (reveal && hasText && ready) elapsed.animateTo(REVEAL_MS.toFloat(), tween(REVEAL_MS, easing = LinearEasing))
     }
     return elapsed
 }
@@ -71,7 +72,7 @@ internal fun Modifier.revealText(
     layout: () -> TextLayoutResult?,
     active: Boolean = true,
 ): Modifier {
-    if (!active || value.isEmpty()) return this
+    if (!active || !LocalRevealAnimation.current || value.isEmpty()) return this
     val graphemes = remember(value) { revealableGraphemes(value) }
     val measure = rememberTextMeasurer(cacheSize = GLYPHS.length)
     val colors = MaterialTheme.colorScheme

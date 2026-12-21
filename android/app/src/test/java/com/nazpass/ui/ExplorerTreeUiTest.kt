@@ -153,8 +153,8 @@ class ExplorerTreeUiTest : VaultUiFixture() {
     @Test fun rowMenusUseGuardedCopyAndOnlyOfferLoginWhenPresent() {
         accounts()
         rowMenu(first.label)
-        listOf(Ui.copyLogin, Ui.copyPassword, Ui.move, Ui.delete, Ui.edit).forEach { button(it).assertExists() }
-        click(Ui.copyLogin)
+        listOf(Ui.copyUsername, Ui.copyPassword, Ui.move, Ui.delete, Ui.edit).forEach { button(it).assertExists() }
+        click(Ui.copyUsername)
         fun checkClipboard(value: String) {
             val clip = session.clipboard.manager.primaryClip!!
             assertEquals(value, clip.getItemAt(PRIMARY_ITEM).text.toString())
@@ -162,17 +162,118 @@ class ExplorerTreeUiTest : VaultUiFixture() {
             assertTrue(session.clipboard.seconds > 0)
         }
         checkClipboard(first.identifier)
+        assertEquals(accountUsernameSource(first.id), session.clipboard.activeSource)
         rowMenu(last.label)
-        ui.onNodeWithText(Ui.copyLogin).assertDoesNotExist()
+        ui.onNodeWithText(Ui.copyUsername).assertDoesNotExist()
         click(Ui.copyPassword)
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertExists()
+        button(Ui.copyPassword).performClick()
         checkClipboard(last.password)
+        assertEquals(accountPasswordSource(last.id), session.clipboard.activeSource)
         click(Ui.clear)
+        assertNull(session.clipboard.activeSource)
         ui.onAllNodesWithContentDescription(Ui.copy).onFirst().performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertExists()
+        click(Ui.cancel)
+        assertFalse(session.clipboard.manager.hasPrimaryClip())
+        assertNull(session.clipboard.activeSource)
+        ui.onAllNodesWithContentDescription(Ui.copy).onFirst().performClick()
+        button(Ui.copyPassword).performClick()
         checkClipboard(first.password)
+        assertEquals(accountPasswordSource(first.id), session.clipboard.activeSource)
         rowMenu(folder.name)
         listOf(Ui.newEntry, Ui.newFolder, Ui.move, Ui.rename, Ui.delete).forEach { button(it).assertExists() }
         click(Ui.newEntry)
         assertEquals(folder.id, session.navigation.entry!!.parent)
+    }
+
+    @Test fun usernameLabelsAndPersistentClipboardSyncAcrossDetailTreeAndTabs() {
+        val field = CustomField("Recovery", "rec-value")
+        val detailed = first.copy(customFields = listOf(field), note = "private note")
+        val data = manualVault().copy(
+            settings = VaultSettings(autoSave = false, confirmPasswordCopy = false),
+            accounts = manualVault().accounts.copy(children = listOf(detailed, last)),
+        )
+        open(data)
+        assertEquals("Username", Ui.login)
+        assertEquals("Copy Username", Ui.copyUsername)
+        assertEquals("Saved usernames", Ui.logins)
+        click(detailed.label)
+        ui.onNodeWithText("Username").assertExists()
+        ui.onNodeWithText("Login").assertDoesNotExist()
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[1].performClick()
+        assertEquals(accountPasswordSource(detailed.id), session.clipboard.activeSource)
+        ui.onNodeWithText(Ui.copied).assertExists()
+        ui.onAllNodesWithContentDescription(Ui.copy).onFirst().assert(
+            SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, Ui.copied),
+        )
+        click(last.label)
+        ui.onNodeWithText(Ui.copied).assertDoesNotExist()
+        click(detailed.label)
+        ui.onNodeWithText(Ui.copied).assertExists()
+        click(Ui.notes)
+        click(Ui.accounts)
+        ui.onNodeWithText(Ui.copied).assertExists()
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[0].performClick()
+        assertEquals(accountUsernameSource(detailed.id), session.clipboard.activeSource)
+        ui.onAllNodes(hasText(Ui.copied) and hasClickAction()).assertCountEquals(1)
+        click(Ui.edit)
+        ui.onNodeWithText(Ui.copied).assertDoesNotExist()
+        click(Ui.copy)
+        assertEquals(EDITOR_PASSWORD_SOURCE, session.clipboard.activeSource)
+        click(Ui.back)
+        click(detailed.label)
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[2].performClick()
+        assertEquals(accountFieldSource(detailed.id, 0), session.clipboard.activeSource)
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[2].performClick()
+        assertEquals(accountNoteSource(detailed.id), session.clipboard.activeSource)
+        click(Ui.clear)
+        assertNull(session.clipboard.activeSource)
+        ui.onNodeWithText(Ui.copied).assertDoesNotExist()
+    }
+
+    @Test fun confirmPasswordCopyPromptsOnDetailAndTreeAndSkipsNonPasswordCopies() {
+        val field = CustomField("Recovery", "rec-value")
+        val detailed = first.copy(customFields = listOf(field), note = "private note")
+        val data = manualVault().copy(accounts = manualVault().accounts.copy(children = listOf(detailed)))
+        open(data)
+        click(detailed.label)
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[1].performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertExists()
+        ui.onAllNodesWithText(detailed.label).assertCountEquals(3)
+        click(Ui.cancel)
+        assertFalse(session.clipboard.manager.hasPrimaryClip())
+        assertNull(session.clipboard.activeSource)
+        ui.onNodeWithText(Ui.copied).assertDoesNotExist()
+
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[0].performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertDoesNotExist()
+        assertEquals(accountUsernameSource(detailed.id), session.clipboard.activeSource)
+
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[1].performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertDoesNotExist()
+        assertEquals(accountFieldSource(detailed.id, 0), session.clipboard.activeSource)
+
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[2].performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.OnClick,
+        )
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertDoesNotExist()
+        assertEquals(accountNoteSource(detailed.id), session.clipboard.activeSource)
+
+        click(Ui.edit)
+        click(Ui.copy)
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertDoesNotExist()
+        assertEquals(EDITOR_PASSWORD_SOURCE, session.clipboard.activeSource)
+        click(Ui.back)
+
+        click(Ui.vaultSettings)
+        ui.onNodeWithText(Ui.confirmPasswordCopy).performScrollTo().performClick()
+        assertFalse(session.vault!!.settings.confirmPasswordCopy)
+        click(Ui.accounts)
+        click(detailed.label)
+        ui.onAllNodes(hasText(Ui.copy) and hasClickAction())[1].performClick()
+        ui.onNodeWithText(Ui.copyPasswordTitle).assertDoesNotExist()
+        assertEquals(accountPasswordSource(detailed.id), session.clipboard.activeSource)
     }
 
     @Test fun nestedCreationAndTopPlusHaveIndependentDestinationsAndMoveSheetSupportsLater() {

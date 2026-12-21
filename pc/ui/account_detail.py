@@ -6,7 +6,9 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .buttons import CopyButton
+from .buttons import (
+    CopyButton, account_field_source, account_password_source, account_username_source,
+)
 from .key2_source import KEY_TITLE, source_name
 from .reveal_widgets import ItemRevealDelegate, LabelReveal
 from .theme import TOKENS
@@ -74,9 +76,11 @@ class ReadOnlyFields(QTableWidget):
 
 
 class AccountDetailCard(QFrame):
-    def __init__(self, copy, edit, delete):
+    def __init__(self, copy, edit, delete, *, copy_password=None, clipboard=None):
         super().__init__()
         self.copy = copy
+        self.copy_password_action = copy_password
+        self.clipboard = clipboard
         card = QVBoxLayout(self)
         card.setContentsMargins(*TOKENS["form_margins"])
         self.scroll = QScrollArea()
@@ -95,14 +99,14 @@ class AccountDetailCard(QFrame):
         form = QGridLayout()
         self.login = CompactLabel(reveal=True)
         self.password = SecretField(readonly=True, copy=copy)
-        self.login_label = QLabel("Primary login")
+        self.login_label = QLabel("Username")
         form.addWidget(self.login_label, 0, FORM_LABEL_COLUMN)
         form.addWidget(self.login, 0, FORM_VALUE_COLUMN)
-        self.copy_login = CopyButton(lambda: copy(self.login.value), "Copy primary login")
+        self.copy_login = CopyButton(self.copy_account_username, "Copy username", clipboard=clipboard)
         form.addWidget(self.copy_login, 0, FORM_ACTION_COLUMN)
         form.addWidget(QLabel("Stored password"), 1, FORM_LABEL_COLUMN)
         form.addWidget(self.password, 1, FORM_VALUE_COLUMN)
-        self.copy_password = CopyButton(lambda: copy(self.password.entry.text()), "Copy stored password")
+        self.copy_password = CopyButton(self.copy_account_password, "Copy stored password", clipboard=clipboard)
         form.addWidget(self.copy_password, 1, FORM_ACTION_COLUMN)
         form.setColumnStretch(FORM_VALUE_COLUMN, 1)
         layout.addLayout(form)
@@ -172,10 +176,28 @@ class AccountDetailCard(QFrame):
         self.key_source.setText(f"{KEY_TITLE}: {source_name(account, profiles)}" if generated else "")
         self.key_source.setVisible(generated)
 
+    def copy_account_username(self):
+        if self.account is None or not self.login.value:
+            return False
+        return self.copy(self.login.value, source=account_username_source(self.account["id"]))
+
+    def copy_account_password(self):
+        if self.account is None:
+            return False
+        if self.copy_password_action is not None:
+            return self.copy_password_action(self.account)
+        return self.copy(self.password.entry.text(), source=account_password_source(self.account["id"]))
+
+    def copy_custom_field(self, row):
+        item = self.fields.item(row, FIELD_VALUE_COLUMN)
+        if self.account is None or item is None:
+            return False
+        return self.copy(item.text(), source=account_field_source(self.account["id"], row))
+
     def show_account(self, account, path, recipe, profiles):
-        self.copy_password.reset()
-        self.copy_login.reset()
         self.account = account
+        self.copy_password.set_source(account_password_source(account["id"]))
+        self.copy_login.set_source(account_username_source(account["id"]) if account["identifier"] else None)
         self.show_source(account, profiles)
         self.title.display(account["label"] or "(untitled)")
         self.path.display(" / ".join(path))
@@ -204,8 +226,12 @@ class AccountDetailCard(QFrame):
             self.fields.insertRow(i)
             self.fields.setItem(i, FIELD_KEY_COLUMN, QTableWidgetItem(field["key"]))
             self.fields.setItem(i, FIELD_VALUE_COLUMN, QTableWidgetItem(field["value"]))
-            button = CopyButton(lambda row=i: self.copy(self.fields.item(row, FIELD_VALUE_COLUMN).text()),
-                                f"Copy {field['key'] or 'custom field'}")
+            button = CopyButton(
+                lambda row=i: self.copy_custom_field(row),
+                f"Copy {field['key'] or 'custom field'}",
+                source=account_field_source(account["id"], i),
+                clipboard=self.clipboard,
+            )
             self.fields.setCellWidget(i, FIELD_COPY_COLUMN, button)
 
     def start_reveal(self):
@@ -218,6 +244,8 @@ class AccountDetailCard(QFrame):
 
     def clear(self):
         self.account = None
+        self.copy_password.set_source(None)
+        self.copy_login.set_source(None)
         self.recipe.set_expanded(False)
         self.password.reset()
         self.field_reveal.cancel()

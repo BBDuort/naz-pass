@@ -4,6 +4,58 @@ All notable changes to NazPass are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the
 milestones below come from their repository checkpoints.
 
+## [4.1.0] - 2026-12-21
+
+### Added
+
+- Added Android hardware-backed biometric Quick-Unlock (`BIOMETRIC_STRONG` +
+  per-use Android Keystore AES-256-GCM `CryptoObject`, TEE/StrongBox check via
+  `KeyInfo`, biometric enrollment invalidation, zero PIN/pattern/`DEVICE_CREDENTIAL`
+  fallback, URI-bound GCM AAD record in `noBackupFilesDir/quick-unlock`,
+  Settings enrollment/disable controls, Gate unlock button, transient master-key
+  buffer wiping, and automatic cleanup on disable, Key 1 rotation, vault
+  switch/create, clearing the recent vault, enrollment invalidation, or
+  `INCORRECT_VAULT_KEY` rejection).
+- Added optional encrypted in-vault settings `reveal_animation` (Decryption
+  Reveal Animation) and `confirm_password_copy` (Confirm Password Copy),
+  defaulting to `true`, omitted on save when default, serialized right after
+  `protect_screenshots` when `false`, and verified in the live
+  desktop–Android round trip.
+- Added the `"Copy password?"` confirmation safeguard across tree rows, detail
+  view, item menus, and shortcuts on Desktop and Android (controlled by
+  `confirm_password_copy`).
+- Added persistent `Copy`/`Copied` clipboard ownership indicators across
+  account passwords, usernames, custom fields, Android account notes, editor
+  password preview, and Theme Studio JSON, resetting automatically on expiry,
+  lock, external clipboard overwrite, or edited values.
+- Added Desktop recent vault path persistence (`recent_vault_path` in Qt
+  `QSettings`) with Gate prefill when the file exists and a **Clear recent
+  vault** button.
+- Added bundled Carbon app icons: desktop `pc/assets/nazpass.ico` (loaded from
+  source and PyInstaller bundle) and Android adaptive launcher icons
+  (`ic_launcher`, `ic_launcher_round`, monochrome layer).
+- Added optional fail-closed Android `--release` APK signing in
+  `build_apps.py` and `android/app/build.gradle.kts` via
+  `NAZPASS_KEYSTORE_PATH`, `NAZPASS_KEYSTORE_PASSWORD`, `NAZPASS_KEY_ALIAS`,
+  and `NAZPASS_KEY_PASSWORD`, with signing variables stripped for desktop and
+  debug builds.
+- Added the single-command verification gate `scripts/verify.py` with unit
+  tests (`pc/tests/test_verify.py`, `pc/tests/test_build_apps.py`).
+
+### Changed
+
+- Relabeled login UI fields, menus, saved suggestions, and search placeholders
+  to `Username` across Desktop and Android while preserving the `"identifier"`
+  JSON key in v4 vaults.
+- Hardened `build_apps.py` to remove `build/desktop/` in `finally` and prune
+  superseded numeric-version NazPass binaries per platform while preserving
+  `app/vault.json` and unrelated files.
+
+### Fixed
+
+- Matched Desktop account tree shortcut filtering against the watched tree
+  widget (`watched is not self.tree`) in `pc/ui/tree_actions.py`.
+
 ## [4.0.1] - 2026-12-18
 
 ### Fixed
@@ -199,6 +251,8 @@ milestones below come from their repository checkpoints.
 - Established the PyQt6 desktop vault and modular Python engine as the
   baseline for the Android port.
 
+[4.1.0]: https://github.com/BBDuort/naz-pass/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/BBDuort/naz-pass/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/BBDuort/naz-pass/compare/cd03a61...v4.0.0
 [3.1.0]: https://github.com/BBDuort/naz-pass/commit/53a82693c60d2c929977d3c852fcfd7bff1e4320
 [3.0.0]: https://github.com/BBDuort/naz-pass/compare/fb91148...62e1fbd

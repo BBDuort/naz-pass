@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.nazpass.engine.DEFAULT_REVEAL_ANIMATION
 import com.nazpass.engine.VaultSettings
 
 internal val tight = 4.dp
@@ -55,6 +56,7 @@ private val vaultShapes = Shapes(
 internal val ColorScheme.edge get() = lerp(outline, onSurface, EDGE_MIX)
 
 internal val LocalPalette = staticCompositionLocalOf { Palette(null) }
+internal val LocalRevealAnimation = staticCompositionLocalOf { DEFAULT_REVEAL_ANIMATION }
 
 internal fun Palette.scheme() = lightColorScheme(
     primary = this[Token.Accent], onPrimary = this[Token.AccentText],
@@ -97,6 +99,7 @@ internal fun VaultTheme(
             CompositionLocalProvider(
                 LocalContentColor provides scheme.onBackground,
                 LocalPalette provides palette,
+                LocalRevealAnimation provides (settings?.revealAnimation ?: DEFAULT_REVEAL_ANIMATION),
                 content = content,
             )
         }

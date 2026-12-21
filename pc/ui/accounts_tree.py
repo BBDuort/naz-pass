@@ -4,10 +4,10 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .buttons import CopyButton
+from .buttons import CopyButton, account_password_source
 from .reveal_dialogs import rename_text
 from .theme import TOKENS
-from .tree_actions import ADD_FOLDER, COPY_LOGIN, COPY_PASSWORD, ItemActions
+from .tree_actions import ADD_FOLDER, COPY_PASSWORD, COPY_USERNAME, ItemActions
 from .tree_move import FOLDER_DEPTH_WARNING, MoveTree, item_ancestors, item_depth
 from .search import SearchField
 from .widgets import add_button, confirm
@@ -30,7 +30,7 @@ class AccountsTree(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*TOKENS["no_margins"])
         layout.setSpacing(TOKENS["explorer_spacing"])
-        self.search = SearchField("Search by label, identifier, or field")
+        self.search = SearchField("Search by label, username, or field")
         layout.addWidget(self.search)
         create = QHBoxLayout()
         add_button(create, ADD_FOLDER, self.create_folder)
@@ -73,8 +73,12 @@ class AccountsTree(QWidget):
                     if node["identifier"]:
                         item.setText(LABEL_COLUMN, f"{name} · {node['identifier']}")
                     item.setToolTip(LABEL_COLUMN, f"{item.text(LABEL_COLUMN)} · v{node['version']}")
-                    copy = CopyButton(lambda entry=node: self.workspace.window.copy_password(entry["password"]),
-                                      f"Copy password for {item.text(LABEL_COLUMN)}")
+                    copy = CopyButton(
+                        lambda entry=node: self.workspace.copy_account_password(entry),
+                        f"Copy password for {item.text(LABEL_COLUMN)}",
+                        source=account_password_source(key),
+                        clipboard=self.workspace.window,
+                    )
                     copy.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                     self.tree.setItemWidget(item, ACTION_COLUMN, copy)
 
@@ -132,14 +136,14 @@ class AccountsTree(QWidget):
     def account_actions(self, node):
         actions = [(COPY_PASSWORD, self.copy)]
         if node["identifier"]:
-            actions.append((COPY_LOGIN, self.copy_login))
+            actions.append((COPY_USERNAME, self.copy_login))
         actions.append((EDIT, self.workspace.edit_entry))
         return actions
 
     def copy_login(self):
         node = self.current()
         if node and node["type"] == "account" and node["identifier"]:
-            self.workspace.window.copy_password(node["identifier"])
+            self.workspace.copy_account_username(node)
 
     def choose(self, item, previous):
         if item is None:
@@ -181,7 +185,7 @@ class AccountsTree(QWidget):
     def copy(self):
         node = self.current()
         if node is not None and node["type"] == "account":
-            self.workspace.window.copy_password(node["password"])
+            self.workspace.copy_account_password(node)
 
     def rename(self):
         node = self.current()

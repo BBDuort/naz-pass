@@ -408,6 +408,59 @@ class VaultV4Tests(unittest.TestCase):
         themes.append({"id": engine.new_id(), "name": " Custom 2 ", "colors": {}})
         self.assertEqual(engine.next_custom_theme_name(themes), "Custom 4")
 
+    def test_optional_boolean_settings_default_omission_order_and_validation(self):
+        original = engine.empty_vault()
+        original["settings"]["extension"] = [True, None]
+        expected = vault_json.encode_json(original)
+        self.assertNotIn(b"reveal_animation", expected)
+        self.assertNotIn(b"confirm_password_copy", expected)
+        defaults = vault_fields.read_settings({})
+        self.assertTrue(defaults["reveal_animation"])
+        self.assertTrue(defaults["confirm_password_copy"])
+        original["settings"]["reveal_animation"] = True
+        original["settings"]["confirm_password_copy"] = True
+        canonical = vault_schema.canonical_vault(original)
+        self.assertTrue(canonical["settings"]["reveal_animation"])
+        self.assertTrue(canonical["settings"]["confirm_password_copy"])
+        self.assertNotIn("reveal_animation", canonical["settings"])
+        self.assertNotIn("confirm_password_copy", canonical["settings"])
+        self.assertEqual(vault_json.encode_json(canonical), expected)
+        original["settings"]["reveal_animation"] = False
+        original["settings"]["confirm_password_copy"] = False
+        canonical_off = vault_schema.canonical_vault(original)
+        self.assertFalse(canonical_off["settings"]["reveal_animation"])
+        self.assertFalse(canonical_off["settings"]["confirm_password_copy"])
+        self.assertEqual(
+            list(canonical_off["settings"].keys()),
+            [*vault_fields.SETTINGS_ORDER, "extension"],
+        )
+        encoded_off = vault_json.encode_json(canonical_off)
+        self.assertIn(
+            b'"protect_screenshots":true,"reveal_animation":false,"confirm_password_copy":false,'
+            b'"custom_themes":[],"extension":[true,null]',
+            encoded_off,
+        )
+        for key in ("reveal_animation", "confirm_password_copy"):
+            for invalid in (None, 0, 1, "false", [], {}):
+                with self.subTest(key=key, value=repr(invalid)), self.assertRaises(engine.VaultError):
+                    vault_fields.read_settings({key: invalid})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "optional-settings.json"
+            key = b"sample key"
+            engine.save_vault(path, key, canonical_off)
+            loaded = engine.load_vault(path, key)
+            self.assertFalse(loaded["settings"]["reveal_animation"])
+            self.assertFalse(loaded["settings"]["confirm_password_copy"])
+            self.assertEqual(loaded["settings"]["extension"], [True, None])
+            loaded["settings"].pop("reveal_animation", None)
+            loaded["settings"].pop("confirm_password_copy", None)
+            engine.save_vault(path, key, loaded)
+            reopened = engine.load_vault(path, key)
+            self.assertTrue(reopened["settings"]["reveal_animation"])
+            self.assertTrue(reopened["settings"]["confirm_password_copy"])
+            self.assertNotIn("reveal_animation", reopened["settings"])
+            self.assertNotIn("confirm_password_copy", reopened["settings"])
+
 
 class MigrationTests(unittest.TestCase):
     def test_previous_tree_vault_gets_defaults_on_unlock(self):

@@ -9,11 +9,11 @@ open, edit, and save the same vault format.
 
 | Feature | Desktop | Android |
 | --- | --- | --- |
-| Vault storage | Filesystem picker and atomic file replacement | Android document picker (SAF) and verified writes with an encrypted recovery journal in `noBackupFilesDir` |
+| Vault storage | Filesystem picker, recent vault path (`QSettings`) with clear action, and atomic file replacement | Android document picker (SAF), verified writes with an encrypted recovery journal in `noBackupFilesDir`, and optional hardware-backed biometric Quick-Unlock (`BIOMETRIC_STRONG`) |
 | Vault contents | Collapsible folder trees with drag-and-drop reordering and item menus, encrypted accounts (deterministic recipes and manual passwords), custom fields, encrypted notes with search and undo/redo, generator presets, and encrypted Multi-Key 2 profiles | Same format, trees, drag-and-drop, item menus, notes search/undo, and content types |
 | Secret generation | Password, pattern, passphrase, and PIN recipes plus manual password mode; shared word list and entropy gauge | Same recipes, manual mode, word list, entropy gauge, and identical outputs |
-| Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots` toggle), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
-| Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), and persistent local Gate Light/Dark toggle | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), and persistent local Gate Light/Dark toggle |
+| Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots`, `Decryption Reveal Animation`, `Confirm Password Copy`), persistent `Copy`/`Copied` clipboard ownership indicators, `"Copy password?"` safeguard (default on), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, persistent `Copy`/`Copied` indicators, `"Copy password?"` safeguard, optional biometric Quick-Unlock (`BIOMETRIC_STRONG`, zero PIN/pattern fallback), and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
+| Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), persistent local Gate Light/Dark toggle, and bundled Carbon desktop icon (`pc/assets/nazpass.ico`) | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), persistent local Gate Light/Dark toggle, and Carbon adaptive launcher icons (with monochrome layer) |
 | Layout & navigation | Split-pane explorers, single-flow account editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `F2`, `Ctrl+C`, `Ctrl+Z`/`Ctrl+Y`) | Adaptive phone and side-by-side tablet layout (`720 dp+`), single-flow editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `Ctrl+Z`/`Ctrl+Y`) |
 
 To move between devices, save and close the vault on the first device, then
@@ -53,10 +53,12 @@ backup and store Key 1 separately.
 - **v4 vault model.** Encrypted vaults store Multi-Key 2 profiles (replacing
   the legacy single `saved_key2`), optional per-account custom Key 2 overrides,
   both deterministic and manual password accounts, per-vault settings
-  (Auto-Save, idle lock, clipboard auto-clear, screenshot protection), and
-  saved custom themes. Older vaults migrate automatically in memory without
-  modifying the file on unlock, and unknown JSON extension fields are preserved
-  across edits.
+  (Auto-Save, idle lock, clipboard auto-clear, screenshot protection, optional
+  `reveal_animation` and `confirm_password_copy` defaulting to `true` and
+  omitted when default), and saved custom themes. UI labels use `Username`
+  while preserving the `"identifier"` JSON key. Older vaults migrate
+  automatically in memory without modifying the file on unlock, and unknown
+  JSON extension fields are preserved across edits.
 
 The [shared test vectors](spec/vectors.json) contain example inputs, outputs,
 and vault envelopes. See the [architecture specification](ARCHITECTURE.md) for
@@ -111,7 +113,7 @@ python3.13 -m venv .venv
 ```
 
 Build on the target desktop operating system. The packaging script writes
-`app/NazPass-PC-v4.0.1.exe` on Windows and `app/NazPass-PC-v4.0.1` on Linux and macOS.
+`app/NazPass-PC-v4.1.0.exe` on Windows and `app/NazPass-PC-v4.1.0` on Linux and macOS.
 Filenames use the current app version, and packaging checks that both clients' versions match.
 
 ## Android setup, build, and tests
@@ -153,8 +155,12 @@ and save it on desktop. It verifies the decrypted JSON bytes and checks that
 Android can reopen the final vault.
 
 From the repository root, run `build_apps.py --android` with the desktop virtual
-environment's Python to copy the debug APK to `app/NazPass-Android-v4.0.1.apk`. Run the
-script without flags to package both apps.
+environment's Python to copy the debug APK to `app/NazPass-Android-v4.1.0.apk`. Run the
+script without flags to package both apps. Add `--release` (alone or with
+`--android`) for a fail-closed signed release APK requiring nonblank
+`NAZPASS_KEYSTORE_PATH` (existing file), `NAZPASS_KEYSTORE_PASSWORD`,
+`NAZPASS_KEY_ALIAS`, and `NAZPASS_KEY_PASSWORD`; these signing variables are
+stripped from desktop and debug builds.
 
 ## License
 

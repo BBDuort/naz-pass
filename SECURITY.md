@@ -4,7 +4,7 @@
 
 | Version | Security updates |
 | --- | --- |
-| 4.0.x | Supported |
+| 4.1.x | Supported |
 | Earlier versions | Unsupported |
 
 This policy covers the desktop and Android apps, the shared vault format,
@@ -52,7 +52,10 @@ and deterministic generation.
   owner `HWND` across window ID changes and checks the clipboard sequence.
   Android checks its ownership token and content digest before clearing;
   an empty foreground clipboard releases the token and wipes the digest,
-  while unavailable background access preserves retry state. Clipboard
+  while unavailable background access preserves retry state. Persistent
+  `Copy`/`Copied` ownership indicators clear on expiry, lock, external clipboard
+  overwrite, or edited values. Account password copies prompt `"Copy password?"`
+  by default (controlled by in-vault `confirm_password_copy`). Clipboard
   managers and other apps can retain copies made before expiry.
 - Pending valid Theme Studio JSON edits are flushed before desktop manual
   lock, idle lock and close, and before Android Key 1 rotation, manual lock
@@ -67,14 +70,29 @@ and deterministic generation.
   dialogs on a best-effort basis depending on OS support. Linux and macOS do not
   provide equivalent Qt-level capture blocking.
 - Local persistence outside the encrypted vault is strictly limited to
-  non-secret operational state: the local Gate theme preference (`gate_theme`:
-  `carbon` or `clean_light`) stored in Qt `QSettings` on desktop and
-  `SharedPreferences` on Android, plus on Android the Storage Access Framework
-  (SAF) recent-document URI pointer and post-lock write status notice in
-  `SharedPreferences` and the transient encrypted write-recovery journal in
-  `noBackupFilesDir`. Android disables app backup (`allowBackup="false"`,
-  `fullBackupContent="false"`, and `data_extraction_rules.xml`). Vault
-  documents saved through a storage provider follow that provider's policies.
+  non-secret operational state: on desktop Qt `QSettings`, `gate_theme`
+  (`carbon` or `clean_light`) and `recent_vault_path`; on Android
+  `SharedPreferences`, `gate_theme`, the Storage Access Framework (SAF)
+  recent-document URI pointer, and post-lock write status notice; and in
+  Android `noBackupFilesDir`, the transient encrypted write-recovery journal
+  and the optional hardware-backed biometric Quick-Unlock wrapped-key record
+  (`noBackupFilesDir/quick-unlock`). Android disables app backup
+  (`allowBackup="false"`, `fullBackupContent="false"`, and
+  `data_extraction_rules.xml`). Vault documents saved through a storage
+  provider follow that provider's policies.
+- Android biometric Quick-Unlock is opt-in per persistent SAF vault and uses
+  strictly `BIOMETRIC_STRONG` with a per-use hardware-backed Android Keystore
+  AES-256-GCM `CryptoObject` (TEE or StrongBox verified via `KeyInfo`,
+  invalidated on biometric enrollment change, with zero PIN, pattern, or
+  `DEVICE_CREDENTIAL` fallback). The wrapped Key 1 record is bound to the
+  document URI via AES-256-GCM AAD and written atomically in
+  `noBackupFilesDir/quick-unlock`, excluded from backup. Transient master-key
+  byte and character buffers are wiped in `finally`, and enrollment is
+  automatically cancelled or deleted on disable, Key 1 rotation, vault switch
+  or creation, clearing the recent vault, enrollment invalidation, or a
+  rejected unlock (`INCORRECT_VAULT_KEY`). While Quick-Unlock is enabled,
+  anyone with a strong biometric enrolled on the device can open that vault;
+  keep Key 1 for recovery.
 
 ## Reporting a vulnerability
 

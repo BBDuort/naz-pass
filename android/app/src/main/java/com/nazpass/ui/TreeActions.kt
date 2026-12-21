@@ -22,6 +22,7 @@ internal fun TreeActions(
     tree: TreeController,
     locations: Map<String, Located>,
     operation: Operation,
+    copyPassword: (AccountNode) -> Boolean,
     change: (Operation?) -> Unit,
 ) {
     val target = locations[operation.id] ?: return
@@ -38,11 +39,11 @@ internal fun TreeActions(
             when (node) {
                 is AccountNode -> {
                     ItemAction(Ui.copyPassword, Icons.Outlined.ContentCopy) {
-                        session.copy(node.password)
                         cancel()
+                        copyPassword(node)
                     }
-                    if (node.identifier.isNotEmpty()) ItemAction(Ui.copyLogin, Icons.Outlined.Person) {
-                        session.copy(node.identifier)
+                    if (node.identifier.isNotEmpty()) ItemAction(Ui.copyUsername, Icons.Outlined.Person) {
+                        session.copy(node.identifier, accountUsernameSource(node.id))
                         cancel()
                     }
                     ItemAction(Ui.edit, Icons.Outlined.Edit) { entry(node, target.parents.last().id) }

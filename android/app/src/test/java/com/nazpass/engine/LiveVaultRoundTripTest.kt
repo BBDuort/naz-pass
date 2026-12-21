@@ -31,6 +31,12 @@ class LiveVaultRoundTripTest {
         assertTrue(pc.extras.isNotEmpty() && pc.settings.extras.isNotEmpty())
         assertTrue(pc.key2Profiles.first().extras.isNotEmpty() && work.extras.isNotEmpty())
         assertTrue(!pc.settings.protectScreenshots && pc.settings.customThemes.first().extras.isNotEmpty())
+        assertTrue(pc.settings.revealAnimation)
+        assertTrue(pc.settings.confirmPasswordCopy)
+        assertTrue(REVEAL_ANIMATION_FIELD !in pc.settings.toJsonObject())
+        assertTrue(CONFIRM_PASSWORD_COPY_FIELD !in pc.settings.toJsonObject())
+        assertTrue(REVEAL_ANIMATION_FIELD !in pc.settings.extras)
+        assertTrue(CONFIRM_PASSWORD_COPY_FIELD !in pc.settings.extras)
         assertTrue(accounts.first().explicitLegacyDerivation)
         for (account in accounts.filterNot { it.mode == MANUAL }) {
             assertEquals(account.password, generateSecret(pc.resolveKey2(account), account.label, account.identifier,
@@ -46,6 +52,8 @@ class LiveVaultRoundTripTest {
                 protectScreenshots = !pc.settings.protectScreenshots,
                 customThemes = listOf(pc.settings.customThemes.first().copy(name = ANDROID_THEME_NAME)) +
                     pc.settings.customThemes.drop(1),
+                revealAnimation = false,
+                confirmPasswordCopy = false,
             ),
             key2Profiles = listOf(pc.key2Profiles.first().copy(name = "Renamed on Android")) + pc.key2Profiles.drop(1),
             accounts = pc.accounts.copy(children = listOf(work.copy(children = listOf(updated) + accounts.drop(1)))),
@@ -55,7 +63,11 @@ class LiveVaultRoundTripTest {
         VaultCrypto.saveVault(exchanged, ROTATED_KEY, edited)
         assertVaultError(INCORRECT_VAULT_KEY) { VaultCrypto.loadVault(exchanged, ORIGINAL_KEY) }
         runPc(python, repo, directory, "verify")
-        assertEquals(edited, VaultCrypto.loadVault(exchanged, ROTATED_KEY))
+        val reloaded = VaultCrypto.loadVault(exchanged, ROTATED_KEY)
+        assertEquals(edited, reloaded)
+        val reset = reloaded.settings.copy(revealAnimation = true, confirmPasswordCopy = true).toJsonObject()
+        assertTrue(REVEAL_ANIMATION_FIELD !in reset)
+        assertTrue(CONFIRM_PASSWORD_COPY_FIELD !in reset)
     }
 
     private fun runPc(python: String, repo: File, directory: File, phase: String) {

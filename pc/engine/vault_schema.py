@@ -4,7 +4,10 @@ from .generator import (
     DEFAULTS, DERIVATION_FIELD, DIGITS, LEGACY_DERIVATION, LETTERS, LIMITS, MANUAL, PASSPHRASE_SUFFIX_DIGITS, POOLS, _alphabet, _password_pools,
     _pattern_pools, _settings, _version, derivation_format, estimate_entropy,
 )
-from .vault_fields import default_settings, read_profiles, read_settings, saved_key2, validate_id
+from .vault_fields import (
+    DEFAULT_CONFIRM_PASSWORD_COPY, DEFAULT_REVEAL_ANIMATION, default_settings, read_profiles, read_settings,
+    saved_key2, validate_id,
+)
 from .vault_json import VaultError, _text, validate_json
 from .wordlist import WORDS
 
@@ -151,7 +154,12 @@ def canonical_vault(vault, *, migrate=False):
         raise VaultError("Invalid vault structure.")
     legacy = migrate and "key2_profiles" not in vault and "settings" not in vault
     vault = Vault(vault)
-    vault["settings"] = read_settings(vault.get("settings", {}))
+    settings = read_settings(vault.get("settings", {}))
+    if settings["reveal_animation"] is DEFAULT_REVEAL_ANIMATION:
+        settings.pop("reveal_animation", None)
+    if settings["confirm_password_copy"] is DEFAULT_CONFIRM_PASSWORD_COPY:
+        settings.pop("confirm_password_copy", None)
+    vault["settings"] = settings
     vault["key2_profiles"] = read_profiles(vault)
     vault.pop("saved_key2", None)
     vault["accounts"] = _read_tree(vault["accounts"], "Accounts", set(), legacy)

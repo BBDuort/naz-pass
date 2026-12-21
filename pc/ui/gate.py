@@ -7,7 +7,7 @@ from . import engine
 from .banner import NotificationBanner
 from .gate_icons import GateToggle
 from .motion import Shake
-from .system import check_vault_path, create_vault
+from .system import check_vault_path, clear_recent_vault_path, create_vault, load_recent_vault_path
 from .widgets import APP_NAME, FILE_FILTER, PRIVATE_DIALOG, SecretField, add_button, confirm, encode_utf8_bytes, make_line_edit
 
 
@@ -15,6 +15,7 @@ PANEL_MIN_WIDTH = 460
 PANEL_MARGINS = (20, 17, 20, 20)
 PANEL_SPACING = 10
 GATE_MARGINS = (14, 12, 14, 12)
+CLEAR_RECENT = "Clear recent vault"
 
 
 class Gate(QWidget):
@@ -42,6 +43,7 @@ class Gate(QWidget):
         actions = QHBoxLayout()
         add_button(actions, "Open Existing Vault...", self.browse)
         add_button(actions, "Create New Vault...", self.choose_new)
+        self.clear_recent_button = add_button(actions, CLEAR_RECENT, self.clear_recent)
         form.addLayout(actions)
 
         self.path_field = make_line_edit(placeholder="No vault selected")
@@ -64,9 +66,17 @@ class Gate(QWidget):
         layout.addWidget(self.banner)
         self.key.entry.returnPressed.connect(self.submit)
         self.confirm_key.entry.returnPressed.connect(self.submit)
-        self.set_path("", creating=False)
+        self.reset()
 
     def reset(self):
+        recent = load_recent_vault_path()
+        if recent and os.path.isfile(recent):
+            self.set_path(recent, creating=False)
+        else:
+            self.set_path("", creating=False)
+
+    def clear_recent(self):
+        clear_recent_vault_path()
         self.set_path("", creating=False)
 
     def set_path(self, path, *, creating):
@@ -77,6 +87,7 @@ class Gate(QWidget):
         self.confirm_key.setVisible(creating)
         self.replace.setChecked(False)
         self.replace.setVisible(creating and os.path.isfile(path))
+        self.clear_recent_button.setVisible(bool(load_recent_vault_path()))
         self.submit_button.setText("Create Vault" if creating else "Unlock Vault")
         self.key.reset()
         self.confirm_key.reset()

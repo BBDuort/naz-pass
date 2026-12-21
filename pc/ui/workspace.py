@@ -11,6 +11,9 @@ from .account_detail import AccountDetailCard
 from .account_editor import AccountEditor
 from .accounts_tree import AccountsTree
 from .banner import NotificationBanner
+from .buttons import (
+    EDITOR_PASSWORD_SOURCE, account_field_source, account_password_source, account_username_source,
+)
 from .controls import SaveStatus
 from .motion import Shake, stop_motion
 from .notepad import Notepad
@@ -21,6 +24,10 @@ from .transitions import FadeStack, FadeTabs
 from .tree_move import item_ancestors
 from .vault_saves import VaultSaves, clear_containers
 from .widgets import SecretField, add_button, confirm, encode_utf8_bytes, size_explorer_splitter
+
+
+COPY_PASSWORD_TITLE = "Copy password?"
+COPY_PASSWORD_PROMPT = "Copy the stored password for this account to the clipboard?"
 
 
 def matches_key(text, master):
@@ -60,7 +67,7 @@ class Workspace(QWidget):
         self.notes.edited.connect(self.note_edited)
         self.notes.switching.connect(self.saves.flush_notes)
         self.tabs.addTab(self.notes, "Notepad")
-        self.settings = SettingsView(vault, window.copy_password, self.change_master_key)
+        self.settings = SettingsView(vault, window.copy_password, self.change_master_key, clipboard=window)
         self.settings.profiles.changed.connect(self.profiles_changed)
         self.settings.changed.connect(self.setting_changed)
         self.tabs.addTab(self.settings, "Settings")
@@ -133,12 +140,16 @@ class Workspace(QWidget):
         placeholder.addWidget(prompt)
         placeholder.addStretch()
         self.panes.addWidget(empty)
-        self.detail = AccountDetailCard(self.window.copy_password, self.edit_entry, self.delete_entry)
+        self.detail = AccountDetailCard(
+            self.window.copy_password, self.edit_entry, self.delete_entry,
+            copy_password=self.copy_account_password, clipboard=self.window,
+        )
         self.panes.addWidget(self.detail)
         self.editor = AccountEditor(
             self.window.copy_password,
             lambda message, task, done: self.window.run(self, message, task, done),
             self.vault,
+            clipboard=self.window,
         )
         self.editor.changed.connect(self.update_indicator)
         self.editor.vault_changed.connect(self.mark_dirty)
@@ -260,8 +271,32 @@ class Workspace(QWidget):
             account = self.selected if self.explorer.current() is self.selected else None
             self.load_form(account)
 
+    def confirm_password_copy_enabled(self):
+        return self.vault["settings"].get(
+            "confirm_password_copy", engine.vault_fields.DEFAULT_CONFIRM_PASSWORD_COPY,
+        )
+
+    def copy_account_password(self, account):
+        if account is None or account["type"] != "account" or not account["password"]:
+            return False
+        if self.confirm_password_copy_enabled():
+            target = account["label"] or "(untitled)"
+            if not confirm(self, COPY_PASSWORD_TITLE, COPY_PASSWORD_PROMPT, reveal_target=target):
+                return False
+            if self.window.workspace is not self:
+                return False
+        return self.window.copy_password(account["password"], source=account_password_source(account["id"]))
+
+    def copy_account_username(self, account):
+        if account is None or account["type"] != "account" or not account["identifier"]:
+            return False
+        return self.window.copy_password(account["identifier"], source=account_username_source(account["id"]))
+
     def save_entry(self, values):
         account = self.editing_account
+        previous_password = account["password"] if account is not None else None
+        previous_identifier = account["identifier"] if account is not None else None
+        previous_fields = account["custom_fields"] if account is not None else None
         if account is None:
             parent = self.explorer.tree.nodes.get(self.draft_parent_id)
             if parent is None:
@@ -275,6 +310,16 @@ class Workspace(QWidget):
             account.pop("key2_profile_id", None)
             account.pop("custom_key2", None)
         account.update(values)
+        self.window.clear_clipboard_source(EDITOR_PASSWORD_SOURCE)
+        if previous_password is not None and previous_password != account["password"]:
+            self.window.clear_clipboard_source(account_password_source(account["id"]))
+        if previous_identifier is not None and previous_identifier != account["identifier"]:
+            self.window.clear_clipboard_source(account_username_source(account["id"]))
+        if previous_fields is not None:
+            current_fields = account["custom_fields"]
+            for index, field in enumerate(previous_fields):
+                if index >= len(current_fields) or current_fields[index]["value"] != field["value"]:
+                    self.window.clear_clipboard_source(account_field_source(account["id"], index))
         self.accounts_changed()
         with QSignalBlocker(self.explorer.search):
             self.explorer.search.clear()

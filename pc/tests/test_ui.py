@@ -21,21 +21,29 @@ from pc.ui.key2_profiles import FINGERPRINT_COLUMN, ProfileDialog, REFERENCES_CO
 from pc.ui.key2_source import CUSTOM, INVALID_KEY, SESSION, Key2Source
 from pc.ui.tree_actions import FolderPicker
 from pc.ui.banner import NotificationBanner
-from pc.ui.buttons import COPIED, COPY, CopyButton
+from pc.ui.buttons import (
+    COPIED, COPY, CopyButton, EDITOR_PASSWORD_SOURCE, THEME_JSON_SOURCE,
+    account_field_source, account_password_source, account_username_source,
+)
 from pc.ui.controls import TOGGLE_WIDTH
 from pc.ui.motion import MotionTimer
 from pc.ui.reveal_dialogs import RenameReveal
 from pc.ui.reveal_widgets import LineReveal
 from pc.ui.settings import SettingsView
-from pc.ui.reveal import GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS
-from pc.ui.reveal import revealable_graphemes, settled_count, substitute_glyph
+from pc.ui.reveal import (
+    GLYPH_TICK_MS, REVEAL_MS, REVEAL_SWEEP_MS, SCRAMBLE_HOLD_MS,
+    reveal_animations_enabled, revealable_graphemes, settled_count, substitute_glyph,
+)
 from pc.ui.system import (
     CF_UNICODETEXT, CLIPBOARD_CLOUD_OPT_OUT_FORMAT, CLIPBOARD_HISTORY_OPT_OUT_FORMAT,
     CLIPBOARD_MONITOR_EXCLUDE_DATA, CLIPBOARD_MONITOR_EXCLUDE_FORMAT, CLIPBOARD_OPT_OUT_DWORD,
-    PROTECTED_NAMES, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE, _source_filenames, check_vault_path,
-    load_gate_theme, save_gate_theme, set_screenshot_protection, windows_clipboard,
+    PROTECTED_NAMES, RECENT_VAULT_PATH_KEY, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE,
+    _source_filenames, check_vault_path, clear_recent_vault_path, load_gate_theme,
+    load_recent_vault_path, save_gate_theme, save_recent_vault_path, set_screenshot_protection,
+    windows_clipboard,
 )
 from pc.ui.palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, control_colors, resolve_colors
+from pc.ui.theme_studio import COPY_JSON
 from pc.ui.theme import TOKENS
 from pc.ui.transitions import remaining_page_fade
 from pc.ui.vault_saves import NOTEPAD_DEBOUNCE_MS
@@ -538,7 +546,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(editor.primary.isEnabled() and editor.copy_password.isEnabled())
         with patch.object(editor, "copy") as copy:
             editor.copy_password.click()
-            copy.assert_called_once_with(value)
+            copy.assert_called_once_with(value, source=EDITOR_PASSWORD_SOURCE)
         editor.password.reveal.click()
         self.assertEqual(password.echoMode(), QLineEdit.EchoMode.Normal)
         self.set_mode("password")
@@ -743,7 +751,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(w.editor.copy_password.isEnabled())
         with patch.object(w.editor, "copy") as managed_copy:
             w.editor.copy_password.click()
-            managed_copy.assert_called_once_with(w.editor.password.entry.text())
+            managed_copy.assert_called_once_with(w.editor.password.entry.text(), source=EDITOR_PASSWORD_SOURCE)
         self.assertEqual(w.editor.password.reveal.text(), "Show")
         self.click_editor_button("Save Entry")
         self.assertNotIn("key2_profile_id", w.selected)
@@ -1573,9 +1581,13 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(TOKENS["color_debounce_ms"] + DEBOUNCE_MARGIN_MS)
         self.assertEqual(settings["custom_colors"], dict(accent=CUSTOM_ACCENT))
         self.assertEqual(view.theme.currentText(), "Custom")
-        with patch.object(view, "copy", return_value=True) as copy:
+        def mock_copy(text, *, source=None):
+            self.win.set_clipboard_source(source)
+            return True
+
+        with patch.object(view, "copy", side_effect=mock_copy) as copy:
             view.copy_json.click()
-            copy.assert_called_once_with(view.colors.toPlainText())
+            copy.assert_called_once_with(view.colors.toPlainText(), source=THEME_JSON_SOURCE)
             self.assertEqual(view.copy_json.text(), COPIED)
         for name in ("Custom 1", "Custom 2"):
             with patch.object(QInputDialog, "getText", return_value=(name, True)) as prompt:
@@ -1872,6 +1884,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_copy_feedback_restarts_only_on_success_and_stops_on_close(self):
         w = self.w
+        w.settings.confirm_password_copy.setChecked(False)
         item = w.explorer.tree.items[self.entry["id"]]
         w.explorer.tree.setCurrentItem(item)
         quick = w.explorer.tree.itemWidget(item, 1)
@@ -1885,16 +1898,20 @@ class DesktopTests(unittest.TestCase):
                 button.click()
                 self.assertEqual(button.text(), COPIED)
                 self.assertEqual(button.sizeHint().width(), width)
-                self.assertTrue(button.hold.isActive())
+                self.assertTrue(button.latched)
+                self.assertFalse(button.hold.isActive())
             with patch.object(quick, "action", return_value=False):
                 quick.click()
-            self.assertFalse(quick.hold.isActive())
             self.assertEqual(quick.text(), COPY)
+            self.assertFalse(quick.latched)
             w.edit_entry()
             button = w.editor.copy_password
             button.click()
             self.assertEqual(button.text(), COPIED)
+            self.assertTrue(button.latched)
+            self.assertFalse(button.hold.isActive())
             self.assertEqual(w.banner.animation.state(), QAbstractAnimation.State.Running)
+            self.await_worker()
             self.win.close()
         self.assertFalse(any(self.win.appkey))
         self.assert_no_motion()
@@ -1999,11 +2016,17 @@ class DesktopTests(unittest.TestCase):
         with patch.object(explorer.actions.menu(), "exec") as show:
             tree.customContextMenuRequested.emit(tree.visualItemRect(item).center())
             show.assert_called_once()
-        self.assertEqual(labels(explorer.actions), ["Copy Password", "Copy Login", "Edit", *common])
-        with patch.object(self.win, "copy_password") as copy:
-            for action, field in zip(explorer.actions.menu().actions(), ("password", "identifier")):
+        self.assertEqual(labels(explorer.actions), ["Copy Password", "Copy Username", "Edit", *common])
+        with patch("pc.ui.workspace.confirm", return_value=True) as prompt, \
+                patch.object(self.win, "copy_password") as copy:
+            expected_calls = [
+                (self.entry["password"], account_password_source(self.entry["id"])),
+                (self.entry["identifier"], account_username_source(self.entry["id"])),
+            ]
+            for action, (expected_value, expected_source) in zip(explorer.actions.menu().actions(), expected_calls):
                 action.trigger()
-                copy.assert_called_with(self.entry[field])
+                copy.assert_called_with(expected_value, source=expected_source)
+            prompt.assert_called_once()
         self.entry.update(identifier="", mode=engine.MANUAL)
         explorer.rebuild(self.entry["id"])
         w.load_form(self.entry)
@@ -2044,14 +2067,18 @@ class DesktopTests(unittest.TestCase):
         shift = Qt.KeyboardModifier.ShiftModifier
         tree.setCurrentItem(tree.items[self.entry["id"]])
         tree.setFocus()
-        with patch.object(self.win, "copy_password") as copy:
+        with patch("pc.ui.workspace.confirm", return_value=True) as prompt, \
+                patch.object(self.win, "copy_password") as copy:
             for key, modifier in ((Qt.Key.Key_C, control), (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
                                   (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)):
                 QTest.keyClick(tree, key, modifier)
-                copy.assert_called_once_with(self.entry["password"])
+                copy.assert_called_once_with(self.entry["password"], source=account_password_source(self.entry["id"]))
+                prompt.assert_called_once()
                 copy.reset_mock()
+                prompt.reset_mock()
             QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
-            copy.assert_called_once_with(self.entry["identifier"])
+            copy.assert_called_once_with(self.entry["identifier"], source=account_username_source(self.entry["id"]))
+            prompt.assert_not_called()
             copy.reset_mock()
             QTest.keyClick(tree, Qt.Key.Key_F2)
             self.assertTrue(w.editor.label.hasFocus())
@@ -2867,3 +2894,313 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(source.baseline, (SESSION, ""))
         source.reset()
         self.assertFalse(source.refresh(profile["id"].upper(), True))
+
+    def test_reveal_animation_toggle_cancels_skips_persists_and_resets_on_lock(self):
+        w = self.w
+        self.assertTrue(reveal_animations_enabled())
+        self.assertTrue(w.settings.reveal_animation.isChecked())
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        detail = w.detail
+        self.assertTrue(detail.title.scramble.active)
+        self.assertTrue(detail.login.scramble.active)
+        self.assertTrue(detail.field_reveal.scramble.active)
+        w.settings.reveal_animation.setChecked(False)
+        self.assertFalse(reveal_animations_enabled())
+        self.assertFalse(detail.title.scramble.active)
+        self.assertFalse(detail.login.scramble.active)
+        self.assertFalse(detail.field_reveal.scramble.active)
+        self.assertIs(w.vault["settings"]["reveal_animation"], False)
+        self.await_worker()
+        self.assertIs(self.saved_vault()["settings"]["reveal_animation"], False)
+        detail.start_reveal()
+        self.assertFalse(detail.title.scramble.active)
+        self.assertFalse(detail.login.scramble.active)
+        self.assertFalse(detail.note.scramble.active)
+        self.assertFalse(detail.field_reveal.scramble.active)
+        detail.password.reveal.click()
+        self.assertFalse(detail.password.entry.scramble.active)
+        entry_id = self.entry["id"]
+        self.win.lock()
+        self.assertTrue(reveal_animations_enabled())
+        self.win.gate.set_path(str(self.path), creating=False)
+        self.win.gate.key.entry.setText("master")
+        self.win.gate.submit()
+        self.await_worker()
+        w2 = self.win.workspace
+        self.assertFalse(w2.settings.reveal_animation.isChecked())
+        self.assertFalse(reveal_animations_enabled())
+        w2.settings.reveal_animation.setChecked(True)
+        self.assertTrue(reveal_animations_enabled())
+        self.assertNotIn("reveal_animation", w2.vault["settings"])
+        self.await_worker()
+        self.assertNotIn("reveal_animation", self.saved_vault()["settings"])
+        w2.explorer.tree.setCurrentItem(w2.explorer.tree.items[entry_id])
+        self.assertTrue(w2.detail.title.scramble.active)
+
+    def test_confirm_password_copy_toggle_persists_and_reomits_default(self):
+        w = self.w
+        self.assertTrue(w.settings.confirm_password_copy.isChecked())
+        self.assertNotIn("confirm_password_copy", w.vault["settings"])
+        w.settings.confirm_password_copy.setChecked(False)
+        self.assertIs(w.vault["settings"]["confirm_password_copy"], False)
+        self.await_worker()
+        self.assertIs(self.saved_vault()["settings"]["confirm_password_copy"], False)
+        self.win.lock()
+        self.win.gate.set_path(str(self.path), creating=False)
+        self.win.gate.key.entry.setText("master")
+        self.win.gate.submit()
+        self.await_worker()
+        w2 = self.win.workspace
+        self.assertFalse(w2.settings.confirm_password_copy.isChecked())
+        self.assertIs(w2.vault["settings"]["confirm_password_copy"], False)
+        w2.settings.confirm_password_copy.setChecked(True)
+        self.assertNotIn("confirm_password_copy", w2.vault["settings"])
+        self.await_worker()
+        self.assertNotIn("confirm_password_copy", self.saved_vault()["settings"])
+
+    def test_username_labels_preserve_identifier_json_key(self):
+        w = self.w
+        w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+        self.assertEqual(w.detail.login_label.text(), "Username")
+        self.assertEqual(w.detail.copy_login.accessibleName(), "Copy username")
+        self.assertEqual(w.explorer.search.placeholderText(), "Search by label, username, or field")
+        action_labels = [action.text() for action in w.explorer.actions.menu().actions()]
+        self.assertIn("Copy Username", action_labels)
+        self.assertNotIn("Copy Login", action_labels)
+        w.edit_entry()
+        label_texts = [label.text() for label in w.editor.findChildren(QLabel)]
+        self.assertIn("Username", label_texts)
+        self.assertNotIn("Login / Identifier", label_texts)
+        suggestion_names = [button.accessibleName() for button in w.editor.findChildren(QPushButton)]
+        self.assertIn("Save username suggestion", suggestion_names)
+        self.assertIn("Remove username suggestion", suggestion_names)
+        w.editor.identifier.setEditText(" \t ")
+        self.click_editor_button("Save")
+        self.assertIn("username", w.banner.message.text().casefold())
+        self.assertNotIn("identifier", w.banner.message.text().casefold())
+        w.editor.identifier.setEditText("new-user")
+        self.click_editor_button("Save")
+        self.assertEqual(w.banner.message.text(), "Username list updated.")
+        self.set_mode(engine.MANUAL)
+        w.editor.password.entry.setText("manual-pass")
+        w.editor.save_entry()
+        self.await_worker()
+        saved = self.saved_vault()["accounts"]["children"][1]
+        self.assertEqual(saved["identifier"], "new-user")
+        self.assertNotIn("username", saved)
+
+    def test_persistent_clipboard_latching_navigation_external_overwrite_and_theme_flash(self):
+        w = self.w
+        w.settings.confirm_password_copy.setChecked(False)
+        other = dict(
+            type="account", id=engine.new_id(), label="Other", identifier="other-user",
+            version=1, mode=engine.MANUAL, config={}, password="other-password",
+            custom_fields=[], note="",
+        )
+        w.vault["accounts"]["children"].append(other)
+        w.explorer.rebuild(self.entry["id"])
+        w.load_form(self.entry)
+        item = w.explorer.tree.items[self.entry["id"]]
+        quick = w.explorer.tree.itemWidget(item, 1)
+        detail = w.detail
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE), \
+                patch("pc.ui.window.windows_clipboard_matches", return_value=False):
+            detail.copy_password.click()
+            self.assertEqual(self.win.clipboard_source, account_password_source(self.entry["id"]))
+            self.assertEqual(detail.copy_password.text(), COPIED)
+            self.assertEqual(quick.text(), COPIED)
+            self.assertEqual(detail.copy_login.text(), COPY)
+            self.assertFalse(detail.copy_password.hold.isActive())
+
+            w.explorer.tree.setCurrentItem(w.explorer.tree.items[other["id"]])
+            self.assertEqual(detail.copy_password.text(), COPY)
+            w.explorer.tree.setCurrentItem(w.explorer.tree.items[self.entry["id"]])
+            self.assertEqual(detail.copy_password.text(), COPIED)
+            self.assertEqual(quick.text(), COPIED)
+
+            w.tabs.setCurrentWidget(w.notes)
+            w.tabs.setCurrentWidget(w.accounts)
+            self.assertEqual(detail.copy_password.text(), COPIED)
+
+            detail.copy_login.click()
+            self.assertEqual(self.win.clipboard_source, account_username_source(self.entry["id"]))
+            self.assertEqual(detail.copy_login.text(), COPIED)
+            self.assertEqual(detail.copy_password.text(), COPY)
+            self.assertEqual(quick.text(), COPY)
+
+            field_button = detail.fields.cellWidget(0, 2)
+            field_button.click()
+            self.assertEqual(self.win.clipboard_source, account_field_source(self.entry["id"], 0))
+            self.assertEqual(field_button.text(), COPIED)
+            self.assertEqual(detail.copy_login.text(), COPY)
+
+            w.tabs.setCurrentWidget(w.settings)
+            studio = w.settings.studio
+            studio.copy_json.click()
+            self.assertEqual(self.win.clipboard_source, THEME_JSON_SOURCE)
+            self.assertEqual(studio.copy_json.text(), COPIED)
+            self.assertFalse(studio.copy_json.hold.isActive())
+            w.tabs.setCurrentWidget(w.accounts)
+            self.assertEqual(field_button.text(), COPY)
+            w.tabs.setCurrentWidget(w.settings)
+            self.assertEqual(studio.copy_json.text(), COPIED)
+
+            with patch.object(studio, "prompt_name", return_value="Flash Theme"):
+                studio.save_theme.click()
+            self.assertTrue(studio.save_theme.hold.isActive())
+            self.assertFalse(studio.save_theme.latched)
+
+            studio.copy_json.click()
+            self.assertEqual(self.win.clipboard_source, THEME_JSON_SOURCE)
+            self.assertEqual(studio.copy_json.text(), COPIED)
+            with patch.object(QApplication.clipboard(), "ownsClipboard", return_value=False):
+                self.win._on_clipboard_data_changed()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(studio.copy_json.text(), COPY_JSON)
+
+            w.tabs.setCurrentWidget(w.accounts)
+            detail.copy_password.click()
+            self.assertEqual(detail.copy_password.text(), COPIED)
+            self.win.copy_password("plain-without-source")
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_password.text(), COPY)
+
+            detail.copy_password.click()
+            self.assertEqual(detail.copy_password.text(), COPIED)
+            with patch.object(self.win, "clipboard_elapsed") as elapsed:
+                elapsed.elapsed.return_value = self.win.clipboard_timeout_ms
+                self.win.tick_clipboard()
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_password.text(), COPY)
+
+            detail.copy_password.click()
+            self.assertEqual(detail.copy_password.text(), COPIED)
+            self.await_worker()
+            self.win.lock()
+            self.assertIsNone(self.win.clipboard_source)
+
+    def test_confirm_password_copy_prompts_on_all_account_entries_and_respects_toggle(self):
+        w = self.w
+        explorer = w.explorer
+        tree = explorer.tree
+        item = tree.items[self.entry["id"]]
+        tree.setCurrentItem(item)
+        quick = tree.itemWidget(item, 1)
+        detail = w.detail
+        control = Qt.KeyboardModifier.ControlModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE), \
+                patch("pc.ui.workspace.confirm", return_value=False) as prompt:
+            detail.copy_password.click()
+            quick.click()
+            explorer.actions.menu().actions()[0].trigger()
+            tree.setFocus()
+            QTest.keyClick(tree, Qt.Key.Key_Return)
+            QTest.keyClick(tree, Qt.Key.Key_C, control)
+            self.assertEqual(prompt.call_count, 5)
+            for call in prompt.call_args_list:
+                self.assertEqual(call.args[1], "Copy password?")
+                self.assertEqual(call.kwargs["reveal_target"], self.entry["label"])
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_password.text(), COPY)
+            self.assertEqual(quick.text(), COPY)
+
+            detail.copy_login.click()
+            self.assertEqual(detail.copy_login.text(), COPIED)
+            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
+            detail.fields.cellWidget(0, 2).click()
+            w.tabs.setCurrentWidget(w.settings)
+            w.settings.studio.copy_json.click()
+            w.tabs.setCurrentWidget(w.accounts)
+            w.edit_entry()
+            w.editor.copy_password.click()
+            self.assertEqual(w.editor.copy_password.text(), COPIED)
+            self.assertEqual(prompt.call_count, 5)
+
+        w.back_to_details()
+        dialog_defaults = []
+
+        def inspect_dialog():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QMessageBox):
+                dialog_defaults.append((dialog.windowTitle(), dialog.defaultButton().text()))
+                dialog.button(QMessageBox.StandardButton.Yes).click()
+
+        QTimer.singleShot(0, inspect_dialog)
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE):
+            detail.copy_password.click()
+        self.assertEqual(len(dialog_defaults), 1)
+        self.assertEqual(dialog_defaults[0][0], "Copy password?")
+        self.assertIn("No", dialog_defaults[0][1])
+        self.assertEqual(self.win.clipboard_source, account_password_source(self.entry["id"]))
+        self.assertEqual(detail.copy_password.text(), COPIED)
+
+        w.settings.confirm_password_copy.setChecked(False)
+        with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE), \
+                patch("pc.ui.workspace.confirm") as prompt:
+            self.win.clear_clipboard()
+            detail.copy_password.click()
+            quick.click()
+            explorer.actions.menu().actions()[0].trigger()
+            tree.setFocus()
+            QTest.keyClick(tree, Qt.Key.Key_C, control)
+            prompt.assert_not_called()
+            self.assertEqual(detail.copy_password.text(), COPIED)
+        self.await_worker()
+
+    def test_recent_vault_path_persists_only_on_open_prefills_and_clears(self):
+        self.assertEqual(load_recent_vault_path(), os.path.normpath(str(self.path)))
+        vault_file = Path(self.directory.name, "saved.vault")
+        engine.save_vault(vault_file, b"master", engine.empty_vault())
+        clear_recent_vault_path()
+        self.assertEqual(load_recent_vault_path(), "")
+        self.win.lock()
+        gate = self.win.gate
+        self.assertEqual(gate.path, "")
+        self.assertTrue(gate.clear_recent_button.isHidden())
+
+        gate.set_path(str(vault_file), creating=False)
+        gate.key.entry.setText("wrong")
+        gate.submit()
+        self.await_worker()
+        self.assertEqual(load_recent_vault_path(), "")
+
+        gate.key.entry.setText("master")
+        gate.submit()
+        self.await_worker()
+        self.assertEqual(load_recent_vault_path(), os.path.normpath(str(vault_file)))
+
+        cold = VaultWindow()
+        try:
+            self.assertEqual(cold.gate.path, os.path.normpath(str(vault_file)))
+            self.assertEqual(cold.gate.path_field.text(), os.path.normpath(str(vault_file)))
+            self.assertFalse(cold.gate.creating)
+            self.assertFalse(cold.gate.clear_recent_button.isHidden())
+            self.assertEqual(QSettings(self.gate_ini, QSettings.Format.IniFormat).value(RECENT_VAULT_PATH_KEY),
+                             os.path.normpath(str(vault_file)))
+            cold.gate.clear_recent_button.click()
+            self.assertEqual(load_recent_vault_path(), "")
+            self.assertEqual(cold.gate.path, "")
+            self.assertEqual(cold.gate.path_field.text(), "")
+            self.assertTrue(cold.gate.clear_recent_button.isHidden())
+        finally:
+            cold.close()
+            cold.deleteLater()
+
+        missing = Path(self.directory.name, "deleted.vault")
+        save_recent_vault_path(str(missing))
+        cold_missing = VaultWindow()
+        try:
+            self.assertEqual(cold_missing.gate.path, "")
+            self.assertEqual(cold_missing.gate.path_field.text(), "")
+            self.assertEqual(cold_missing.gate.banner.message.text(), "")
+            self.assertFalse(cold_missing.gate.clear_recent_button.isHidden())
+        finally:
+            cold_missing.close()
+            cold_missing.deleteLater()
+
+        save_recent_vault_path(str(vault_file))
+        self.win.lock()
+        self.assertEqual(self.win.gate.path, os.path.normpath(str(vault_file)))
+        self.assertFalse(self.win.gate.clear_recent_button.isHidden())

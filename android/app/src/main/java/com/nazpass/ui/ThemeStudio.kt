@@ -70,7 +70,15 @@ internal fun ThemeStudio(session: VaultSession, settings: VaultSettings) {
             Action(Ui.delete, danger = true) { action = ThemeAction.Delete }
         }
         val copyText = remember(edited) { colorJson(edited.editorColors()) }
-        CopyButton(copyText, valid, Ui.copyJson) { session.copy(copyText) }
+        var lastCopyText by remember { mutableStateOf(copyText) }
+        LaunchedEffect(copyText) {
+            if (copyText != lastCopyText) {
+                lastCopyText = copyText
+                session.clipboard.clearSource(THEME_JSON_SOURCE)
+            }
+        }
+        val copyLatched = valid && session.clipboard.activeSource == THEME_JSON_SOURCE
+        CopyButton(copyText, valid, Ui.copyJson, latched = copyLatched) { session.copy(copyText, THEME_JSON_SOURCE) }
         val clean = remember(settings) { colorJson(settings.baseColors()) }
         Action(Ui.resetColors, settings.customColors.isNotEmpty() || json != clean) { select(settings.theme) }
     }

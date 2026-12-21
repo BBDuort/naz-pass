@@ -28,6 +28,7 @@ HEADLESS_PLATFORMS = {"offscreen", "minimal"}
 GATE_SETTINGS_ORG = "NazPass"
 GATE_SETTINGS_APP = "NazPass"
 GATE_THEME_KEY = "gate_theme"
+RECENT_VAULT_PATH_KEY = "recent_vault_path"
 GATE_THEMES = (engine.vault_fields.THEME_CARBON, engine.vault_fields.THEME_CLEAN_LIGHT)
 
 
@@ -110,6 +111,26 @@ def windows_clipboard(owner, text=None, expected_sequence=None):
     return sequence()
 
 
+def windows_clipboard_matches(owner, expected_sequence):
+    if owner is None or expected_sequence is None or os.name != "nt" or _is_headless_platform():
+        return False
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    try:
+        user = c.windll.user32
+        user.GetClipboardOwner.argtypes = ()
+        user.GetClipboardOwner.restype = w.HWND
+        user.GetClipboardSequenceNumber.argtypes = ()
+        user.GetClipboardSequenceNumber.restype = w.DWORD
+        return (
+            user.GetClipboardOwner() == owner
+            and user.GetClipboardSequenceNumber() == expected_sequence
+        )
+    except (AttributeError, OSError):
+        return False
+
+
 def _is_headless_platform():
     configured = os.environ.get("QT_QPA_PLATFORM", "").casefold()
     if configured:
@@ -164,6 +185,30 @@ def save_gate_theme(theme_id):
     settings.setValue(GATE_THEME_KEY, normalized)
     settings.sync()
     return normalized
+
+
+def load_recent_vault_path():
+    settings = QSettings(GATE_SETTINGS_ORG, GATE_SETTINGS_APP)
+    value = settings.value(RECENT_VAULT_PATH_KEY, "")
+    return value if isinstance(value, str) else ""
+
+
+def save_recent_vault_path(path):
+    settings = QSettings(GATE_SETTINGS_ORG, GATE_SETTINGS_APP)
+    if path:
+        normalized = os.path.normpath(path)
+        settings.setValue(RECENT_VAULT_PATH_KEY, normalized)
+    else:
+        normalized = ""
+        settings.remove(RECENT_VAULT_PATH_KEY)
+    settings.sync()
+    return normalized
+
+
+def clear_recent_vault_path():
+    settings = QSettings(GATE_SETTINGS_ORG, GATE_SETTINGS_APP)
+    settings.remove(RECENT_VAULT_PATH_KEY)
+    settings.sync()
 
 
 def check_vault_path(path):

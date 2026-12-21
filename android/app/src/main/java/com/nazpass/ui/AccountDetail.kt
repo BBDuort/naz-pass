@@ -16,8 +16,10 @@ internal fun AccountDetail(
     item: AccountNode,
     data: VaultData,
     modifier: Modifier,
+    clipboard: SecretClipboard,
     header: @Composable () -> Unit,
-    copy: (String) -> Boolean,
+    copy: (String, String) -> Boolean,
+    copyPassword: (AccountNode) -> Boolean,
     edit: () -> Unit,
     delete: () -> Unit,
 ) {
@@ -27,7 +29,7 @@ internal fun AccountDetail(
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(gutter),
                 verticalArrangement = Arrangement.spacedBy(inset)) {
                 header()
-                AccountValues(item, copy)
+                AccountValues(item, clipboard, copy, copyPassword)
                 RecipeDetails(item, data) { scroll.animateScrollTo(scroll.maxValue, motion(SECTION_MS)) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -41,14 +43,26 @@ internal fun AccountDetail(
 }
 
 @Composable
-private fun AccountValues(item: AccountNode, copy: (String) -> Boolean) {
-    if (item.identifier.isNotEmpty()) DetailValue(Ui.login, item.identifier, copy)
+private fun AccountValues(
+    item: AccountNode,
+    clipboard: SecretClipboard,
+    copy: (String, String) -> Boolean,
+    copyPassword: (AccountNode) -> Boolean,
+) {
+    val passwordSource = accountPasswordSource(item.id)
+    if (item.identifier.isNotEmpty()) {
+        DetailValue(Ui.login, item.identifier, accountUsernameSource(item.id), clipboard, copy)
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Field(Ui.storedPassword, item.password, {}, secret = true, readOnly = true, fieldModifier = Modifier.weight(1f))
-        CopyButton(item.password) { copy(item.password) }
+        CopyButton(item.password, latched = clipboard.activeSource == passwordSource) { copyPassword(item) }
     }
-    item.customFields.forEach { DetailValue(it.key, it.value, copy, revealLabel = true) }
-    if (item.note.isNotEmpty()) DetailValue(Ui.accountNote, item.note, copy)
+    item.customFields.forEachIndexed { index, field ->
+        DetailValue(field.key, field.value, accountFieldSource(item.id, index), clipboard, copy, revealLabel = true)
+    }
+    if (item.note.isNotEmpty()) {
+        DetailValue(Ui.accountNote, item.note, accountNoteSource(item.id), clipboard, copy)
+    }
 }
 
 @Composable
@@ -76,7 +90,14 @@ private fun RecipeDetails(item: AccountNode, data: VaultData, onOpened: suspend 
 }
 
 @Composable
-private fun DetailValue(label: String, value: String, copy: (String) -> Boolean, revealLabel: Boolean = false) {
+private fun DetailValue(
+    label: String,
+    value: String,
+    sourceKey: String,
+    clipboard: SecretClipboard,
+    copy: (String, String) -> Boolean,
+    revealLabel: Boolean = false,
+) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tight)) {
@@ -84,6 +105,6 @@ private fun DetailValue(label: String, value: String, copy: (String) -> Boolean,
             if (revealLabel) RevealText(label, labelStyle) else Text(label, style = labelStyle)
             RevealText(value, MaterialTheme.typography.bodyLarge)
         }
-        CopyButton(value) { copy(value) }
+        CopyButton(value, latched = clipboard.activeSource == sourceKey) { copy(value, sourceKey) }
     }
 }

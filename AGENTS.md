@@ -9,7 +9,7 @@ Desktop (`pc/`) uses Python 3.13 and PyQt6. Android (`android/`) uses Kotlin and
 
 - Keep both clients offline-first with zero telemetry. Never send vault data or usage events to a service.
 - Store all vault data, settings, themes and Multi-Key 2 profiles in one encrypted v4 `{salt, iv, data}` vault. Never create an external `settings.json` or secondary vault.
-- Outside the vault, persist only the non-secret `gate_theme` (`carbon` or `clean_light`) in desktop Qt `QSettings` or Android `SharedPreferences`. Android also allows the SAF recent-document URI pointer and post-lock write notice in `SharedPreferences` and the transient encrypted write-recovery journal in `noBackupFilesDir`.
+- Outside the vault, persist only non-secret operational state: on desktop Qt `QSettings`, `gate_theme` (`carbon` or `clean_light`) and `recent_vault_path`; on Android `SharedPreferences`, `gate_theme`, the SAF recent-document URI pointer and post-lock write notice; and in Android `noBackupFilesDir`, the transient encrypted write-recovery journal and the optional hardware-backed biometric Quick-Unlock wrapped-key record (`noBackupFilesDir/quick-unlock`, URI-bound AES-256-GCM AAD, Android Keystore `BIOMETRIC_STRONG` per-use key with zero PIN/pattern/`DEVICE_CREDENTIAL` fallback).
 - On lock or idle timeout, wipe live session secrets immediately (0 ms) without exit animations or delayed disposal. Preserve [save coordination and private worker-buffer cleanup](ARCHITECTURE.md).
 - Both clients must match [spec/vectors.json](spec/vectors.json) and exchange live vaults through [spec/round_trip.py](spec/round_trip.py). A skipped `LiveVaultRoundTripTest` never counts as a pass.
 

@@ -16,7 +16,7 @@ DESTINATION = "Choose a destination folder"
 RENAME = "Rename"
 DELETE = "Delete"
 COPY_PASSWORD = "Copy Password"
-COPY_LOGIN = "Copy Login"
+COPY_USERNAME = "Copy Username"
 ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
@@ -113,7 +113,7 @@ class ItemActions(QToolButton):
         dialog.deleteLater()
 
     def eventFilter(self, watched, event):
-        if event.type() != QEvent.Type.KeyPress or not self.tree.hasFocus():
+        if event.type() != QEvent.Type.KeyPress or watched is not self.tree:
             return False
         item = self.tree.currentItem()
         if item is None or not item.isSelected() or item.isHidden():
@@ -135,7 +135,7 @@ class ItemActions(QToolButton):
         if enter or (key == Qt.Key.Key_C and modifiers == control):
             action = COPY_PASSWORD
         elif key == Qt.Key.Key_C and modifiers == control | Qt.KeyboardModifier.ShiftModifier:
-            action = COPY_LOGIN
+            action = COPY_USERNAME
         else:
             return False
         callback = dict(self.account_actions(node)).get(action)

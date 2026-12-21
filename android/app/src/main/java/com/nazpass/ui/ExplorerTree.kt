@@ -34,6 +34,7 @@ internal fun ExplorerTree(
     searchFocused: (Boolean) -> Unit,
     create: (Boolean) -> Unit,
     menu: (String) -> Unit,
+    copyPassword: (AccountNode) -> Boolean,
 ) {
     val browser = tree.browser
     val touch = LocalTouch.current
@@ -66,7 +67,7 @@ internal fun ExplorerTree(
             matches != null && matches.isEmpty() -> EmptyState(if (tree.notes) Ui.noMatchingNotes else Ui.noResults)
             root.children.isEmpty() -> EmptyState(if (tree.notes) Ui.emptyNotes else Ui.emptyAccounts)
             else -> ExpandSection(expanded) {
-                Branch(root, ROOT_LEVEL, matches, tree, surface, session::copy, menu)
+                Branch(root, ROOT_LEVEL, matches, tree, surface, session.clipboard, copyPassword, menu)
             }
         }
     }
@@ -96,7 +97,8 @@ private fun Branch(
     matches: Set<String>?,
     tree: TreeController,
     surface: DragSurface,
-    copy: (String) -> Boolean,
+    clipboard: SecretClipboard,
+    copyPassword: (AccountNode) -> Boolean,
     menu: (String) -> Unit,
 ) {
     val browser = tree.browser
@@ -113,9 +115,9 @@ private fun Branch(
                 }
                 TreeRow(node, level, expanded, browser.selected == node.id, surface, open,
                     actions = { if (touch()) menu(node.id) },
-                    move = { id, target -> tree.move(id, target) }, copy = copy)
+                    move = { id, target -> tree.move(id, target) }, clipboard = clipboard, copyPassword = copyPassword)
                 if (node is FolderNode) ExpandSection(expanded) {
-                    Branch(node, level + 1, matches, tree, surface, copy, menu)
+                    Branch(node, level + 1, matches, tree, surface, clipboard, copyPassword, menu)
                 }
             }
         }
@@ -132,7 +134,8 @@ private fun TreeRow(
     open: () -> Unit,
     actions: () -> Unit,
     move: (String, DropTarget) -> Unit,
-    copy: (String) -> Boolean,
+    clipboard: SecretClipboard,
+    copyPassword: (AccountNode) -> Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
@@ -156,7 +159,10 @@ private fun TreeRow(
             }
         }
         if (node is FolderNode) FolderChevron(node, expanded, open)
-        if (node is AccountNode) CopyIconButton(node.password, foreground, selected) { copy(node.password) }
+        if (node is AccountNode) {
+            val latched = clipboard.activeSource == accountPasswordSource(node.id)
+            CopyIconButton(node.password, foreground, selected, latched = latched) { copyPassword(node) }
+        }
         IconButton(actions) { Icon(Icons.Outlined.MoreHoriz, Ui.itemActions, tint = foreground) }
     }
 }

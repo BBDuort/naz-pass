@@ -22,6 +22,12 @@ import java.util.UUID
 internal const val SECOND = 1_000L
 internal val CLIP_SECONDS = VaultSettings().clipboardClearSeconds
 internal const val CLIPBOARD_EXPIRY_HOLD_MILLIS = 600L
+internal const val EDITOR_PASSWORD_SOURCE = "editor:password"
+internal const val THEME_JSON_SOURCE = "theme:json"
+internal fun accountPasswordSource(id: String) = "account:$id:password"
+internal fun accountUsernameSource(id: String) = "account:$id:username"
+internal fun accountFieldSource(id: String, index: Int) = "account:$id:field:$index"
+internal fun accountNoteSource(id: String) = "account:$id:note"
 private const val PRIMARY_CLIP_ITEM_INDEX = 0
 private const val ERASED_BYTE: Byte = 0
 
@@ -31,6 +37,12 @@ internal class SecretClipboard(context: Context) {
     private var token: String? = null
     private var digest: ByteArray? = null
     private var hasWindowFocus = false
+    private var writing = false
+    var activeSource by mutableStateOf<String?>(null)
+        private set
+    private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
+        if (!writing) checkExternalOverwrite()
+    }
     var copiedAt by mutableStateOf<Long?>(null)
         private set
     private val remainingMillis get() = copiedAt?.let { it + timeoutSeconds * SECOND - SystemClock.elapsedRealtime() } ?: 0L
@@ -44,7 +56,15 @@ internal class SecretClipboard(context: Context) {
     var showExpired by mutableStateOf(false)
         private set
 
-    fun copy(value: String) {
+    init {
+        manager.addPrimaryClipChangedListener(clipChanged)
+    }
+
+    fun dispose() {
+        manager.removePrimaryClipChangedListener(clipChanged)
+    }
+
+    fun copy(value: String, sourceKey: String? = null) {
         if (value.isEmpty()) return
         val marker = UUID.randomUUID().toString()
         val clip = ClipData.newPlainText(Ui.app, value)
@@ -52,13 +72,32 @@ internal class SecretClipboard(context: Context) {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
             putString(OWNER, marker)
         }
-        manager.setPrimaryClip(clip)
+        writing = true
+        try {
+            manager.setPrimaryClip(clip)
+        } finally {
+            writing = false
+        }
         resetExpiryDisplay()
         digest?.fill(ERASED_BYTE)
         digest = digestOf(value)
         token = marker
+        activeSource = sourceKey
         copiedAt = SystemClock.elapsedRealtime()
         refresh()
+    }
+
+    fun clearSource(sourceKey: String) {
+        if (activeSource == sourceKey) activeSource = null
+    }
+
+    private fun checkExternalOverwrite() {
+        val owned = token ?: return
+        try {
+            val description = manager.primaryClipDescription ?: return
+            if (description.extras?.getString(OWNER) != owned) activeSource = null
+        } catch (_: SecurityException) {
+        }
     }
 
     fun setWindowFocus(focused: Boolean) {
@@ -82,6 +121,7 @@ internal class SecretClipboard(context: Context) {
                 handler.postDelayed(hideExpired, CLIPBOARD_EXPIRY_HOLD_MILLIS)
             }
         } else {
+            checkExternalOverwrite()
             seconds = ((remaining + SECOND - 1) / SECOND).toInt()
             handler.postDelayed(tick, minOf(remaining, SECOND))
         }
@@ -91,6 +131,7 @@ internal class SecretClipboard(context: Context) {
         handler.removeCallbacks(tick)
         resetExpiryDisplay()
         seconds = 0
+        activeSource = null
         val owned = token ?: return
         copiedAt = null
         try {
@@ -104,8 +145,13 @@ internal class SecretClipboard(context: Context) {
                 } else null
                 if (clipData != null && clipData.description.extras?.getString(OWNER) == owned && text != null &&
                     MessageDigest.isEqual(digest, digestOf(text.toString()))) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
-                    else manager.setPrimaryClip(ClipData.newPlainText("", ""))
+                    writing = true
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.clearPrimaryClip()
+                        else manager.setPrimaryClip(ClipData.newPlainText("", ""))
+                    } finally {
+                        writing = false
+                    }
                     if (manager.primaryClipDescription?.extras?.getString(OWNER) == owned) return
                 }
             }

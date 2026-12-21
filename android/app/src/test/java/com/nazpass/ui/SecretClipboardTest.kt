@@ -137,11 +137,50 @@ class SecretClipboardTest {
         assertTrue(foregroundDigest.all { it == ERASED_ZERO })
     }
 
+    @Test fun activeSourceTracksOwnershipAndResetsOnOverwriteExpiryClearAndUnsourcedCopy() {
+        val clipboard = SecretClipboard(RuntimeEnvironment.getApplication())
+        val looper = shadowOf(Looper.getMainLooper())
+        try {
+            val passwordSource = accountPasswordSource(SAMPLE_ID)
+            clipboard.copy(TEST_SECRET, passwordSource)
+            assertEquals(passwordSource, clipboard.activeSource)
+
+            val usernameSource = accountUsernameSource(SAMPLE_ID)
+            clipboard.copy(TEST_USER, usernameSource)
+            assertEquals(usernameSource, clipboard.activeSource)
+
+            clipboard.clearSource(passwordSource)
+            assertEquals(usernameSource, clipboard.activeSource)
+            clipboard.clearSource(usernameSource)
+            assertNull(clipboard.activeSource)
+
+            clipboard.copy(TEST_SECRET, passwordSource)
+            clipboard.copy(TEST_USER)
+            assertNull(clipboard.activeSource)
+
+            clipboard.copy(TEST_SECRET, passwordSource)
+            clipboard.manager.setPrimaryClip(ClipData.newPlainText(OTHER_CLIP_OWNER, OTHER_CLIP_OWNER))
+            assertNull(clipboard.activeSource)
+
+            clipboard.copy(TEST_SECRET, passwordSource)
+            looper.idleFor(Duration.ofMillis(CLIP_SECONDS * SECOND))
+            assertNull(clipboard.activeSource)
+
+            clipboard.copy(TEST_SECRET, passwordSource)
+            clipboard.clear()
+            assertNull(clipboard.activeSource)
+        } finally {
+            clipboard.dispose()
+        }
+    }
+
     private companion object {
         const val PROGRESS_TOLERANCE = 0.0001f
         const val EXPIRED = 0
         const val ERASED_ZERO: Byte = 0
+        const val SAMPLE_ID = "acc-1"
         const val TEST_SECRET = "test clipboard secret"
+        const val TEST_USER = "alice"
         const val OTHER_CLIP_OWNER = "another app"
     }
 }

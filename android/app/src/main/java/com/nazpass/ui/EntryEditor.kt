@@ -69,13 +69,24 @@ internal fun Editor(session: VaultSession, data: VaultData, draft: EntryDraft, b
 @Composable
 private fun PasswordBlock(session: VaultSession, draft: EntryDraft) {
     val allowed = { session.navigation.entry === draft && session.navigation.tab == WorkspaceTab.Accounts && draft.canCopy }
+    var lastPassword by remember(draft) { mutableStateOf(draft.password) }
+    LaunchedEffect(draft, draft.password) {
+        if (draft.password != lastPassword) {
+            lastPassword = draft.password
+            session.clipboard.clearSource(EDITOR_PASSWORD_SOURCE)
+        }
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         key(draft.recipe.mode, if (draft.manual) null else draft.password) {
             ClipboardWrites(allowed) {
                 Field(if (draft.manual) Ui.manualPassword else Ui.password, draft.password, draft::editManual,
                     secret = true, readOnly = !draft.manual, fieldModifier = Modifier.weight(1f))
             }
-            CopyButton(draft.password, allowed()) { allowed() && session.copy(draft.password) }
+            val enabled = allowed()
+            val latched = enabled && session.clipboard.activeSource == EDITOR_PASSWORD_SOURCE
+            CopyButton(draft.password, enabled, latched = latched) {
+                allowed() && session.copy(draft.password, EDITOR_PASSWORD_SOURCE)
+            }
         }
     }
 }

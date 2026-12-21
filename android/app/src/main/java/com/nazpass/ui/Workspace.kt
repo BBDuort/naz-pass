@@ -135,6 +135,15 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
     val draft = nav.entry.takeUnless { tree.notes }
     var operation by remember { mutableStateOf<Operation?>(null) }
     var discard by remember { mutableStateOf(false) }
+    var pendingPasswordCopy by remember { mutableStateOf<AccountNode?>(null) }
+    fun copyAccountPassword(account: AccountNode): Boolean {
+        if (account.password.isEmpty()) return false
+        if (data.settings.confirmPasswordCopy) {
+            pendingPasswordCopy = account
+            return false
+        }
+        return session.copy(account.password, accountPasswordSource(account.id))
+    }
     fun menu(id: String) {
         operation = Operation(TreeAction.Menu, id)
     }
@@ -150,7 +159,25 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
     }
     BackHandler { if (touch()) back() }
     if (draft != null) key(draft) {
-        Editor(session, data, draft, ::back) { tree.saveEntry(draft) }
+        Editor(session, data, draft, ::back) {
+            val previous = draft.original
+            val nextPassword = draft.password
+            val nextLogin = draft.recipe.login
+            val nextNote = draft.note
+            val nextFields = draft.fields
+            tree.saveEntry(draft)
+            session.clipboard.clearSource(EDITOR_PASSWORD_SOURCE)
+            if (previous != null) {
+                if (previous.password != nextPassword) session.clipboard.clearSource(accountPasswordSource(previous.id))
+                if (previous.identifier != nextLogin) session.clipboard.clearSource(accountUsernameSource(previous.id))
+                if (previous.note != nextNote) session.clipboard.clearSource(accountNoteSource(previous.id))
+                previous.customFields.forEachIndexed { index, field ->
+                    if (index >= nextFields.size || nextFields[index].value != field.value) {
+                        session.clipboard.clearSource(accountFieldSource(previous.id, index))
+                    }
+                }
+            }
+        }
     } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
         if (wide || selected == null) {
             val size = if (wide) Modifier.width(paneWidth).fillMaxHeight() else Modifier.fillMaxSize()
@@ -160,7 +187,7 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
                     tree.notes -> operation = Operation(TreeAction.CreateNote, root.id)
                     else -> nav.entry = EntryDraft(null, root.id, data.key2Profiles)
                 }
-            }, ::menu)
+            }, ::menu, ::copyAccountPassword)
         }
         if (wide || selected != null) {
             val destination = Destination(nav.tab, if (selected == null) Page.Explorer else Page.Detail, selected?.node?.id)
@@ -168,8 +195,9 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
                 val pane = Modifier.weight(1f).fillMaxHeight().then(entrance)
                 key(destination) {
                     when (val item = selected?.node) {
-                        is AccountNode -> AccountDetail(item, data, pane,
-                            header = { DetailHeader(selected, ::back, ::menu) }, copy = session::copy,
+                        is AccountNode -> AccountDetail(item, data, pane, session.clipboard,
+                            header = { DetailHeader(selected, ::back, ::menu) },
+                            copy = session::copy, copyPassword = ::copyAccountPassword,
                             edit = { nav.entry = EntryDraft(item, selected.parents.last().id, data.key2Profiles) },
                             delete = { operation = Operation(TreeAction.Delete, item.id) })
                         is NoteNode -> Pane(pane) {
@@ -182,7 +210,16 @@ private fun Explorer(session: VaultSession, data: VaultData, wide: Boolean, sear
             }
         }
     }
-    operation?.let { TreeActions(session, tree, locations, it) { next -> operation = next } }
+    operation?.let { TreeActions(session, tree, locations, it, ::copyAccountPassword) { next -> operation = next } }
+    pendingPasswordCopy?.let { account ->
+        Sheet(Ui.copyPasswordTitle, { pendingPasswordCopy = null }) {
+            RevealText(account.title, MaterialTheme.typography.bodyLarge)
+            Primary(Ui.copyPassword) {
+                pendingPasswordCopy = null
+                session.copy(account.password, accountPasswordSource(account.id))
+            }
+        }
+    }
     if (discard) Sheet(Ui.discardChanges, { discard = false }) {
         Primary(Ui.discard) {
             nav.entry = null

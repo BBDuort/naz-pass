@@ -1,5 +1,6 @@
 from bisect import bisect_left
 from unicodedata import category
+from weakref import WeakSet
 
 from PyQt6.QtCore import QAbstractAnimation, QEvent, QPointF, QRectF, QTextBoundaryFinder, Qt, QVariantAnimation
 from PyQt6.QtGui import QColor, QFontMetricsF, QPainterPath, QTextLayout, QTextOption
@@ -14,6 +15,24 @@ WAVE_WIDTH = 4
 GLYPHS = "abcdefghjkmnpqrstuvwxyz23456789"
 UTF16_UNIT_BYTES = 2
 REVEAL_EASING_EXPONENT = 3
+
+_reveal_enabled = True
+_active_reveals = WeakSet()
+
+
+def reveal_animations_enabled():
+    return _reveal_enabled
+
+
+def set_reveal_animations_enabled(enabled):
+    global _reveal_enabled
+    _reveal_enabled = bool(enabled)
+    if not _reveal_enabled:
+        for animation in list(_active_reveals):
+            try:
+                animation.cancel()
+            except RuntimeError:
+                pass
 
 
 def revealable_graphemes(text):
@@ -145,6 +164,8 @@ class RevealAnimation(QVariantAnimation):
 
     def play(self, text=None, *, delay=0):
         self.cancel()
+        if not _reveal_enabled:
+            return
         self.reveal_text = RevealText(text) if text is not None else None
         if self.reveal_text is not None and not self.reveal_text.spans:
             self.reveal_text = None
@@ -153,12 +174,14 @@ class RevealAnimation(QVariantAnimation):
         self.setDuration(delay + REVEAL_MS)
         self.setStartValue(-delay)
         self.setEndValue(REVEAL_MS)
+        _active_reveals.add(self)
         if self.widget.isVisible():
             self.start()
         else:
             self.pending = True
 
     def cancel(self):
+        _active_reveals.discard(self)
         repaint = self.active or self.reveal_text is not None
         self.stop()
         self.pending = False
@@ -172,7 +195,10 @@ class RevealAnimation(QVariantAnimation):
             self.cancel()
         elif kind == QEvent.Type.Show and self.pending:
             self.pending = False
-            self.start()
+            if _reveal_enabled:
+                self.start()
+            else:
+                self.cancel()
         elif self.editable and kind in (
             QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress, QEvent.Type.InputMethod,
         ) and not self.widget.isReadOnly():

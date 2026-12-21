@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSlot
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QPushButton, QStyle, QStyleOptionButton
 
@@ -18,6 +18,20 @@ CHECK_POINTS = ((0, 0), (4, 4), (11, -4))
 SUCCESS_TINT = 0.15
 SUCCESS_PULSE = 0.25
 COPY_PADDING = 14
+EDITOR_PASSWORD_SOURCE = ("editor", "password")
+THEME_JSON_SOURCE = ("theme", "json")
+
+
+def account_password_source(account_id):
+    return ("account", account_id, "password")
+
+
+def account_username_source(account_id):
+    return ("account", account_id, "username")
+
+
+def account_field_source(account_id, index):
+    return ("account", account_id, "field", index)
 
 
 class ActionButton(QPushButton):
@@ -82,15 +96,64 @@ class ActionButton(QPushButton):
 
 
 class CopyButton(ActionButton):
-    def __init__(self, action, name, *, label=COPY, result=COPIED):
+    def __init__(self, action, name, *, label=COPY, result=COPIED, source=None, clipboard=None):
         super().__init__(label)
         self.label = label
         self.result = result
         self.setAccessibleName(name)
         self.action = action
+        self.source = source
+        self.clipboard = clipboard
+        self.latched = False
         self.fraction = 0.0
         self.morph = self.hold = None
         self.clicked.connect(self.perform_copy)
+        if clipboard is not None:
+            clipboard.clipboard_source_changed.connect(self.on_clipboard_source_changed)
+            self.sync_clipboard(animate=False)
+
+    def is_persistent(self):
+        return self.clipboard is not None and self.source is not None
+
+    def set_source(self, source):
+        self.source = source
+        if self.clipboard is not None:
+            self.sync_clipboard(animate=False)
+        else:
+            self.reset()
+
+    @pyqtSlot(object)
+    def on_clipboard_source_changed(self, _source):
+        self.sync_clipboard(animate=True)
+
+    def sync_clipboard(self, *, animate=True):
+        if self.clipboard is None:
+            return
+        active = self.source is not None and self.clipboard.clipboard_source == self.source
+        self.latched = active
+        if self.hold is not None:
+            self.hold.stop()
+        if active:
+            self.setText(self.result)
+            if animate and self.isVisible():
+                if self.morph is None:
+                    self.build_feedback()
+                if self.fraction < 1.0:
+                    self.morph.play(self.fraction, 1.0)
+            else:
+                if self.morph is not None:
+                    self.morph.stop()
+                self.set_fraction(1.0)
+        else:
+            self.setText(self.label)
+            if animate and self.isVisible() and self.fraction > 0.0:
+                if self.morph is None:
+                    self.build_feedback()
+                self.morph.play(self.fraction, 0.0)
+            else:
+                if self.morph is not None:
+                    self.morph.stop()
+                self.set_fraction(0.0)
 
     def build_feedback(self):
         self.morph = Tween(self, TOKENS["copy_ms"], self.set_fraction)
@@ -106,6 +169,19 @@ class CopyButton(ActionButton):
         return size
 
     def perform_copy(self):
+        if self.is_persistent():
+            succeeded = bool(self.action())
+            if succeeded and self.clipboard.clipboard_source == self.source and self.isVisible():
+                if self.morph is None:
+                    self.build_feedback()
+                self.hold.stop()
+                self.latched = True
+                self.setText(self.result)
+                if self.fraction < 1.0:
+                    self.morph.play(self.fraction, 1.0)
+            else:
+                self.sync_clipboard(animate=succeeded)
+            return
         if self.action() and self.isVisible():
             if self.morph is None:
                 self.build_feedback()
@@ -120,15 +196,25 @@ class CopyButton(ActionButton):
         self.morph.play(self.fraction, 0.0)
 
     def reset(self):
+        self.latched = False
         if self.morph is None:
+            self.setText(self.label)
             return
         self.hold.stop()
         self.morph.stop()
         self.setText(self.label)
         self.set_fraction(0.0)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.clipboard is not None:
+            self.sync_clipboard(animate=False)
+
     def hideEvent(self, event):
-        self.reset()
+        if self.is_persistent():
+            self.sync_clipboard(animate=False)
+        else:
+            self.reset()
         super().hideEvent(event)
 
     def set_fraction(self, value):

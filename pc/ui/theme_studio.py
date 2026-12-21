@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import engine
-from .buttons import ActionButton, CopyButton
+from .buttons import ActionButton, CopyButton, THEME_JSON_SOURCE
 from .palettes import COLOR_TOKENS, DEFAULT_THEME, PRESETS, THEME_NAMES, resolve_colors, supported_color
 from .theme import TOKENS, apply_theme
 from .theme_swatches import PREVIEW_SIZE, Swatch, preview_icon
@@ -36,10 +36,11 @@ def color_feedback(values):
 class ThemeStudio(QWidget):
     changed = pyqtSignal(str)
 
-    def __init__(self, settings, copy):
+    def __init__(self, settings, copy, *, clipboard=None):
         super().__init__()
         self.settings = settings
         self.copy = copy
+        self.clipboard = clipboard
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
         self.debounce.setTimerType(Qt.TimerType.PreciseTimer)
@@ -89,7 +90,9 @@ class ThemeStudio(QWidget):
         self.save_theme = CopyButton(self.save_new, SAVE_THEME, label=SAVE_THEME, result=SAVED)
         self.save_theme.setProperty("primary", True)
         self.update_theme = CopyButton(self.update_saved, UPDATE, label=UPDATE, result=SAVED)
-        self.copy_json = CopyButton(self.copy_current, COPY_JSON, label=COPY_JSON)
+        self.copy_json = CopyButton(
+            self.copy_current, COPY_JSON, label=COPY_JSON, source=THEME_JSON_SOURCE, clipboard=self.clipboard,
+        )
         self.rename = ActionButton("Rename")
         self.rename.clicked.connect(self.rename_saved)
         self.delete = ActionButton("Delete")
@@ -140,6 +143,8 @@ class ThemeStudio(QWidget):
             chip.set_color(colors[token])
         text = pretty(colors)
         if text != self.colors.toPlainText():
+            if self.clipboard is not None:
+                self.clipboard.clear_clipboard_source(THEME_JSON_SOURCE)
             with QSignalBlocker(self.colors):
                 self.colors.setPlainText(text)
         self.show_validation(overrides, color_feedback(overrides))
@@ -160,6 +165,8 @@ class ThemeStudio(QWidget):
 
     def edited(self):
         self.debounce.stop()
+        if self.clipboard is not None:
+            self.clipboard.clear_clipboard_source(THEME_JSON_SOURCE)
         if self.validate_colors() is not None:
             self.debounce.start()
 
@@ -213,7 +220,7 @@ class ThemeStudio(QWidget):
         self.commit("custom_colors", custom_colors={})
 
     def copy_current(self):
-        return self.copy(pretty(self.resolved(self.pending)))
+        return self.copy(pretty(self.resolved(self.pending)), source=THEME_JSON_SOURCE)
 
     def prompt_name(self, title, initial):
         name, accepted = QInputDialog.getText(self, title, "Name", text=initial)
