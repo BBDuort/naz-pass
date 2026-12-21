@@ -1441,7 +1441,7 @@ class DesktopTests(unittest.TestCase):
             gate.submit()
             confirm.assert_called_once_with(
                 gate, "Confirm file replacement",
-                f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{self.path}",
+                f"Are you absolutely sure?\nThis will permanently overwrite all existing contents of:\n{os.path.realpath(self.path)}",
             )
             self.assertIsNone(self.win.thread)
             self.assertEqual(self.path.read_bytes(), b"existing contents")
