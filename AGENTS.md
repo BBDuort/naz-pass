@@ -24,10 +24,10 @@ Desktop (`pc/`) uses Python 3.13 and PyQt6. Android (`android/`) uses Kotlin and
 
 - Confirm feature branches are based on `main`. Work on `main` requires explicit approval and confirmation of the requested base commit.
 - Stop normal work locally. Each of `git add`, `git commit`, `git tag`, `git push`, `gh release` and edits to `CHANGELOG.md` is forbidden without explicit user approval in the current turn.
-- Pure docs and plumbing (`AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `SECURITY.md`, `scripts/`, `build_apps.py`, `.gitignore` and focused plumbing tests) require explicit approval on `main` and no version bump. Approval excludes app changes and releases.
+- Pure docs and plumbing (`AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `SECURITY.md`, `scripts/`, `.github/workflows/`, `build_apps.py`, `.gitignore` and focused plumbing tests) require explicit approval on `main` and no version bump. Approval excludes app changes and releases.
 - Public `main` accepts app changes (`pc/`, `android/`, `spec/`) only through one atomic SemVer 2.0.0 release. Use `vMAJOR.MINOR.PATCH` with optional prerelease suffixes such as `-alpha.1` or `-beta.2`. Never invent a release or tag.
 - Edit `CHANGELOG.md` only for an explicitly requested release, using `git log` and `git diff` evidence. Prepare the version bump, sync docs, verify and rebuild binaries. Always stop locally for user review, even for atomic `main` releases.
-- Ship only in a later turn after explicit approval of the reviewed candidate. Commit, create an annotated tag, push and publish a GitHub Release with SHA-256-verified assets. Never force-push or rewrite public `main`.
+- Ship only in a later turn after explicit approval of the reviewed candidate. Commit, create an annotated tag, push and publish a GitHub Release with SHA-256-verified assets. Tag pushes matching `v*` trigger `.github/workflows/release.yml` for automated verification, clean-room `.exe`/`.apk` builds, `SHA256SUMS.txt` generation, and GitHub Release publishing once approved. Never force-push or rewrite public `main`.
 
 ## Verification
 
@@ -38,4 +38,5 @@ Install the [development prerequisites](README.md) and run the gate from the rep
 ```
 
 On Linux/macOS, run `.venv/bin/python scripts/verify.py`. The gate sets `NAZPASS_PC_PYTHON` to the active interpreter for Android tests and checks the live round-trip XML.
+In GitHub Actions, `.github/workflows/ci.yml` runs parallel Windows desktop and Ubuntu JDK 21 Android checks (including non-skipped `LiveVaultRoundTripTest` XML verification) and uploads downloadable build artifacts on pushes and pull requests.
 Report skipped or unavailable checks. Only checks that ran successfully count as passes.

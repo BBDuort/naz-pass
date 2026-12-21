@@ -14,7 +14,7 @@ open, edit, and save the same vault format.
 | Secret generation | Password, pattern, passphrase, and PIN recipes plus manual password mode; shared word list and entropy gauge | Same recipes, manual mode, word list, entropy gauge, and identical outputs |
 | Session controls & security | Key 1 rotation, on-demand reveals, in-vault settings (Auto-Save, configurable Idle Auto-Lock `1–60` min, configurable Clipboard Auto-Clear `5–300` s, `Protect Screenshots`, `Decryption Reveal Animation`, `Confirm Password Copy`), persistent `Copy`/`Copied` clipboard ownership indicators, `"Copy password?"` safeguard (default on), and OS screenshot protection (always on at the Gate; Windows `SetWindowDisplayAffinity` best-effort while unlocked) | Same in-vault settings, session controls, persistent `Copy`/`Copied` indicators, `"Copy password?"` safeguard, optional biometric Quick-Unlock (`BIOMETRIC_STRONG`, zero PIN/pattern fallback), and `FLAG_SECURE` + Compose `SecureFlagPolicy` screenshot protection (always on at the Gate, toggleable while unlocked) |
 | Themes & appearance | 6 built-in themes (`Carbon` default), Live Custom Theme Studio (11 swatches, color pickers, live auto-apply JSON, saved custom themes inside the vault), persistent local Gate Light/Dark toggle, and bundled Carbon desktop icon (`pc/assets/nazpass.ico`) | Same 6 built-in themes, Live Custom Theme Studio (RGB sliders + hex picker, live JSON, saved themes), persistent local Gate Light/Dark toggle, and Carbon adaptive launcher icons (with monochrome layer) |
-| Layout & navigation | Split-pane explorers, single-flow account editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `F2`, `Ctrl+C`, `Ctrl+Z`/`Ctrl+Y`) | Adaptive phone and side-by-side tablet layout (`720 dp+`), single-flow editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `Ctrl+Z`/`Ctrl+Y`) |
+| Layout & navigation | Split-pane explorers, single-flow account editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `F2`, `Ctrl+C`, `Ctrl+Shift+C`, `Ctrl+Z`/`Ctrl+Y`) | Adaptive phone and side-by-side tablet layout (`720 dp+`), single-flow editor, and keyboard shortcuts (`Ctrl+S`, `Ctrl+L`, `Ctrl+N`, `Ctrl+F`, `Ctrl+Z`/`Ctrl+Y`) |
 
 To move between devices, save and close the vault on the first device, then
 transfer the encrypted file and open it with Key 1 on the second device.
@@ -74,6 +74,7 @@ instructions.
 | `android/` | Kotlin engine, Jetpack Compose UI, Gradle wrapper, and JVM unit tests |
 | `spec/` | Shared test vectors and the Python side of the live interoperability test |
 | `scripts/` | Source hygiene (`check_comments.py`) and the single-command verification gate (`verify.py`) |
+| `.github/workflows/` | GitHub Actions CI (`ci.yml`) and tag-triggered release (`release.yml`) workflows |
 | `build_apps.py` | Desktop and Android packaging script |
 | `ARCHITECTURE.md` | System architecture, v4 vault contract, and UI parity map |
 | `SECURITY.md` | Security policy, threat model, and vulnerability reporting |
@@ -161,6 +162,23 @@ script without flags to package both apps. Add `--release` (alone or with
 `NAZPASS_KEYSTORE_PATH` (existing file), `NAZPASS_KEYSTORE_PASSWORD`,
 `NAZPASS_KEY_ALIAS`, and `NAZPASS_KEY_PASSWORD`; these signing variables are
 stripped from desktop and debug builds.
+
+## Continuous integration and releases
+
+- **CI (`.github/workflows/ci.yml`).** Runs on pushes to `main` and `feat/**`,
+  pull requests targeting `main`, and manual dispatch. It runs parallel
+  Windows desktop tests and PyInstaller builds (uploading `app/NazPass-PC-v*.exe`)
+  and Ubuntu JDK 21 Android unit/live round-trip tests (enforcing non-skipped
+  `LiveVaultRoundTripTest` XML verification) and APK builds (uploading
+  `app/NazPass-Android-v*.apk`).
+- **Release (`.github/workflows/release.yml`).** Runs on `v*` tag pushes. It
+  verifies the tag matches `build_apps.py`'s version, executes clean-room
+  desktop and Android checks and builds, switches Android automatically to
+  fail-closed `--release` signing only when all four repository secrets
+  (`NAZPASS_KEYSTORE_BASE64`, `NAZPASS_KEYSTORE_PASSWORD`, `NAZPASS_KEY_ALIAS`,
+  and `NAZPASS_KEY_PASSWORD`) are configured (failing on partial configuration
+  and otherwise building the default debug-key APK), writes `SHA256SUMS.txt`,
+  and publishes the GitHub Release.
 
 ## License
 

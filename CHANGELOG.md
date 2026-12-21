@@ -16,6 +16,16 @@ milestones below come from their repository checkpoints.
   hint in Android Settings.
 - Added a `"Remembered vault selection cleared."` confirmation banner when
   clearing the recent vault on Desktop Gate.
+- Added GitHub Actions CI (`.github/workflows/ci.yml`) running parallel
+  Windows desktop tests/PyInstaller builds and Ubuntu JDK 21 Android
+  unit/round-trip tests (with non-skipped `LiveVaultRoundTripTest` XML
+  verification) and APK builds with downloadable artifacts.
+- Added tag-triggered release automation (`.github/workflows/release.yml`)
+  that validates `v*` tags against `build_apps.py`, runs clean-room desktop
+  and Android verification and builds, switches Android to fail-closed
+  `--release` signing when all four keystore secrets are set (failing on
+  partial configuration and otherwise building the default debug-key APK),
+  generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 
 ### Changed
 
@@ -36,8 +46,11 @@ milestones below come from their repository checkpoints.
   null while the window has focus.
 - Used `trim { it.isWhitespace() }` for Android search query trimming in
   `NoteSearch.kt`.
+- Normalized the expected path with `os.path.realpath` in the desktop
+  overwrite-confirmation test (`pc/tests/test_ui.py`) for Windows short-path
+  compatibility in CI.
 
-## [4.1.0] - 2026-12-21
+## 4.1.0 - 2026-12-21
 
 ### Added
 
@@ -284,8 +297,7 @@ milestones below come from their repository checkpoints.
 - Established the PyQt6 desktop vault and modular Python engine as the
   baseline for the Android port.
 
-[4.1.1]: https://github.com/BBDuort/naz-pass/compare/v4.1.0...v4.1.1
-[4.1.0]: https://github.com/BBDuort/naz-pass/compare/v4.0.1...v4.1.0
+[4.1.1]: https://github.com/BBDuort/naz-pass/compare/v4.0.1...v4.1.1
 [4.0.1]: https://github.com/BBDuort/naz-pass/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/BBDuort/naz-pass/compare/cd03a61...v4.0.0
 [3.1.0]: https://github.com/BBDuort/naz-pass/commit/53a82693c60d2c929977d3c852fcfd7bff1e4320

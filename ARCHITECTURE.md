@@ -8,6 +8,7 @@ Two offline engines share one encrypted v4 vault; no telemetry/network service. 
 | `android/` | Kotlin/Compose `app/src/main/java/com/nazpass/`; JVM/Robolectric `app/src/test/` |
 | `spec/` | `vectors.json`, live exchange `round_trip.py` |
 | `scripts/` | Hygiene `check_comments.py`; gate `verify.py` |
+| `.github/workflows/` | GitHub Actions: `ci.yml` (parallel Windows PC/Ubuntu JDK 21 Android checks and artifact uploads) and `release.yml` (`v*` tag validation, clean-room builds, optional `--release` signing, `SHA256SUMS.txt`, GitHub Release publish) |
 | `build_apps.py` | Versioned PyInstaller (with bundled Carbon `pc/assets/nazpass.ico`)/APK → `app/`; reads desktop version without UI import, checks Android matches, optional fail-closed `--release` APK signing via `NAZPASS_KEYSTORE_PATH`, `NAZPASS_KEYSTORE_PASSWORD`, `NAZPASS_KEY_ALIAS`, `NAZPASS_KEY_PASSWORD` (stripped from desktop/debug builds) |
 
 Packaging removes `build/desktop/` in `finally` even on failure/interruption, then empty `build/`. Successful output creation prunes other numeric-version NazPass binaries per platform, skipping directories/symlinks/unrelated files/vaults; failure retains old binaries. Never modify/move/delete user data `app/vault.json`.
@@ -108,7 +109,7 @@ Qt `theme.py`: palette/stylesheet/checkboxes, derived hover/disabled/badge color
 ### Account details and editing
 
 - Recipe & Details collapsed; breadcrumb/title/password/Username (JSON key `"identifier"`)/note/custom fields accessible. Drawer: version/mode, generated preset/length/pools/entropy/source (profile/Custom/Detached profile/Manual / Unsaved), never keys; Manual entropy unavailable. Desktop hide clears/conceals, return repopulates masked; Android tab/selection/editor disposes visibility, inline copy/item actions, pinned Edit/Delete with confirmation.
-- Scrolling form/fixed actions; desktop shared label width/identifier suggestions, Android pinned Back. Generated Key 2/fingerprint/preset/entropy; Advanced Rules: version/mode settings/presets; Extra Details auto-opens existing note/custom fields. Drawers leave draft clean. Separate Manual/generated buffers; mode change masks; Manual nonempty/hides generation controls.
+- Scrolling form/fixed actions; desktop shared label width/username suggestions, Android pinned Back. Generated Key 2/fingerprint/preset/entropy; Advanced Rules: version/mode settings/presets; Extra Details auto-opens existing note/custom fields. Drawers leave draft clean. Separate Manual/generated buffers; mode change masks; Manual nonempty/hides generation controls.
 - Source: new default → first → temporary; existing custom → own reference → temporary. Unmatched UUID stays Detached; note-only save retains UUID/password; empty/detached disables generation. Resolve selected ID live/show fingerprint. Separate masked custom/temporary buffers clear on replace/reload/close/lock. Save generated ID/nonempty custom, temporary neither; Manual retains Key 2.
 - Profile refresh updates draft/detail; rename keeps preview; selected key change/deletion cancels generation/drops preview. Delete selects existing temporary/new default. Android untouched temporary draft adopts first profile added.
 - Generate previews; Generate & Save shares Save Entry update. Match recipe/key, ignore disabled-pool minimums. Draft requests invalidate on change/navigation/load/dispose/lock. Android background work wipes copied key in `finally`, checks draft/idle deadline on main thread before apply.
@@ -126,6 +127,6 @@ Qt `theme.py`: palette/stylesheet/checkboxes, derived hover/disabled/badge color
 
 ## Parity checks
 
-`verify.py`: active Python hygiene/packaging help/PC tests → Gradle `testDebugUnitTest` (resolved child `NAZPASS_PC_PYTHON`) → live XML (≥1 test, zero skips/failures/errors) → `git diff --check`. Missing tools/invalid reports fail.
+`verify.py`: active Python hygiene/packaging help/PC tests → Gradle `testDebugUnitTest` (resolved child `NAZPASS_PC_PYTHON`) → live XML (≥1 test, zero skips/failures/errors) → `git diff --check`. Missing tools/invalid reports fail. In GitHub Actions, `.github/workflows/ci.yml` enforces the same desktop, Android JDK 21, and non-skipped `LiveVaultRoundTripTest` XML gates.
 
 Both engines use [vectors.json](spec/vectors.json). `LiveVaultRoundTripTest` drives [round_trip.py](spec/round_trip.py): desktop creates generated/manual accounts, profile/custom overrides, extensions at every level; Kotlin verifies default omission of `reveal_animation`/`confirm_password_copy`, sets both `false`, edits setting/profile/custom field/note, rotates Key 1/rejects old key; Python checks data/exact decrypted JSON bytes/saves; Kotlin reopens. Skipped is not passed. Gate instructions: [AGENTS.md](AGENTS.md#verification).
