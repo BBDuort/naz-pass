@@ -2069,17 +2069,17 @@ class DesktopTests(unittest.TestCase):
         tree.setFocus()
         with patch("pc.ui.workspace.confirm", return_value=True) as prompt, \
                 patch.object(self.win, "copy_password") as copy:
-            for key, modifier in ((Qt.Key.Key_C, control), (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+            for key, modifier in ((Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
                                   (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)):
                 QTest.keyClick(tree, key, modifier)
                 copy.assert_called_once_with(self.entry["password"], source=account_password_source(self.entry["id"]))
                 prompt.assert_called_once()
                 copy.reset_mock()
                 prompt.reset_mock()
-            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
-            copy.assert_called_once_with(self.entry["identifier"], source=account_username_source(self.entry["id"]))
+            for modifier in (control, control | shift):
+                QTest.keyClick(tree, Qt.Key.Key_C, modifier)
+            copy.assert_not_called()
             prompt.assert_not_called()
-            copy.reset_mock()
             QTest.keyClick(tree, Qt.Key.Key_F2)
             self.assertTrue(w.editor.label.hasFocus())
             self.assertEqual(w.editor.label.selectedText(), self.entry["label"])
@@ -3097,18 +3097,19 @@ class DesktopTests(unittest.TestCase):
             explorer.actions.menu().actions()[0].trigger()
             tree.setFocus()
             QTest.keyClick(tree, Qt.Key.Key_Return)
-            QTest.keyClick(tree, Qt.Key.Key_C, control)
-            self.assertEqual(prompt.call_count, 5)
+            self.assertEqual(prompt.call_count, 4)
             for call in prompt.call_args_list:
                 self.assertEqual(call.args[1], "Copy password?")
                 self.assertEqual(call.kwargs["reveal_target"], self.entry["label"])
+            QTest.keyClick(tree, Qt.Key.Key_C, control)
+            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
+            self.assertEqual(prompt.call_count, 4)
             self.assertIsNone(self.win.clipboard_source)
             self.assertEqual(detail.copy_password.text(), COPY)
             self.assertEqual(quick.text(), COPY)
 
             detail.copy_login.click()
             self.assertEqual(detail.copy_login.text(), COPIED)
-            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
             detail.fields.cellWidget(0, 2).click()
             w.tabs.setCurrentWidget(w.settings)
             w.settings.studio.copy_json.click()
@@ -3116,7 +3117,7 @@ class DesktopTests(unittest.TestCase):
             w.edit_entry()
             w.editor.copy_password.click()
             self.assertEqual(w.editor.copy_password.text(), COPIED)
-            self.assertEqual(prompt.call_count, 5)
+            self.assertEqual(prompt.call_count, 4)
 
         w.back_to_details()
         dialog_defaults = []
@@ -3140,11 +3141,15 @@ class DesktopTests(unittest.TestCase):
         with patch("pc.ui.window.windows_clipboard", return_value=CLIPBOARD_SEQUENCE), \
                 patch("pc.ui.workspace.confirm") as prompt:
             self.win.clear_clipboard()
+            tree.setFocus()
+            QTest.keyClick(tree, Qt.Key.Key_C, control)
+            QTest.keyClick(tree, Qt.Key.Key_C, control | shift)
+            self.assertIsNone(self.win.clipboard_source)
+            self.assertEqual(detail.copy_password.text(), COPY)
+            self.assertEqual(quick.text(), COPY)
             detail.copy_password.click()
             quick.click()
             explorer.actions.menu().actions()[0].trigger()
-            tree.setFocus()
-            QTest.keyClick(tree, Qt.Key.Key_C, control)
             prompt.assert_not_called()
             self.assertEqual(detail.copy_password.text(), COPIED)
         self.await_worker()

@@ -131,14 +131,9 @@ class ItemActions(QToolButton):
             if enter:
                 item.setExpanded(not item.isExpanded())
             return enter
-        control = Qt.KeyboardModifier.ControlModifier
-        if enter or (key == Qt.Key.Key_C and modifiers == control):
-            action = COPY_PASSWORD
-        elif key == Qt.Key.Key_C and modifiers == control | Qt.KeyboardModifier.ShiftModifier:
-            action = COPY_USERNAME
-        else:
+        if not enter:
             return False
-        callback = dict(self.account_actions(node)).get(action)
+        callback = dict(self.account_actions(node)).get(COPY_PASSWORD)
         if callback:
             callback()
         return True

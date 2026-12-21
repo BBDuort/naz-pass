@@ -35,6 +35,11 @@ milestones below come from their repository checkpoints.
 - Singularized Desktop Theme Studio's unsupported-token feedback for a single
   ignored entry.
 
+### Removed
+
+- Removed the Desktop Accounts tree `Ctrl+C` and `Ctrl+Shift+C` copy shortcuts
+  while keeping native `Ctrl+C` copy inside text fields.
+
 ### Fixed
 
 - Preserved Desktop Accounts tree expansion state across searches and restored
